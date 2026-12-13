@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FaunaItemId } from '../game/catalog';
 import { EcosystemState } from '../game/ecosystem';
 import { AquascapeRig, TankColliders } from './aquascape';
@@ -894,42 +895,86 @@ function buildFinBladeGeometry(
   return geo;
 }
 
-// Sculpted shrimp cephalothorax carapace (tapered forward toward rostrum, flared gill cheeks)
-function buildShrimpCarapaceGeometry(): THREE.BufferGeometry {
-  const numRings = 7;
-  const radialSegs = 8;
-  const zFront = 0.084;
-  const zBack = -0.018;
+// Unified, watertight, anatomically sculpted Caridean Shrimp Body (carapace + 6 overlapping
+// arched pleon segments along a natural curved spine). Seam placed on underside belly with
+// welded normals so there is ZERO forehead crease and ZERO hollow gaps!
+function buildShrimpBodyGeometry(): THREE.BufferGeometry {
+  const spineRings = 26;
+  const radialSegs = 12;
 
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
 
-  for (let i = 0; i < numRings; i++) {
-    const s = 0.04 + (i / (numRings - 1)) * 0.92;
-    const z = THREE.MathUtils.lerp(zFront, zBack, s);
-    // Taper narrow at head, full smooth carapace across mid-thorax, meeting abdomen cleanly
-    const env = Math.sin(Math.pow(s, 0.72) * Math.PI * 0.84 + 0.22);
-    const rx = 0.031 * env;
-    const ryTop = 0.033 * env;
-    const ryBot = 0.024 * env;
-    const yMid = 0.046 + 0.005 * Math.sin(s * Math.PI);
+  // Smooth arched caridean spine from head tip (s=0) through thorax & curved abdomen to tail base (s=1)
+  const evalSpine = (s: number) => {
+    // z runs from +0.088 (rostrum base) down to -0.136 (tail base)
+    const z = THREE.MathUtils.lerp(0.088, -0.136, s);
+    // Natural arched back: thorax sits ~0.048, crests gently at 2nd-3rd abdominal segment ~0.055, curves down to 0.015
+    const y =
+      s < 0.42
+        ? 0.047 + Math.sin((s / 0.42) * Math.PI * 0.5) * 0.008
+        : 0.055 - Math.pow((s - 0.42) / 0.58, 1.65) * 0.040;
+
+    // Cross-section envelope: tapers smoothly to nose, full carapace, gentle narrowing along arched abdomen
+    let rx: number;
+    let ryTop: number;
+    let ryBot: number;
+    if (s < 0.44) {
+      const u = s / 0.44;
+      const env = Math.sin(Math.pow(u, 0.58) * Math.PI * 0.56 + 0.16);
+      rx = 0.029 * env;
+      ryTop = 0.031 * env;
+      ryBot = 0.023 * env;
+    } else {
+      const u = (s - 0.44) / 0.56; // 0 -> 1 along 6 abdominal segments
+      const taper = 1.0 - Math.pow(u, 1.15) * 0.64;
+      // Subtle 6-segment overlapping tergite scallops along the abdomen!
+      const segWave = Math.sin(u * 6.0 * Math.PI * 2.0 - Math.PI * 0.5) * 0.055;
+      const sc = Math.max(0.28, taper + segWave * (1.0 - u * 0.3));
+      rx = 0.0275 * sc;
+      ryTop = 0.0295 * sc;
+      ryBot = 0.020 * sc;
+    }
+
+    return { y, z, rx, ryTop, ryBot };
+  };
+
+  for (let i = 0; i < spineRings; i++) {
+    const s = 0.02 + (i / (spineRings - 1)) * 0.96;
+    const { y: yMid, z, rx, ryTop, ryBot } = evalSpine(s);
+    // Tangent pitch so rings stay roughly perpendicular to the curving tail
+    const sPrev = Math.max(0, s - 0.02);
+    const sNext = Math.min(1, s + 0.02);
+    const pPrev = evalSpine(sPrev);
+    const pNext = evalSpine(sNext);
+    const dz = pNext.z - pPrev.z;
+    const dy = pNext.y - pPrev.y;
+    const pitch = Math.atan2(dy, -dz); // tilt downward along tail arch
+    const cosP = Math.cos(pitch);
+    const sinP = Math.sin(pitch);
 
     for (let j = 0; j <= radialSegs; j++) {
-      const theta = (j / radialSegs) * Math.PI * 2;
+      // Start seam at theta = PI (underside belly) so dorsal back & forehead are 100% seamless!
+      const theta = Math.PI + (j / radialSegs) * Math.PI * 2;
       const sinT = Math.sin(theta);
-      const cosT = Math.cos(theta);
-      // Slight lateral flare along the gill edge (branchiostegite)
-      const cheekFlare = cosT < 0.1 && cosT > -0.7 ? 1.1 : 1.0;
-      const x = rx * sinT * cheekFlare;
-      const y = yMid + (cosT >= 0 ? ryTop : ryBot) * cosT;
-      positions.push(x, y, z);
+      const cosT = Math.cos(theta); // +1 = top dorsal back, -1 = underside belly
+
+      const cheekFlare = s < 0.44 && cosT < 0.15 && cosT > -0.65 ? 1.08 : 1.0;
+      const lx = rx * sinT * cheekFlare;
+      const ly = (cosT >= 0 ? ryTop : ryBot) * cosT;
+
+      // Rotate local (ly) perpendicular to spine curve
+      const wy = yMid + ly * cosP;
+      const wz = z + ly * sinP;
+
+      positions.push(lx, wy, wz);
       uvs.push(s, 0.5 - 0.5 * cosT);
     }
   }
 
   const stride = radialSegs + 1;
-  for (let i = 0; i < numRings - 1; i++) {
+  for (let i = 0; i < spineRings - 1; i++) {
     for (let j = 0; j < radialSegs; j++) {
       const a = i * stride + j;
       const b = (i + 1) * stride + j;
@@ -940,16 +985,18 @@ function buildShrimpCarapaceGeometry(): THREE.BufferGeometry {
     }
   }
 
+  // Smoothly closed nose apex (+Z)
   const frontApex = positions.length / 3;
-  positions.push(0, 0.050, zFront + 0.004);
-  uvs.push(0, 0.45);
+  positions.push(0, 0.049, 0.091);
+  uvs.push(0, 0.48);
   for (let j = 0; j < radialSegs; j++) {
     indices.push(frontApex, j + 1, j);
   }
 
+  // Smoothly closed tail base apex (-Z)
   const backApex = positions.length / 3;
-  const lastRow = (numRings - 1) * stride;
-  positions.push(0, 0.048, zBack - 0.004);
+  const lastRow = (spineRings - 1) * stride;
+  positions.push(0, 0.014, -0.140);
   uvs.push(1, 0.5);
   for (let j = 0; j < radialSegs; j++) {
     indices.push(backApex, lastRow + j, lastRow + j + 1);
@@ -960,58 +1007,20 @@ function buildShrimpCarapaceGeometry(): THREE.BufferGeometry {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  return geo;
-}
 
-// Curved overlapping abdominal tergite plate for shrimp pleon segments
-function buildShrimpTergiteGeometry(rx: number, ry: number, halfLen: number): THREE.BufferGeometry {
-  const numRings = 3;
-  const radialSegs = 7;
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  for (let i = 0; i < numRings; i++) {
-    const s = i / (numRings - 1);
-    const z = THREE.MathUtils.lerp(halfLen, -halfLen, s);
-    // Overlapping bevel: slightly broader at rear rim so it shingles cleanly over the next segment
-    const flare = 0.88 + s * 0.16;
-    for (let j = 0; j <= radialSegs; j++) {
-      const theta = (j / radialSegs) * Math.PI * 2;
-      const sinT = Math.sin(theta);
-      const cosT = Math.cos(theta);
-      const x = rx * flare * sinT;
-      const y = ry * flare * (cosT >= 0 ? cosT : cosT * 0.72);
-      positions.push(x, y, z);
-      uvs.push(s, 0.5 - 0.5 * cosT);
-    }
+  // Weld/average normals along the belly seam (j=0 and j=radialSegs) for 100% smooth shading
+  const norm = geo.attributes.normal;
+  for (let i = 0; i < spineRings; i++) {
+    const i0 = i * stride;
+    const i1 = i * stride + radialSegs;
+    const nx = norm.getX(i0) + norm.getX(i1);
+    const ny = norm.getY(i0) + norm.getY(i1);
+    const nz = norm.getZ(i0) + norm.getZ(i1);
+    const len = Math.hypot(nx, ny, nz) || 1;
+    norm.setXYZ(i0, nx / len, ny / len, nz / len);
+    norm.setXYZ(i1, nx / len, ny / len, nz / len);
   }
-
-  const stride = radialSegs + 1;
-  for (let i = 0; i < numRings - 1; i++) {
-    for (let j = 0; j < radialSegs; j++) {
-      const a = i * stride + j;
-      const b = (i + 1) * stride + j;
-      const c = (i + 1) * stride + (j + 1);
-      const d = i * stride + (j + 1);
-      indices.push(a, d, b);
-      indices.push(d, c, b);
-    }
-  }
-
-  const backCap = positions.length / 3;
-  const lastRow = (numRings - 1) * stride;
-  positions.push(0, 0, -halfLen - 0.002);
-  uvs.push(1, 0.5);
-  for (let j = 0; j < radialSegs; j++) {
-    indices.push(backCap, lastRow + j, lastRow + j + 1);
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
+  norm.needsUpdate = true;
   return geo;
 }
 
@@ -1542,55 +1551,33 @@ function buildShrimpMesh(species: 'shrimp' | 'blueShrimp', scale: number, creatu
     side: THREE.DoubleSide,
   });
 
-  // 1. Tapered Cephalothorax (Carapace) with subtle saddle sheen
-  const carapace = new THREE.Mesh(buildShrimpCarapaceGeometry(), shellMat);
-  carapace.castShadow = true;
-  root.add(carapace);
+  // 1. Unified seamless sculpted shrimp body (carapace + 6 overlapping arched pleon segments!)
+  const bodyMesh = new THREE.Mesh(buildShrimpBodyGeometry(), shellMat);
+  root.add(bodyMesh);
 
   // Delicate pointed forward rostrum crest
-  const rostrumGeo = new THREE.ConeGeometry(0.011, 0.046, 6);
+  const rostrumGeo = new THREE.ConeGeometry(0.010, 0.044, 6);
   rostrumGeo.scale(0.52, 1.0, 1.0);
   const rostrum = new THREE.Mesh(rostrumGeo, translucentMat);
   rostrum.rotation.x = Math.PI * 0.45;
-  rostrum.position.set(0, 0.056, 0.098);
+  rostrum.position.set(0, 0.053, 0.100);
   root.add(rostrum);
 
-  // 2. 6 Overlapping Curved Abdominal Segments (Pleon Tergites) in natural caridean arch
-  const segSpecs = [
-    { z: -0.022, y: 0.052, rx: 0.0265, ry: 0.0285, halfLen: 0.015, pitch: -0.08 },
-    { z: -0.044, y: 0.051, rx: 0.0275, ry: 0.0295, halfLen: 0.017, pitch: -0.17 }, // Overlapping 2nd pleura
-    { z: -0.068, y: 0.045, rx: 0.0245, ry: 0.0265, halfLen: 0.016, pitch: -0.35 }, // Classic shrimp arch
-    { z: -0.090, y: 0.036, rx: 0.0205, ry: 0.0220, halfLen: 0.015, pitch: -0.54 },
-    { z: -0.109, y: 0.025, rx: 0.0165, ry: 0.0175, halfLen: 0.013, pitch: -0.70 },
-    { z: -0.127, y: 0.016, rx: 0.0125, ry: 0.0130, halfLen: 0.015, pitch: -0.80 },
-  ];
-  for (const s of segSpecs) {
-    const seg = new THREE.Mesh(buildShrimpTergiteGeometry(s.rx, s.ry, s.halfLen), shellMat);
-    seg.position.set(0, s.y, s.z);
-    seg.rotation.x = s.pitch;
-    seg.castShadow = true;
-    root.add(seg);
-  }
-
-  // 3. 5-Blade Fanned Tail (Central Telson + 4 Uropod Blades)
-  const tailFanGroup = new THREE.Group();
-  tailFanGroup.position.set(0, 0.010, -0.138);
-  tailFanGroup.rotation.x = -0.42;
-  root.add(tailFanGroup);
-
+  // 2. 5-Blade Fanned Tail (merged into 1 draw call!)
   const makeTailBladeGeo = (width: number, length: number, pointed: boolean) =>
     buildFinBladeGeometry(2, 2, (u, v) => {
       const s = (v - 0.5) * 2;
-      const wFactor = pointed ? (1.0 - u * 0.72) : Math.sin(u * Math.PI * 0.78 + 0.25);
+      const wFactor = pointed ? 1.0 - u * 0.72 : Math.sin(u * Math.PI * 0.78 + 0.25);
       const x = s * width * wFactor;
       const y = Math.sin(u * Math.PI) * 0.002;
       const z = -u * length;
       return [x, y, z];
     });
 
-  const telson = new THREE.Mesh(makeTailBladeGeo(0.0065, 0.036, true), translucentMat);
-  telson.position.y = 0.002;
-  tailFanGroup.add(telson);
+  const tailGeos: THREE.BufferGeometry[] = [];
+  const telsonGeo = makeTailBladeGeo(0.0065, 0.036, true);
+  telsonGeo.translate(0, 0.002, 0);
+  tailGeos.push(telsonGeo);
 
   const uropodSpecs = [
     { yaw: -0.34, len: 0.038, w: 0.0095, roll: 0.08 },
@@ -1599,127 +1586,136 @@ function buildShrimpMesh(species: 'shrimp' | 'blueShrimp', scale: number, creatu
     { yaw: 0.68, len: 0.036, w: 0.0105, roll: -0.16 },
   ];
   for (const u of uropodSpecs) {
-    const blade = new THREE.Mesh(makeTailBladeGeo(u.w, u.len, false), translucentMat);
-    blade.rotation.y = u.yaw;
-    blade.rotation.z = u.roll;
-    tailFanGroup.add(blade);
+    const g = makeTailBladeGeo(u.w, u.len, false);
+    g.rotateZ(u.roll);
+    g.rotateY(u.yaw);
+    tailGeos.push(g);
+  }
+  const mergedTail = mergeGeometries(tailGeos, false);
+  if (mergedTail) {
+    const tailMesh = new THREE.Mesh(mergedTail, translucentMat);
+    tailMesh.position.set(0, 0.013, -0.138);
+    tailMesh.rotation.x = -0.42;
+    root.add(tailMesh);
   }
 
-  // 4. Distinct Short Eyestalks + Glossy Dark Eyes
+  // 3. Glossy Dark Eyes on Short Eyestalks
   const eyeMat = new THREE.MeshStandardMaterial({ color: '#110f10', roughness: 0.07, metalness: 0.15 });
   const catchMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-  const stalkGeo = new THREE.CylinderGeometry(0.0030, 0.0038, 0.013, 4);
-  const eyeGeo = new THREE.SphereGeometry(0.0080, 6, 4);
-  const catchGeo = new THREE.SphereGeometry(0.0022, 4, 3);
+  const eyeGeo = new THREE.SphereGeometry(0.0076, 6, 5);
+  const catchGeo = new THREE.SphereGeometry(0.0021, 4, 3);
 
   for (const side of [-1, 1]) {
-    const stalk = new THREE.Mesh(stalkGeo, translucentMat);
-    stalk.position.set(side * 0.015, 0.055, 0.074);
-    stalk.rotation.set(0.32, 0, -side * 0.72);
-    stalk.userData.skipOutline = true;
-    root.add(stalk);
-
     const eye = new THREE.Mesh(eyeGeo, eyeMat);
-    eye.position.set(side * 0.022, 0.058, 0.079);
+    eye.position.set(side * 0.020, 0.056, 0.078);
     root.add(eye);
 
     const glint = new THREE.Mesh(catchGeo, catchMat);
-    glint.position.set(side * 0.026, 0.062, 0.084);
+    glint.position.set(side * 0.024, 0.060, 0.083);
     glint.userData.skipOutline = true;
     root.add(glint);
   }
 
-  // 5. 2 Pairs of Antennae: Long sweeping primary antennae + shorter forward-twitching antennules
+  // 4. Gracefully Sweeping Backward-Arched Antennae + Dainty Forward Antennules (merged per side!)
   const antMat = new THREE.MeshBasicMaterial({
     color: isBlue ? '#e8f5ff' : '#fff4e6',
     transparent: true,
     opacity: 0.84,
   });
   const makeAntenna = (side: number) => {
-    const base = new THREE.Vector3(side * 0.011, 0.051, 0.086);
+    const base = new THREE.Vector3(side * 0.010, 0.052, 0.086);
+    // Curves gently forward, lifts smoothly, and sweeps gracefully BACK over the shrimp's back!
     const primaryCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(side * 0.044, 0.036, 0.062),
-      new THREE.Vector3(side * 0.088, 0.062, 0.024),
-      new THREE.Vector3(side * 0.118, 0.055, -0.072),
+      new THREE.Vector3(side * 0.024, 0.022, 0.032),
+      new THREE.Vector3(side * 0.046, 0.044, -0.018),
+      new THREE.Vector3(side * 0.056, 0.046, -0.095),
+      new THREE.Vector3(side * 0.048, 0.036, -0.165),
     ]);
-    const mesh = new THREE.Mesh(new THREE.TubeGeometry(primaryCurve, 7, 0.0021, 3, false), antMat);
+    const shortCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.001, 0.002),
+      new THREE.Vector3(side * 0.012, 0.012, 0.028),
+      new THREE.Vector3(side * 0.022, 0.016, 0.052),
+    ]);
+    const antMerged = mergeGeometries(
+      [
+        new THREE.TubeGeometry(primaryCurve, 10, 0.0019, 4, false),
+        new THREE.TubeGeometry(shortCurve, 5, 0.0013, 3, false),
+      ],
+      false
+    );
+    const mesh = new THREE.Mesh(antMerged ?? new THREE.TubeGeometry(primaryCurve, 8, 0.0019, 4, false), antMat);
     mesh.position.copy(base);
     mesh.userData.skipOutline = true;
-
-    // Delicate forward-twitching shorter antennule branching from the same head pivot
-    const shortCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.002, 0.002),
-      new THREE.Vector3(side * 0.016, 0.016, 0.036),
-      new THREE.Vector3(side * 0.032, 0.022, 0.064),
-    ]);
-    const antennule = new THREE.Mesh(new THREE.TubeGeometry(shortCurve, 4, 0.0014, 3, false), antMat);
-    antennule.userData.skipOutline = true;
-    mesh.add(antennule);
-
     root.add(mesh);
     return mesh;
   };
   const antL = makeAntenna(-1);
   const antR = makeAntenna(1);
 
-  // 6. Dainty Front Chelipeds (pincer arms) + 4 Pairs Jointed Walking Legs + Translucent Swimmerets
+  // 5. Merged Jointed Walking Legs + Cheliped Pincers + Swimmerets (2 draw calls instead of 18!)
   const legsGroup = new THREE.Group();
   root.add(legsGroup);
 
-  // Dainty front chelipeds (feeding pincer arms angled forward & slightly inward)
+  const legGeos: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1]) {
-    const chelipedGeo = buildJointedLegGeometry(
-      [
-        [side * 0.018, 0.034, 0.060],
-        [side * 0.024, 0.020, 0.082],
-        [side * 0.011, 0.010, 0.098],
-        [side * 0.006, 0.008, 0.106],
-      ],
-      [0.0030, 0.0025, 0.0028, 0.0012],
-      4
-    );
-    const cheliped = new THREE.Mesh(chelipedGeo, translucentMat);
-    cheliped.userData.skipOutline = true;
-    legsGroup.add(cheliped);
-  }
-
-  // 4 pairs of slender two-segment jointed walking legs (pereiopods)
-  for (let i = 0; i < 4; i++) {
-    const zHip = 0.048 - i * 0.020;
-    const zFoot = zHip + (1.5 - i) * 0.009;
-    const reachOut = 0.035 + (i === 1 || i === 2 ? 0.005 : 0);
-    for (const side of [-1, 1]) {
-      const legGeo = buildJointedLegGeometry(
+    legGeos.push(
+      buildJointedLegGeometry(
         [
-          [side * 0.021, 0.033, zHip],
-          [side * reachOut, 0.024, (zHip + zFoot) * 0.5 + 0.004],
-          [side * (reachOut - 0.006), 0.002, zFoot],
+          [side * 0.018, 0.034, 0.060],
+          [side * 0.024, 0.020, 0.082],
+          [side * 0.011, 0.010, 0.098],
+          [side * 0.006, 0.008, 0.106],
         ],
-        [0.0026, 0.0021, 0.0011],
+        [0.003, 0.0025, 0.0028, 0.0012],
         4
+      )
+    );
+  }
+  for (let i = 0; i < 4; i++) {
+    const zHip = 0.048 - i * 0.02;
+    const zFoot = zHip + (1.5 - i) * 0.009;
+    const reachOut = 0.034 + (i === 1 || i === 2 ? 0.005 : 0);
+    for (const side of [-1, 1]) {
+      legGeos.push(
+        buildJointedLegGeometry(
+          [
+            [side * 0.021, 0.033, zHip],
+            [side * reachOut, 0.024, (zHip + zFoot) * 0.5 + 0.004],
+            [side * (reachOut - 0.006), 0.002, zFoot],
+          ],
+          [0.0026, 0.0021, 0.0011],
+          4
+        )
       );
-      const leg = new THREE.Mesh(legGeo, translucentMat);
-      leg.userData.skipOutline = true;
-      legsGroup.add(leg);
     }
   }
+  const mergedLegs = mergeGeometries(legGeos, false);
+  if (mergedLegs) {
+    const legsMesh = new THREE.Mesh(mergedLegs, translucentMat);
+    legsMesh.userData.skipOutline = true;
+    legsGroup.add(legsMesh);
+  }
 
-  // Subtle underside translucent swimmerets (pleopods) tucked beneath abdominal segments
-  const swimPaddleGeo = buildFinBladeGeometry(2, 1, (u, v) => {
-    const w = 0.0045 * (1 - u * 0.35);
-    return [(v - 0.5) * 2 * w, -u * 0.019, -u * 0.010];
-  });
+  const swimGeos: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 4; i++) {
-    const zSw = -0.026 - i * 0.020;
-    const ySw = 0.030 - i * 0.0045;
+    const zSw = -0.026 - i * 0.02;
+    const ySw = 0.03 - i * 0.0045;
     for (const side of [-1, 1]) {
-      const pleopod = new THREE.Mesh(swimPaddleGeo, swimmeretMat);
-      pleopod.position.set(side * 0.012, ySw, zSw);
-      pleopod.rotation.z = side * 0.16;
-      pleopod.userData.skipOutline = true;
-      legsGroup.add(pleopod);
+      const g = buildFinBladeGeometry(2, 1, (u, v) => {
+        const w = 0.0045 * (1 - u * 0.35);
+        return [(v - 0.5) * 2 * w, -u * 0.019, -u * 0.01];
+      });
+      g.rotateZ(side * 0.16);
+      g.translate(side * 0.012, ySw, zSw);
+      swimGeos.push(g);
     }
+  }
+  const mergedSwims = mergeGeometries(swimGeos, false);
+  if (mergedSwims) {
+    const swimMesh = new THREE.Mesh(mergedSwims, swimmeretMat);
+    swimMesh.userData.skipOutline = true;
+    legsGroup.add(swimMesh);
   }
 
   root.scale.setScalar(scale);
@@ -1748,26 +1744,32 @@ function buildSnailMesh(scale: number, creatureId: string) {
     metalness: 0.05,
   });
 
-  // 1. Soft fleshy muscular foot with flat y=0.001 bottom, wavy margin & cute rounded snout
+  // 1. Soft fleshy muscular foot (proportional to shell, flat y=0.001 bottom flush on glass & stone)
   const foot = new THREE.Mesh(buildSnailFootGeometry(), footMat);
-  foot.castShadow = true;
+  foot.scale.set(0.95, 1.05, 0.78);
   root.add(foot);
 
-  // 2. True procedural logarithmic planispiral coiled Ramshorn shell (sits safely above y=0)
+  // Soft mantle collar bridging seamlessly from the snail's back into the shell aperture
+  const mantle = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 6), tentacleMat);
+  mantle.scale.set(0.92, 0.85, 1.15);
+  mantle.position.set(0, 0.028, 0.002);
+  root.add(mantle);
+
+  // 2. Prominent coiled Ramshorn shell seated snugly right over the snail's back & mantle!
   const shell = new THREE.Mesh(buildRamshornShellGeometry(), shellMat);
-  shell.position.set(0, 0.065, -0.012);
-  shell.rotation.z = 0.09; // Gentle natural grazing tilt
-  shell.castShadow = true;
+  shell.scale.setScalar(1.46);
+  shell.position.set(0, 0.056, -0.016);
+  shell.rotation.set(-0.22, 0, 0.08); // Aperture hugs down cleanly over the mantle!
   root.add(shell);
 
   // 3. Gracefully tapering curved cephalic tentacles + tiny glossy dark eye dots at their bases
   const eyeL = new THREE.Mesh(buildTaperingTentacleGeometry(-1), tentacleMat);
-  eyeL.position.set(-0.011, 0.017, 0.062);
+  eyeL.position.set(-0.010, 0.017, 0.048);
   eyeL.userData.skipOutline = true;
   root.add(eyeL);
 
   const eyeR = new THREE.Mesh(buildTaperingTentacleGeometry(1), tentacleMat);
-  eyeR.position.set(0.011, 0.017, 0.062);
+  eyeR.position.set(0.010, 0.017, 0.048);
   eyeR.userData.skipOutline = true;
   root.add(eyeR);
 
@@ -1775,7 +1777,7 @@ function buildSnailMesh(scale: number, creatureId: string) {
   const eyeDotGeo = new THREE.SphereGeometry(0.0034, 5, 4);
   for (const side of [-1, 1]) {
     const dot = new THREE.Mesh(eyeDotGeo, eyeDotMat);
-    dot.position.set(side * 0.0085, 0.0205, 0.063);
+    dot.position.set(side * 0.008, 0.0205, 0.050);
     dot.userData.skipOutline = true;
     root.add(dot);
   }

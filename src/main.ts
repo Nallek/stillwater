@@ -22,11 +22,13 @@ const renderer = new THREE.WebGLRenderer({
   antialias: true,
   powerPreference: 'high-performance',
 });
-let dpr = Math.min(window.devicePixelRatio || 1, 2);
+let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 renderer.setPixelRatio(dpr);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 // Scene & Camera
@@ -53,7 +55,7 @@ controls.update();
 const sunLight = new THREE.DirectionalLight(MOODS.afternoon.sunColor, MOODS.afternoon.sunIntensity);
 sunLight.position.set(...MOODS.afternoon.sunPos);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.mapSize.set(1024, 1024);
 sunLight.shadow.camera.near = 1.0;
 sunLight.shadow.camera.far = 18.0;
 sunLight.shadow.camera.left = -4.2;
@@ -338,7 +340,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('resize', () => {
-  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   const w = window.innerWidth;
   const h = window.innerHeight;
   camera.aspect = w / h;
@@ -359,11 +361,17 @@ setTimeout(() => {
 const clock = new THREE.Clock();
 let elapsed = 0;
 let hudTickAccum = 0;
+let frameIndex = 0;
 
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
+  frameIndex += 1;
+  // Refresh soft shadow map every 2nd frame (halves shadow-pass GPU cost with silky smooth shadows!)
+  if (frameIndex % 2 === 0) {
+    renderer.shadowMap.needsUpdate = true;
+  }
 
   // Step coupled ecosystem simulation
   eco.setAvgHappiness(creaturesRig.getAverageHappiness());

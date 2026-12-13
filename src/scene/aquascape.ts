@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { INNER_HALF_D, INNER_HALF_W, WATER_Y, sandHeightAt } from './constants';
 import {
   createDriftwoodTexture,
@@ -1457,22 +1458,33 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     { x: -0.69, z: 0.82, rx: 0.035, ry: 0.02, rz: 0.03 },
   ];
 
-  // Reuse 6 varied sculpted micro-pebble unit geometries scaled per pebble for smooth 60fps
+  // Reuse 6 varied sculpted micro-pebble unit geometries, batched per material into 4 draw calls!
   const pebbleProtos = [0, 1, 2, 3, 4, 5].map((idx) =>
     createMicroPebbleGeometry(1, 1, 1, 11.3 + idx * 3.7)
   );
+  const pebbleBuckets: THREE.BufferGeometry[][] = pebbleMaterials.map(() => []);
+  const tmpDummy = new THREE.Object3D();
 
   pebbleSpecs.forEach((p, idx) => {
-    const geo = pebbleProtos[idx % pebbleProtos.length];
-    const mat = pebbleMaterials[idx % pebbleMaterials.length];
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.scale.set(p.rx, p.ry, p.rz);
+    const proto = pebbleProtos[idx % pebbleProtos.length];
+    const bucketIdx = idx % pebbleMaterials.length;
+    tmpDummy.scale.set(p.rx, p.ry, p.rz);
     const sy = sandHeightAt(p.x, p.z);
-    mesh.position.set(p.x, sy + p.ry * 0.2, p.z);
-    alignToSandSlope(mesh, p.x, p.z, idx * 1.37 + 0.4);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
+    tmpDummy.position.set(p.x, sy + p.ry * 0.2, p.z);
+    alignToSandSlope(tmpDummy, p.x, p.z, idx * 1.37 + 0.4);
+    tmpDummy.updateMatrix();
+    const cloned = proto.clone();
+    cloned.applyMatrix4(tmpDummy.matrix);
+    pebbleBuckets[bucketIdx].push(cloned);
+  });
+
+  pebbleBuckets.forEach((geos, bIdx) => {
+    if (geos.length === 0) return;
+    const merged = mergeGeometries(geos, false);
+    if (!merged) return;
+    const batchMesh = new THREE.Mesh(merged, pebbleMaterials[bIdx]);
+    batchMesh.receiveShadow = true;
+    group.add(batchMesh);
   });
 
   // ---------------------------------------------------------------------------
@@ -1782,23 +1794,35 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     { curve: spireForkCurve, t: 0.18, scale: 0.062, yOff: 0.036 },
   ];
 
+  // Batch all ~154 layered moss base pads, velvet mid-tufts, and lime tips into 3 single draw calls!
+  const mossBaseGeos: THREE.BufferGeometry[] = [];
+  const mossMidGeos: THREE.BufferGeometry[] = [];
+  const mossTipGeos: THREE.BufferGeometry[] = [];
+  const parentMat = new THREE.Matrix4();
+  const childObj = new THREE.Object3D();
+  const worldMat = new THREE.Matrix4();
+
   mossPatches.forEach((mp, idx) => {
     const rand = seededRand(400 + idx * 37);
     const pt = mp.curve.getPointAt(mp.t);
     const tang = mp.curve.getTangentAt(mp.t);
     const branchYaw = Math.atan2(tang.x, tang.z);
 
-    const cushionGroup = new THREE.Group();
-    cushionGroup.position.set(pt.x, pt.y + mp.yOff, pt.z);
-    cushionGroup.rotation.y = branchYaw;
+    tmpDummy.position.set(pt.x, pt.y + mp.yOff, pt.z);
+    tmpDummy.rotation.set(0, branchYaw, 0);
+    tmpDummy.scale.set(1, 1, 1);
+    tmpDummy.updateMatrix();
+    parentMat.copy(tmpDummy.matrix);
 
     // 1) Flattened mossy base pad hugging the driftwood ridge
-    const basePad = new THREE.Mesh(mossPadProtos[idx % mossPadProtos.length], mossBaseMat);
-    basePad.scale.set(mp.scale * 0.96, mp.scale * 0.92, mp.scale * 1.18);
-    basePad.position.set(0, -mp.scale * 0.05, 0);
-    basePad.castShadow = true;
-    basePad.receiveShadow = true;
-    cushionGroup.add(basePad);
+    childObj.position.set(0, -mp.scale * 0.05, 0);
+    childObj.rotation.set(0, 0, 0);
+    childObj.scale.set(mp.scale * 0.96, mp.scale * 0.92, mp.scale * 1.18);
+    childObj.updateMatrix();
+    worldMat.multiplyMatrices(parentMat, childObj.matrix);
+    const baseClone = mossPadProtos[idx % mossPadProtos.length].clone();
+    baseClone.applyMatrix4(worldMat);
+    mossBaseGeos.push(baseClone);
 
     // 2) Fine bumpy velvet sub-tufts layered naturally across the pad
     const subCount = 7;
@@ -1812,13 +1836,14 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
       const tuftH = mp.scale * (0.28 + (k === 0 ? 0.14 : rand() * 0.14));
       const sy = mp.scale * (0.04 + (1.0 - radFactor * 0.65) * 0.14);
 
-      const tuft = new THREE.Mesh(mossTuftProtos[(idx + k) % mossTuftProtos.length], mossMidMat);
-      tuft.scale.set(tuftR, tuftH, tuftR * (0.9 + rand() * 0.25));
-      tuft.position.set(sx, sy, sz);
-      tuft.rotation.y = rand() * Math.PI * 2;
-      tuft.castShadow = true;
-      tuft.receiveShadow = true;
-      cushionGroup.add(tuft);
+      childObj.position.set(sx, sy, sz);
+      childObj.rotation.set(0, rand() * Math.PI * 2, 0);
+      childObj.scale.set(tuftR, tuftH, tuftR * (0.9 + rand() * 0.25));
+      childObj.updateMatrix();
+      worldMat.multiplyMatrices(parentMat, childObj.matrix);
+      const tuftClone = mossTuftProtos[(idx + k) % mossTuftProtos.length].clone();
+      tuftClone.applyMatrix4(worldMat);
+      mossMidGeos.push(tuftClone);
 
       if (radFactor < 0.45) {
         peakLocalY = Math.max(peakLocalY, sy + tuftH * 0.52);
@@ -1836,16 +1861,15 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
       const tipH = mp.scale * (0.2 + rand() * 0.12);
       const ty = mp.scale * (0.15 + (1.0 - rFrac * 0.7) * 0.14);
 
-      const tip = new THREE.Mesh(mossTipProtos[(idx + h) % mossTipProtos.length], mossTipMat);
-      tip.scale.set(tipR, tipH, tipR * (0.85 + rand() * 0.3));
-      tip.position.set(tx, ty, tz);
-      tip.rotation.set((rand() - 0.5) * 0.3, rand() * Math.PI * 2, (rand() - 0.5) * 0.3);
-      // Skip heavy ink rings on tiny highlight tips so they glow like fresh chartreuse velvet
-      tip.userData.skipOutline = true;
-      cushionGroup.add(tip);
+      childObj.position.set(tx, ty, tz);
+      childObj.rotation.set((rand() - 0.5) * 0.3, rand() * Math.PI * 2, (rand() - 0.5) * 0.3);
+      childObj.scale.set(tipR, tipH, tipR * (0.85 + rand() * 0.3));
+      childObj.updateMatrix();
+      worldMat.multiplyMatrices(parentMat, childObj.matrix);
+      const tipClone = mossTipProtos[(idx + h) % mossTipProtos.length].clone();
+      tipClone.applyMatrix4(worldMat);
+      mossTipGeos.push(tipClone);
     }
-
-    group.add(cushionGroup);
 
     // Accurate shrimp perch seated cleanly right atop the layered moss cushion
     shrimpPerches.push(new THREE.Vector3(pt.x, pt.y + mp.yOff + peakLocalY + 0.008, pt.z));
@@ -1853,6 +1877,26 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
       plantPearlPoints.push(new THREE.Vector3(pt.x, pt.y + mp.yOff + peakLocalY + 0.024, pt.z));
     }
   });
+
+  const mergedMossBase = mergeGeometries(mossBaseGeos, false);
+  if (mergedMossBase) {
+    const m = new THREE.Mesh(mergedMossBase, mossBaseMat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    group.add(m);
+  }
+  const mergedMossMid = mergeGeometries(mossMidGeos, false);
+  if (mergedMossMid) {
+    const m = new THREE.Mesh(mergedMossMid, mossMidMat);
+    m.receiveShadow = true;
+    group.add(m);
+  }
+  const mergedMossTip = mergeGeometries(mossTipGeos, false);
+  if (mergedMossTip) {
+    const m = new THREE.Mesh(mergedMossTip, mossTipMat);
+    m.userData.skipOutline = true;
+    group.add(m);
+  }
 
   // ---------------------------------------------------------------------------
   // 4. Botanical Aquatic Flora (Real 3D Transform Sway — ZERO Outline Ghosting!)
@@ -2262,9 +2306,13 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
       pg.add(bud);
     }
 
-    // Delicate branching feathery underwater root curtain (skipOutline = true on all fine roots!)
+    // Delicate branching feathery underwater root curtain (batched into 2 draw calls per pad!)
     const rootCurtain = new THREE.Group();
     const strandCount = pc.s >= 0.8 ? 5 : 4;
+    const primaryRootGeos: THREE.BufferGeometry[] = [];
+    const featherHairGeos: THREE.BufferGeometry[] = [];
+    const hairDummy = new THREE.Object3D();
+
     for (let r = 0; r < strandCount; r++) {
       const rAng = (r / strandCount) * Math.PI * 2 + i * 0.7;
       const rx0 = Math.cos(rAng) * 0.022 * pc.s;
@@ -2280,37 +2328,47 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
         new THREE.Vector3(rx0 + swayX * 0.3, -len, rz0 + swayZ * 0.25),
       ]);
 
-      const primaryGeo = createTaperedBranchGeometry(rootCurve, 8, 4, 0.0036, 0.0014, {
-        ridgeAmp: 0,
-        twist: 0,
-        capStart: false,
-        capEnd: false,
-        vertexShading: false,
-      });
-      const primaryRoot = new THREE.Mesh(primaryGeo, rootPrimaryMat);
-      primaryRoot.userData.skipOutline = true;
-      rootCurtain.add(primaryRoot);
+      primaryRootGeos.push(
+        createTaperedBranchGeometry(rootCurve, 8, 4, 0.0036, 0.0014, {
+          ridgeAmp: 0,
+          twist: 0,
+          capStart: false,
+          capEnd: false,
+          vertexShading: false,
+        })
+      );
 
-      // Feathery lateral rootlet hairs branching obliquely downward along the primary strand
       const hairCount = 5;
       for (let h = 0; h < hairCount; h++) {
         const ht = 0.2 + (h / (hairCount - 1)) * 0.66;
         const hp = rootCurve.getPointAt(ht);
         const hAng = rAng + h * 1.85 + rand() * 0.6;
         const hairLen = (0.028 + (1 - Math.abs(ht - 0.5)) * 0.026) * pc.s;
-        const hairMesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.0015, 0.0007, hairLen, 3),
-          rootFeatherMat
-        );
-        hairMesh.position.set(
+        const hairGeo = new THREE.CylinderGeometry(0.0015, 0.0007, hairLen, 3);
+        hairDummy.position.set(
           hp.x + Math.cos(hAng) * hairLen * 0.34,
           hp.y - hairLen * 0.34,
           hp.z + Math.sin(hAng) * hairLen * 0.34
         );
-        hairMesh.rotation.set(Math.sin(hAng) * 0.85, 0, -Math.cos(hAng) * 0.85);
-        hairMesh.userData.skipOutline = true;
-        rootCurtain.add(hairMesh);
+        hairDummy.rotation.set(Math.sin(hAng) * 0.85, 0, -Math.cos(hAng) * 0.85);
+        hairDummy.scale.set(1, 1, 1);
+        hairDummy.updateMatrix();
+        hairGeo.applyMatrix4(hairDummy.matrix);
+        featherHairGeos.push(hairGeo);
       }
+    }
+
+    const mergedPrimaryRoots = mergeGeometries(primaryRootGeos, false);
+    if (mergedPrimaryRoots) {
+      const m = new THREE.Mesh(mergedPrimaryRoots, rootPrimaryMat);
+      m.userData.skipOutline = true;
+      rootCurtain.add(m);
+    }
+    const mergedFeatherHairs = mergeGeometries(featherHairGeos, false);
+    if (mergedFeatherHairs) {
+      const m = new THREE.Mesh(mergedFeatherHairs, rootFeatherMat);
+      m.userData.skipOutline = true;
+      rootCurtain.add(m);
     }
 
     pg.add(rootCurtain);
