@@ -699,11 +699,27 @@ export function createEnvironment(): EnvironmentRig {
   const windowGroup = new THREE.Group();
   windowGroup.position.set(2.45, 2.75, -3.48);
 
-  // Animated Painterly Storybook Outdoor Window Diorama (4 Switchable Cozy Views!)
+  // Hand-Painted Nanobanana Storybook Window Landscapes + Subtle Live Atmosphere!
   // 0 = Sunlit Garden, 1 = Autumn Maple, 2 = Rainy Afternoon, 3 = Lantern Twilight
+  const texLoader = new THREE.TextureLoader();
+  const baseUrl = './';
+  const loadWindowTex = (file: string) => {
+    const t = texLoader.load(`${baseUrl}textures/${file}`);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  };
+  const windowTextures: Record<WindowSceneId, THREE.Texture> = {
+    garden: loadWindowTex('window_garden.jpg'),
+    autumn: loadWindowTex('window_autumn.jpg'),
+    rain: loadWindowTex('window_rain.jpg'),
+    twilight: loadWindowTex('window_twilight.jpg'),
+  };
+
   const windowUniforms = {
     uTime: { value: 0 },
     uScene: { value: 0 },
+    uTex: { value: windowTextures.garden },
   };
   const windowGlassMat = new THREE.ShaderMaterial({
     uniforms: windowUniforms,
@@ -717,6 +733,7 @@ export function createEnvironment(): EnvironmentRig {
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uScene;
+      uniform sampler2D uTex;
       varying vec2 vUv;
 
       float hash21(vec2 p) {
@@ -725,186 +742,62 @@ export function createEnvironment(): EnvironmentRig {
         return fract(p.x * p.y);
       }
 
-      float softDisc(vec2 p, vec2 c, vec2 r) {
-        vec2 d = (p - c) / max(r, vec2(0.001));
-        return smoothstep(1.0, 0.15, length(d));
-      }
-
-      float cloud(vec2 uv, vec2 c, float s) {
-        float a = softDisc(uv, c, vec2(0.16, 0.06) * s);
-        float b = softDisc(uv, c + vec2(0.08, 0.025) * s, vec2(0.11, 0.055) * s);
-        float d = softDisc(uv, c - vec2(0.09, 0.015) * s, vec2(0.10, 0.045) * s);
-        return clamp(a + b * 0.8 + d * 0.75, 0.0, 1.0);
-      }
-
-      vec3 renderGarden(vec2 uv, float t) {
-        vec3 sky = mix(vec3(1.0, 0.94, 0.80), vec3(0.75, 0.89, 0.96), smoothstep(0.08, 0.96, uv.y));
-        // Warm morning sun glow
-        float sun = smoothstep(0.42, 0.0, length(uv - vec2(0.28, 0.80)));
-        sky += vec3(0.16, 0.13, 0.05) * sun;
-
-        // Drifting watercolor clouds
-        float c1 = cloud(uv, vec2(fract(0.22 + t * 0.007), 0.78), 1.05);
-        float c2 = cloud(uv, vec2(fract(0.74 + t * 0.005), 0.68), 0.85);
-        sky = mix(sky, vec3(1.0, 0.99, 0.95), clamp(c1 + c2, 0.0, 1.0) * 0.75);
-
-        // Distant rolling pastel meadow hills
-        float hFar = 0.34 + 0.07 * sin(uv.x * 4.2 + 0.6) + 0.03 * cos(uv.x * 9.0);
-        vec3 col = mix(sky, vec3(0.68, 0.80, 0.66), smoothstep(hFar + 0.012, hFar - 0.008, uv.y));
-
-        float hMid = 0.25 + 0.055 * sin(uv.x * 5.8 - 1.1) + 0.02 * sin(uv.x * 13.0);
-        col = mix(col, vec3(0.50, 0.68, 0.45), smoothstep(hMid + 0.01, hMid - 0.008, uv.y));
-
-        // Cozy terracotta cottage nestled on the sunny ridge
-        float wallMask = step(0.56, uv.x) * step(uv.x, 0.72) * step(0.21, uv.y) * step(uv.y, 0.32);
-        col = mix(col, vec3(0.95, 0.89, 0.78), wallMask);
-        float roofY = 0.32 + (0.075 - abs(uv.x - 0.64) * 0.82);
-        float roofMask = step(0.54, uv.x) * step(uv.x, 0.74) * step(0.315, uv.y) * step(uv.y, roofY);
-        col = mix(col, vec3(0.76, 0.39, 0.27), roofMask);
-        float winMask = step(0.61, uv.x) * step(uv.x, 0.67) * step(0.245, uv.y) * step(uv.y, 0.29);
-        col = mix(col, vec3(0.98, 0.84, 0.52), winMask);
-
-        // Foreground swaying sunlit garden foliage boughs
-        float sway = sin(t * 0.9 + uv.y * 4.0) * 0.012;
-        float leavesL = softDisc(uv + vec2(sway, 0.0), vec2(0.08, 0.16), vec2(0.24, 0.22))
-                      + softDisc(uv + vec2(sway, 0.0), vec2(0.18, 0.06), vec2(0.22, 0.16));
-        float leavesTop = softDisc(uv - vec2(sway, 0.0), vec2(0.92, 0.86), vec2(0.24, 0.20))
-                        + softDisc(uv - vec2(sway, 0.0), vec2(0.76, 0.95), vec2(0.20, 0.14));
-        float dapple = 0.84 + 0.16 * sin(uv.x * 26.0 + uv.y * 19.0);
-        col = mix(col, vec3(0.36, 0.56, 0.34), clamp(leavesL * dapple, 0.0, 1.0) * 0.78);
-        col = mix(col, vec3(0.46, 0.68, 0.38), clamp(leavesTop * dapple, 0.0, 1.0) * 0.65);
-
-        // Tiny drifting blossoms / sunlit pollen motes
-        float speck = smoothstep(0.012, 0.002, length(uv - vec2(fract(0.3 + t * 0.025), 0.45 + sin(t * 1.2) * 0.08)));
-        col += vec3(1.0, 0.96, 0.78) * speck * 0.7;
-        return col;
-      }
-
-      vec3 renderAutumn(vec2 uv, float t) {
-        vec3 sky = mix(vec3(0.99, 0.82, 0.62), vec3(0.78, 0.82, 0.88), smoothstep(0.08, 0.95, uv.y));
-        float sun = smoothstep(0.48, 0.0, length(uv - vec2(0.68, 0.52)));
-        sky += vec3(0.20, 0.11, 0.03) * sun;
-
-        float c1 = cloud(uv, vec2(fract(0.35 + t * 0.006), 0.76), 1.0);
-        sky = mix(sky, vec3(1.0, 0.92, 0.82), c1 * 0.55);
-
-        // Warm ochre & russet terraced hills
-        float hFar = 0.33 + 0.06 * sin(uv.x * 3.8 + 1.2);
-        vec3 col = mix(sky, vec3(0.74, 0.58, 0.48), smoothstep(hFar + 0.012, hFar - 0.008, uv.y));
-        float hMid = 0.22 + 0.05 * cos(uv.x * 5.2 - 0.5);
-        col = mix(col, vec3(0.62, 0.37, 0.25), smoothstep(hMid + 0.01, hMid - 0.008, uv.y));
-
-        // Swaying crimson & amber Japanese maple boughs framing the window
-        float sway = sin(t * 1.05 + uv.x * 5.0) * 0.015;
-        float maple1 = softDisc(uv + vec2(sway, 0.0), vec2(0.14, 0.82), vec2(0.28, 0.24))
-                     + softDisc(uv + vec2(sway, 0.0), vec2(0.34, 0.92), vec2(0.22, 0.16));
-        float maple2 = softDisc(uv - vec2(sway, 0.0), vec2(0.88, 0.72), vec2(0.25, 0.24))
-                     + softDisc(uv - vec2(sway, 0.0), vec2(0.82, 0.18), vec2(0.26, 0.20));
-        float tex = 0.8 + 0.2 * sin(uv.x * 32.0 - uv.y * 24.0);
-        col = mix(col, vec3(0.78, 0.27, 0.18), clamp(maple1 * tex, 0.0, 1.0) * 0.84);
-        col = mix(col, vec3(0.88, 0.50, 0.19), clamp(maple2 * tex, 0.0, 1.0) * 0.78);
-
-        // Gently falling golden & crimson autumn leaves
-        for (int i = 0; i < 6; i++) {
-          float fi = float(i);
-          float lx = fract(fi * 0.19 + 0.1 + sin(t * 0.8 + fi * 2.1) * 0.06 + t * 0.012);
-          float ly = fract(1.0 - (t * (0.045 + fi * 0.006) + fi * 0.23));
-          float leaf = smoothstep(0.022, 0.006, length((uv - vec2(lx, ly)) * vec2(1.0, 1.5)));
-          vec3 lCol = mod(fi, 2.0) < 0.5 ? vec3(0.86, 0.26, 0.16) : vec3(0.95, 0.66, 0.22);
-          col = mix(col, lCol, leaf * 0.9);
-        }
-        return col;
-      }
-
-      vec3 renderRain(vec2 uv, float t) {
-        vec3 sky = mix(vec3(0.72, 0.80, 0.82), vec3(0.50, 0.62, 0.69), smoothstep(0.05, 0.95, uv.y));
-        // Layered misty pine ridges
-        float m1 = 0.44 + 0.08 * sin(uv.x * 4.5 + 0.4) + 0.025 * sin(uv.x * 24.0);
-        vec3 col = mix(sky, vec3(0.46, 0.58, 0.60), smoothstep(m1 + 0.018, m1 - 0.01, uv.y));
-        float m2 = 0.29 + 0.06 * cos(uv.x * 5.2 - 1.3) + 0.02 * sin(uv.x * 32.0);
-        col = mix(col, vec3(0.32, 0.45, 0.46), smoothstep(m2 + 0.014, m2 - 0.008, uv.y));
-
-        // Cozy warm distant cabin window glowing through the mist
-        float glow = smoothstep(0.12, 0.0, length(uv - vec2(0.32, 0.22)));
-        col += vec3(0.42, 0.28, 0.10) * glow;
-        float wDot = step(0.30, uv.x) * step(uv.x, 0.34) * step(0.205, uv.y) * step(uv.y, 0.245);
-        col = mix(col, vec3(1.0, 0.86, 0.54), wDot);
-
-        // Soft diagonal falling rain streaks
-        vec2 rUv = vec2(uv.x * 28.0 + uv.y * 5.0, uv.y * 9.0 + t * 5.2);
-        vec2 cell = floor(rUv);
-        vec2 f = fract(rUv);
-        float rnd = hash21(cell);
-        float streak = smoothstep(0.11, 0.0, abs(f.x - rnd)) * smoothstep(0.0, 0.3, f.y) * smoothstep(1.0, 0.4, f.y);
-        col += vec3(0.84, 0.92, 0.96) * streak * 0.26;
-
-        // Soft slow raindrops gliding down the glass pane
-        vec2 dUv = vec2(uv.x * 11.0, uv.y * 7.0 + t * 0.28);
-        vec2 dCell = floor(dUv);
-        vec2 df = fract(dUv) - vec2(hash21(dCell) * 0.6 + 0.2, 0.5);
-        float drop = smoothstep(0.14, 0.04, length(df * vec2(1.3, 0.85)));
-        col += vec3(0.18, 0.22, 0.24) * drop * step(0.42, hash21(dCell + 7.3));
-        return col;
-      }
-
-      vec3 renderTwilight(vec2 uv, float t) {
-        vec3 sky = mix(vec3(0.58, 0.36, 0.44), vec3(0.14, 0.18, 0.34), smoothstep(0.06, 0.92, uv.y));
-        // Warm sunset horizon blush
-        sky += vec3(0.26, 0.14, 0.06) * smoothstep(0.38, 0.0, uv.y);
-
-        // Glowing crescent moon
-        float moonOuter = smoothstep(0.075, 0.064, length(uv - vec2(0.76, 0.78)));
-        float moonCut = smoothstep(0.068, 0.056, length(uv - vec2(0.795, 0.805)));
-        float crescent = clamp(moonOuter - moonCut, 0.0, 1.0);
-        float moonHalo = smoothstep(0.28, 0.0, length(uv - vec2(0.76, 0.78))) * 0.24;
-        sky += vec3(1.0, 0.94, 0.75) * (crescent * 0.95 + moonHalo);
-
-        // Twinkling tiny stars
-        vec2 sUv = uv * vec2(18.0, 22.0);
-        vec2 sc = floor(sUv);
-        vec2 sf = fract(sUv) - 0.5;
-        float sr = hash21(sc);
-        float twinkle = 0.55 + 0.45 * sin(t * 2.4 + sr * 25.0);
-        float star = step(0.90, sr) * step(0.45, uv.y) * smoothstep(0.14, 0.02, length(sf)) * twinkle;
-        sky += vec3(1.0, 0.96, 0.84) * star;
-
-        // Cozy hillside roofs silhouette
-        float hill = 0.28 + 0.05 * sin(uv.x * 4.5 + 0.8);
-        vec3 col = mix(sky, vec3(0.14, 0.14, 0.24), smoothstep(hill + 0.01, hill - 0.008, uv.y));
-
-        // Warm lit cottage windows + swaying golden paper lanterns
-        for (int i = 0; i < 4; i++) {
-          float fi = float(i);
-          vec2 wp = vec2(0.18 + fi * 0.21, 0.15 + mod(fi, 2.0) * 0.06);
-          float wGlow = smoothstep(0.11, 0.0, length(uv - wp));
-          col += vec3(0.46, 0.28, 0.08) * wGlow;
-          float pane = smoothstep(0.026, 0.016, max(abs(uv.x - wp.x), abs(uv.y - wp.y)));
-          col = mix(col, vec3(1.0, 0.85, 0.48), pane);
-        }
-
-        // Gentle warm paper lantern swaying near upper-left eaves
-        vec2 lanPos = vec2(0.24 + sin(t * 1.1) * 0.015, 0.72);
-        float lanGlow = smoothstep(0.18, 0.0, length(uv - lanPos));
-        float lanBody = smoothstep(0.042, 0.028, length((uv - lanPos) * vec2(1.25, 0.9)));
-        col += vec3(0.55, 0.28, 0.08) * lanGlow * 0.65;
-        col = mix(col, vec3(1.0, 0.78, 0.40), lanBody);
-        return col;
-      }
-
       void main() {
-        vec3 col;
+        // Aspect-cover UV framing (3:4 painting onto 2.6 x 3.1 windowpane, zero stretching!)
+        vec2 uv = vec2(vUv.x, 0.05 + vUv.y * 0.90);
+        // Very gentle living breeze parallax breathing on sky/foliage
+        vec2 driftUv = uv + vec2(sin(uTime * 0.32 + uv.y * 2.4) * 0.0018, 0.0);
+        vec3 col = texture2D(uTex, clamp(driftUv, 0.002, 0.998)).rgb * 1.06;
+
         if (uScene < 0.5) {
-          col = renderGarden(vUv, uTime);
+          // Sunlit Garden: warm morning sun shimmer + drifting golden pollen motes
+          float sunPulse = 0.035 * (0.5 + 0.5 * sin(uTime * 0.65));
+          col += vec3(0.08, 0.06, 0.02) * smoothstep(0.65, 0.0, length(vUv - vec2(0.32, 0.78))) + sunPulse * 0.25;
+          for (int i = 0; i < 4; i++) {
+            float fi = float(i);
+            vec2 mp = vec2(fract(fi * 0.27 + uTime * (0.016 + fi * 0.004)), fract(0.25 + fi * 0.19 + sin(uTime * 0.7 + fi) * 0.07));
+            float mote = smoothstep(0.014, 0.002, length(vUv - mp));
+            col += vec3(1.0, 0.96, 0.78) * mote * 0.55;
+          }
         } else if (uScene < 1.5) {
-          col = renderAutumn(vUv, uTime);
+          // Autumn Maple: warm golden sunbeams + gently falling maple leaves
+          for (int i = 0; i < 5; i++) {
+            float fi = float(i);
+            float lx = fract(fi * 0.21 + 0.08 + sin(uTime * 0.75 + fi * 2.3) * 0.055 + uTime * 0.010);
+            float ly = fract(1.0 - (uTime * (0.042 + fi * 0.005) + fi * 0.24));
+            float leaf = smoothstep(0.018, 0.005, length((vUv - vec2(lx, ly)) * vec2(1.0, 1.45)));
+            vec3 lCol = mod(fi, 2.0) < 0.5 ? vec3(0.92, 0.30, 0.14) : vec3(0.98, 0.68, 0.20);
+            col = mix(col, lCol, leaf * 0.82);
+          }
         } else if (uScene < 2.5) {
-          col = renderRain(vUv, uTime);
+          // Rainy Afternoon: soft animated diagonal rain streaks + slow windowpane droplets
+          vec2 rUv = vec2(vUv.x * 28.0 + vUv.y * 5.0, vUv.y * 9.0 + uTime * 4.8);
+          vec2 cell = floor(rUv);
+          vec2 f = fract(rUv);
+          float rnd = hash21(cell);
+          float streak = smoothstep(0.10, 0.0, abs(f.x - rnd)) * smoothstep(0.0, 0.3, f.y) * smoothstep(1.0, 0.4, f.y);
+          col += vec3(0.86, 0.93, 0.97) * streak * 0.24;
+
+          vec2 dUv = vec2(vUv.x * 11.0, vUv.y * 7.0 + uTime * 0.26);
+          vec2 dCell = floor(dUv);
+          vec2 df = fract(dUv) - vec2(hash21(dCell) * 0.6 + 0.2, 0.5);
+          float drop = smoothstep(0.13, 0.035, length(df * vec2(1.3, 0.85)));
+          col += vec3(0.20, 0.24, 0.26) * drop * step(0.45, hash21(dCell + 7.3));
         } else {
-          col = renderTwilight(vUv, uTime);
+          // Lantern Twilight: gentle warm lantern glow flicker + subtle twinkling upper stars
+          float flicker = 0.92 + 0.08 * sin(uTime * 3.1) * cos(uTime * 1.7);
+          col += vec3(0.09, 0.05, 0.01) * smoothstep(0.45, 0.0, length(vUv - vec2(0.32, 0.72))) * flicker;
+          vec2 sUv = vUv * vec2(18.0, 22.0);
+          vec2 sc = floor(sUv);
+          vec2 sf = fract(sUv) - 0.5;
+          float sr = hash21(sc);
+          float twinkle = 0.5 + 0.5 * sin(uTime * 2.6 + sr * 25.0);
+          float star = step(0.92, sr) * step(0.58, vUv.y) * smoothstep(0.12, 0.02, length(sf)) * twinkle;
+          col += vec3(1.0, 0.96, 0.84) * star * 0.65;
         }
 
-        // Subtle glass pane reflection sheen
-        float sheen = smoothstep(0.06, 0.0, abs((vUv.x * 0.75 + vUv.y * 0.55) - 0.86)) * 0.07;
+        // Subtle diagonal glass pane reflection sheen
+        float sheen = smoothstep(0.06, 0.0, abs((vUv.x * 0.75 + vUv.y * 0.55) - 0.86)) * 0.065;
         col += vec3(1.0, 0.99, 0.95) * sheen;
 
         gl_FragColor = vec4(col, 1.0);
@@ -2050,6 +1943,7 @@ export function createEnvironment(): EnvironmentRig {
     lampBulbMat,
     setWindowScene(sceneId: WindowSceneId) {
       windowUniforms.uScene.value = SCENE_INDEX[sceneId];
+      windowUniforms.uTex.value = windowTextures[sceneId];
     },
     update(time: number) {
       windowUniforms.uTime.value = time;

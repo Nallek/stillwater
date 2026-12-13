@@ -693,7 +693,7 @@ canvas.addEventListener('pointerup', (e) => {
     }
   }
 
-  // 2b. Check Marmalade the cozy orange tabby cat!
+  // 2b. Check Potato the cozy orange tabby cat!
   const catHits = raycaster.intersectObjects(catRig.pickables, false);
   if (catHits.length > 0) {
     const res = catRig.pet();
