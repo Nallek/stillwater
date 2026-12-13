@@ -6,10 +6,11 @@ import { EcosystemState, PlacedItemRecord, createEcosystemEngine } from './game/
 import { PlantSpeciesId, buildPlantSnapshot } from './game/plants';
 import { createInkPipeline } from './post/inkPipeline';
 import { createAquascape } from './scene/aquascape';
+import { createCozyCat } from './scene/cat';
 import { CAMERA_PRESETS, INNER_HALF_D, INNER_HALF_W, MOODS, MoodId, WATER_Y, sandHeightAt } from './scene/constants';
 import { SavedCreatureRecord, createCreatures } from './scene/creatures';
 import { createDecorSystem } from './scene/decor';
-import { createEnvironment } from './scene/environment';
+import { WindowSceneId, createEnvironment } from './scene/environment';
 import { createTankGlass } from './scene/tank';
 import { createWaterSystem } from './scene/water';
 import { createHud } from './ui/hud';
@@ -20,6 +21,7 @@ interface StillwaterSave {
   eco: Partial<EcosystemState>;
   creatures: SavedCreatureRecord[];
   mood?: MoodId;
+  windowScene?: WindowSceneId;
 }
 
 const canvas = document.getElementById('scene-canvas') as HTMLCanvasElement;
@@ -90,6 +92,10 @@ const eco = createEcosystemEngine();
 const envRig = createEnvironment();
 scene.add(envRig.group);
 
+const catRig = createCozyCat();
+scene.add(catRig.group);
+const catFishTarget = new THREE.Vector3();
+
 const waterRig = createWaterSystem();
 scene.add(waterRig.group);
 
@@ -100,6 +106,7 @@ const decorRig = createDecorSystem(aquascapeRig, waterRig);
 scene.add(decorRig.group);
 
 let currentMood: MoodId = 'afternoon';
+let currentWindowScene: WindowSceneId = 'garden';
 let selectedCreatureId: string | null = null;
 let selectedPlantId: PlantSpeciesId | null = null;
 let followSelected = false;
@@ -150,17 +157,27 @@ interface ActivePlacement {
 
 let activePlacement: ActivePlacement | null = null;
 const _ghostBox = new THREE.Box3();
-const SOLID_ORNAMENTS = new Set<string>(['driftwood', 'riverStone', 'lavaRock', 'terracottaHide', 'amphora']);
+const _paddedGhostBox = new THREE.Box3();
 
-function checkOverlapWithExisting(itemId: string, x: number, z: number, footprint: number): boolean {
-  if (!SOLID_ORNAMENTS.has(itemId)) return false;
-  for (const placed of eco.state.placedItems) {
-    if (!SOLID_ORNAMENTS.has(placed.id)) continue;
-    const otherMeta = getCatalogItem(placed.id);
-    const otherR = otherMeta?.footprintRadius ?? 0.2;
-    const minSep = (footprint + otherR) * 0.72;
-    if (Math.hypot(x - placed.x, z - placed.z) < minSep) {
-      return true;
+function boxesOverlapXZ(a: THREE.Box3, b: THREE.Box3): boolean {
+  return a.min.x < b.max.x && a.max.x > b.min.x && a.min.z < b.max.z && a.max.z > b.min.z;
+}
+
+function checkOverlapWithExisting(ghostBox: THREE.Box3, surfaceOnly: boolean): boolean {
+  _paddedGhostBox.copy(ghostBox);
+  // Small clean margin so neighboring silhouettes never kiss or clip during sway/bobbing
+  const pad = surfaceOnly ? 0.03 : 0.015;
+  _paddedGhostBox.min.x -= pad;
+  _paddedGhostBox.max.x += pad;
+  _paddedGhostBox.min.z -= pad;
+  _paddedGhostBox.max.z += pad;
+
+  for (const placed of aquascapeRig.placedBoxes) {
+    if (surfaceOnly === placed.surfaceOnly) {
+      if (boxesOverlapXZ(_paddedGhostBox, placed.box)) return true;
+    } else {
+      // Surface Frogbit may float peacefully over low floor decor, but never clip tall stems/spires
+      if (_paddedGhostBox.intersectsBox(placed.box)) return true;
     }
   }
   return false;
@@ -173,7 +190,7 @@ function checkOverlapWithExisting(itemId: string, x: number, z: number, footprin
 function syncGhostTransform() {
   if (!activePlacement) return;
   const ap = activePlacement;
-  const wallMargin = 0.045;
+  const wallMargin = ap.surfaceOnly || ap.item.category === 'plants' ? 0.085 : 0.055;
   const minBoundX = -INNER_HALF_W + wallMargin;
   const maxBoundX = INNER_HALF_W - wallMargin;
   const minBoundZ = -INNER_HALF_D + wallMargin;
@@ -198,9 +215,10 @@ function syncGhostTransform() {
   ap.ghost.position.set(ap.x, y1, ap.z);
   ap.ghost.rotation.y = ap.rotY;
   ap.ghost.updateMatrixWorld(true);
+  _ghostBox.setFromObject(bodyObj);
 
-  // Check solid ornament-to-ornament overlap and tint ghost red if colliding
-  const blocked = checkOverlapWithExisting(ap.item.id, ap.x, ap.z, ap.footprint);
+  // Check exact 3D Box3 overlap against ALL placed plants & ornaments and tint ghost red if colliding
+  const blocked = checkOverlapWithExisting(_ghostBox, ap.surfaceOnly);
   ap.valid = !blocked;
   const gMat = ap.ghost.userData.ghostMat as THREE.MeshStandardMaterial | undefined;
   const rMat = ap.ghost.userData.ringMat as THREE.MeshBasicMaterial | undefined;
@@ -259,7 +277,7 @@ function confirmPlacement() {
   if (!activePlacement) return;
   syncGhostTransform();
   if (!activePlacement.valid) {
-    hud.showToast('Too close to another solid ornament — move slightly to clear space');
+    hud.showToast('Too close to another plant or ornament — move slightly to clear space');
     return;
   }
   const { item, isFreeStarter, x, z, rotY } = activePlacement;
@@ -298,6 +316,7 @@ function saveGameNow() {
       eco: eco.toSaveData(),
       creatures: creaturesRig.exportCreatures(),
       mood: currentMood,
+      windowScene: currentWindowScene,
     };
     window.localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
   } catch {
@@ -315,22 +334,49 @@ function tryLoadSavedGame(): boolean {
     eco.loadSaveData(parsed.eco);
     if (Array.isArray(parsed.eco.placedItems)) {
       for (const rec of parsed.eco.placedItems) {
-        // Re-clamp saved placements strictly inside glass walls using their exact rotated Box3!
+        // Re-clamp saved placements strictly inside glass walls AND resolve any legacy overlap!
         const tmpGhost = decorRig.createGhostPreview(rec.id);
-        const y0 = rec.id === 'frogbit' ? WATER_Y + 0.008 : sandHeightAt(rec.x, rec.z);
-        tmpGhost.position.set(rec.x, y0, rec.z);
-        tmpGhost.rotation.y = rec.rotY;
-        tmpGhost.updateMatrixWorld(true);
+        const surf = rec.id === 'frogbit';
+        const meta = getCatalogItem(rec.id);
+        const wm = surf || meta?.category === 'plants' ? 0.085 : 0.055;
         const bObj = (tmpGhost.userData.bodyObj as THREE.Object3D | undefined) ?? tmpGhost;
-        _ghostBox.setFromObject(bObj);
-        let cx = rec.x;
-        let cz = rec.z;
-        const wm = 0.045;
-        if (_ghostBox.min.x < -INNER_HALF_W + wm) cx += -INNER_HALF_W + wm - _ghostBox.min.x;
-        if (_ghostBox.max.x > INNER_HALF_W - wm) cx -= _ghostBox.max.x - (INNER_HALF_W - wm);
-        if (_ghostBox.min.z < -INNER_HALF_D + wm) cz += -INNER_HALF_D + wm - _ghostBox.min.z;
-        if (_ghostBox.max.z > INNER_HALF_D - wm) cz -= _ghostBox.max.z - (INNER_HALF_D - wm);
-        const cleanRec: PlacedItemRecord = { id: rec.id, x: cx, z: cz, rotY: rec.rotY };
+
+        const clampPos = (tx: number, tz: number) => {
+          const y0 = surf ? WATER_Y + 0.008 : sandHeightAt(tx, tz);
+          tmpGhost.position.set(tx, y0, tz);
+          tmpGhost.rotation.y = rec.rotY;
+          tmpGhost.updateMatrixWorld(true);
+          _ghostBox.setFromObject(bObj);
+          let nx = tx;
+          let nz = tz;
+          if (_ghostBox.min.x < -INNER_HALF_W + wm) nx += -INNER_HALF_W + wm - _ghostBox.min.x;
+          if (_ghostBox.max.x > INNER_HALF_W - wm) nx -= _ghostBox.max.x - (INNER_HALF_W - wm);
+          if (_ghostBox.min.z < -INNER_HALF_D + wm) nz += -INNER_HALF_D + wm - _ghostBox.min.z;
+          if (_ghostBox.max.z > INNER_HALF_D - wm) nz -= _ghostBox.max.z - (INNER_HALF_D - wm);
+          const y1 = surf ? WATER_Y + 0.008 : sandHeightAt(nx, nz);
+          tmpGhost.position.set(nx, y1, nz);
+          tmpGhost.updateMatrixWorld(true);
+          _ghostBox.setFromObject(bObj);
+          return { x: nx, z: nz };
+        };
+
+        let chosen = clampPos(rec.x, rec.z);
+        if (checkOverlapWithExisting(_ghostBox, surf)) {
+          // Spiral search for nearest clip-free location
+          outer: for (let ring = 1; ring <= 8; ring++) {
+            const rad = ring * 0.14;
+            for (let a = 0; a < 12; a++) {
+              const ang = (a / 12) * Math.PI * 2;
+              const cand = clampPos(rec.x + Math.cos(ang) * rad, rec.z + Math.sin(ang) * rad);
+              if (!checkOverlapWithExisting(_ghostBox, surf)) {
+                chosen = cand;
+                break outer;
+              }
+            }
+          }
+        }
+
+        const cleanRec: PlacedItemRecord = { id: rec.id, x: chosen.x, z: chosen.z, rotY: rec.rotY };
         decorRig.placeItemAt(cleanRec.id, cleanRec.x, cleanRec.z, cleanRec.rotY, false);
         eco.recordPlacedItem(cleanRec);
       }
@@ -344,6 +390,9 @@ function tryLoadSavedGame(): boolean {
     if (parsed.mood && MOODS[parsed.mood]) {
       applyMood(parsed.mood);
     }
+    if (parsed.windowScene) {
+      applyWindowScene(parsed.windowScene, true);
+    }
     return true;
   } catch {
     return false;
@@ -355,6 +404,7 @@ function tryLoadSavedGame(): boolean {
 // ---------------------------------------------------------------------------
 const CAM_CYCLE: Array<{ key: string; label: string }> = [
   { key: 'diorama', label: 'Diorama' },
+  { key: 'room', label: 'Cozy Room' },
   { key: 'shrimp', label: 'Close-Up' },
   { key: 'fish', label: 'Mid-Water' },
   { key: 'top', label: 'Surface' },
@@ -363,6 +413,23 @@ let camCycleIndex = 0;
 let cameraLerpActive = false;
 const targetCamPos = new THREE.Vector3().copy(CAMERA_PRESETS.diorama.position);
 const targetOrbit = new THREE.Vector3().copy(CAMERA_PRESETS.diorama.target);
+
+function applyWindowScene(ws: WindowSceneId, silent = false) {
+  currentWindowScene = ws;
+  envRig.setWindowScene(ws);
+  document.querySelectorAll<HTMLButtonElement>('.window-btn[data-window]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.window === ws);
+  });
+  if (!silent) {
+    const names: Record<WindowSceneId, string> = {
+      garden: 'Sunlit Garden outside the window',
+      autumn: 'Autumn Maple courtyard outside',
+      rain: 'Cozy Rainy Afternoon outside',
+      twilight: 'Lantern Twilight dusk outside',
+    };
+    hud.showToast(names[ws]);
+  }
+}
 
 function applyMood(moodId: MoodId) {
   currentMood = moodId;
@@ -465,6 +532,15 @@ const hud = createHud(eco, {
   onMoodChange(mood) {
     applyMood(mood);
     saveGameNow();
+  },
+  onWindowSceneChange(ws) {
+    applyWindowScene(ws);
+    saveGameNow();
+  },
+  onCycleCatSpot() {
+    const res = catRig.cycleSpot();
+    hud.showToast(res.message);
+    renderer.shadowMap.needsUpdate = true;
   },
   onToggleAging(enabled) {
     eco.state.settings.agingEnabled = enabled;
@@ -617,6 +693,14 @@ canvas.addEventListener('pointerup', (e) => {
     }
   }
 
+  // 2b. Check Marmalade the cozy orange tabby cat!
+  const catHits = raycaster.intersectObjects(catRig.pickables, false);
+  if (catHits.length > 0) {
+    const res = catRig.pet();
+    hud.showToast(res.message);
+    return;
+  }
+
   // 3. Otherwise ripple water surface
   const waterHits = raycaster.intersectObject(waterRig.surfaceMesh, false);
   if (waterHits.length > 0) {
@@ -752,12 +836,15 @@ function animate() {
   controls.update();
 
   envRig.deskCausticUniforms.uTime.value = elapsed;
+  envRig.update(elapsed);
   // Subtle green algae tint when an algae bloom builds past 46%
   waterRig.setAlgaeTint(Math.max(0, (eco.state.algae - 46) / 50));
   waterRig.update(elapsed, dt);
   aquascapeRig.update(elapsed);
   decorRig.update(elapsed, eco.state.plantHealth);
   creaturesRig.update(elapsed, dt, eco.state);
+  const hasCatTarget = creaturesRig.getFocusFishPosition(catFishTarget);
+  catRig.update(elapsed, dt, hasCatTarget ? catFishTarget : null);
 
   hudTickAccum += dt;
   if (hudTickAccum >= 0.25) {

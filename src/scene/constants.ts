@@ -139,6 +139,10 @@ export const CAMERA_PRESETS: Record<string, CameraPreset> = {
     position: new THREE.Vector3(3.45, 2.75, 3.85),
     target: new THREE.Vector3(0.0, 1.02, 0.0),
   },
+  room: {
+    position: new THREE.Vector3(1.15, 2.85, 5.45),
+    target: new THREE.Vector3(0.15, 1.35, -0.45),
+  },
   shrimp: {
     position: new THREE.Vector3(1.55, 1.48, 1.82),
     target: new THREE.Vector3(-0.18, 0.92, -0.05),

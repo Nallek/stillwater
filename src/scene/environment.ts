@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { createSketchbookPageTexture, createWoodTexture } from './textures';
 
+export type WindowSceneId = 'garden' | 'autumn' | 'rain' | 'twilight';
+
 export interface EnvironmentRig {
   group: THREE.Group;
   deskCausticUniforms: {
@@ -10,6 +12,8 @@ export interface EnvironmentRig {
   };
   lampLight: THREE.PointLight;
   lampBulbMat: THREE.MeshStandardMaterial;
+  setWindowScene: (scene: WindowSceneId) => void;
+  update: (time: number) => void;
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -695,15 +699,14 @@ export function createEnvironment(): EnvironmentRig {
   const windowGroup = new THREE.Group();
   windowGroup.position.set(2.45, 2.75, -3.48);
 
-  // Warm sunlit glass gradient + very subtle painterly distant foliage silhouettes outside
+  // Animated Painterly Storybook Outdoor Window Diorama (4 Switchable Cozy Views!)
+  // 0 = Sunlit Garden, 1 = Autumn Maple, 2 = Rainy Afternoon, 3 = Lantern Twilight
+  const windowUniforms = {
+    uTime: { value: 0 },
+    uScene: { value: 0 },
+  };
   const windowGlassMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uSkyTop: { value: new THREE.Color('#f4f7ec') },
-      uSkyMid: { value: new THREE.Color('#fff9e5') },
-      uSkyLow: { value: new THREE.Color('#ffefc9') },
-      uFoliageLight: { value: new THREE.Color('#d7e3be') },
-      uFoliageMid: { value: new THREE.Color('#becfa3') },
-    },
+    uniforms: windowUniforms,
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       void main() {
@@ -712,55 +715,195 @@ export function createEnvironment(): EnvironmentRig {
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform vec3 uSkyTop;
-      uniform vec3 uSkyMid;
-      uniform vec3 uSkyLow;
-      uniform vec3 uFoliageLight;
-      uniform vec3 uFoliageMid;
+      uniform float uTime;
+      uniform float uScene;
       varying vec2 vUv;
 
-      float softCluster(vec2 p, vec2 c, vec2 r) {
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float softDisc(vec2 p, vec2 c, vec2 r) {
         vec2 d = (p - c) / max(r, vec2(0.001));
         return smoothstep(1.0, 0.15, length(d));
       }
 
+      float cloud(vec2 uv, vec2 c, float s) {
+        float a = softDisc(uv, c, vec2(0.16, 0.06) * s);
+        float b = softDisc(uv, c + vec2(0.08, 0.025) * s, vec2(0.11, 0.055) * s);
+        float d = softDisc(uv, c - vec2(0.09, 0.015) * s, vec2(0.10, 0.045) * s);
+        return clamp(a + b * 0.8 + d * 0.75, 0.0, 1.0);
+      }
+
+      vec3 renderGarden(vec2 uv, float t) {
+        vec3 sky = mix(vec3(1.0, 0.94, 0.80), vec3(0.75, 0.89, 0.96), smoothstep(0.08, 0.96, uv.y));
+        // Warm morning sun glow
+        float sun = smoothstep(0.42, 0.0, length(uv - vec2(0.28, 0.80)));
+        sky += vec3(0.16, 0.13, 0.05) * sun;
+
+        // Drifting watercolor clouds
+        float c1 = cloud(uv, vec2(fract(0.22 + t * 0.007), 0.78), 1.05);
+        float c2 = cloud(uv, vec2(fract(0.74 + t * 0.005), 0.68), 0.85);
+        sky = mix(sky, vec3(1.0, 0.99, 0.95), clamp(c1 + c2, 0.0, 1.0) * 0.75);
+
+        // Distant rolling pastel meadow hills
+        float hFar = 0.34 + 0.07 * sin(uv.x * 4.2 + 0.6) + 0.03 * cos(uv.x * 9.0);
+        vec3 col = mix(sky, vec3(0.68, 0.80, 0.66), smoothstep(hFar + 0.012, hFar - 0.008, uv.y));
+
+        float hMid = 0.25 + 0.055 * sin(uv.x * 5.8 - 1.1) + 0.02 * sin(uv.x * 13.0);
+        col = mix(col, vec3(0.50, 0.68, 0.45), smoothstep(hMid + 0.01, hMid - 0.008, uv.y));
+
+        // Cozy terracotta cottage nestled on the sunny ridge
+        float wallMask = step(0.56, uv.x) * step(uv.x, 0.72) * step(0.21, uv.y) * step(uv.y, 0.32);
+        col = mix(col, vec3(0.95, 0.89, 0.78), wallMask);
+        float roofY = 0.32 + (0.075 - abs(uv.x - 0.64) * 0.82);
+        float roofMask = step(0.54, uv.x) * step(uv.x, 0.74) * step(0.315, uv.y) * step(uv.y, roofY);
+        col = mix(col, vec3(0.76, 0.39, 0.27), roofMask);
+        float winMask = step(0.61, uv.x) * step(uv.x, 0.67) * step(0.245, uv.y) * step(uv.y, 0.29);
+        col = mix(col, vec3(0.98, 0.84, 0.52), winMask);
+
+        // Foreground swaying sunlit garden foliage boughs
+        float sway = sin(t * 0.9 + uv.y * 4.0) * 0.012;
+        float leavesL = softDisc(uv + vec2(sway, 0.0), vec2(0.08, 0.16), vec2(0.24, 0.22))
+                      + softDisc(uv + vec2(sway, 0.0), vec2(0.18, 0.06), vec2(0.22, 0.16));
+        float leavesTop = softDisc(uv - vec2(sway, 0.0), vec2(0.92, 0.86), vec2(0.24, 0.20))
+                        + softDisc(uv - vec2(sway, 0.0), vec2(0.76, 0.95), vec2(0.20, 0.14));
+        float dapple = 0.84 + 0.16 * sin(uv.x * 26.0 + uv.y * 19.0);
+        col = mix(col, vec3(0.36, 0.56, 0.34), clamp(leavesL * dapple, 0.0, 1.0) * 0.78);
+        col = mix(col, vec3(0.46, 0.68, 0.38), clamp(leavesTop * dapple, 0.0, 1.0) * 0.65);
+
+        // Tiny drifting blossoms / sunlit pollen motes
+        float speck = smoothstep(0.012, 0.002, length(uv - vec2(fract(0.3 + t * 0.025), 0.45 + sin(t * 1.2) * 0.08)));
+        col += vec3(1.0, 0.96, 0.78) * speck * 0.7;
+        return col;
+      }
+
+      vec3 renderAutumn(vec2 uv, float t) {
+        vec3 sky = mix(vec3(0.99, 0.82, 0.62), vec3(0.78, 0.82, 0.88), smoothstep(0.08, 0.95, uv.y));
+        float sun = smoothstep(0.48, 0.0, length(uv - vec2(0.68, 0.52)));
+        sky += vec3(0.20, 0.11, 0.03) * sun;
+
+        float c1 = cloud(uv, vec2(fract(0.35 + t * 0.006), 0.76), 1.0);
+        sky = mix(sky, vec3(1.0, 0.92, 0.82), c1 * 0.55);
+
+        // Warm ochre & russet terraced hills
+        float hFar = 0.33 + 0.06 * sin(uv.x * 3.8 + 1.2);
+        vec3 col = mix(sky, vec3(0.74, 0.58, 0.48), smoothstep(hFar + 0.012, hFar - 0.008, uv.y));
+        float hMid = 0.22 + 0.05 * cos(uv.x * 5.2 - 0.5);
+        col = mix(col, vec3(0.62, 0.37, 0.25), smoothstep(hMid + 0.01, hMid - 0.008, uv.y));
+
+        // Swaying crimson & amber Japanese maple boughs framing the window
+        float sway = sin(t * 1.05 + uv.x * 5.0) * 0.015;
+        float maple1 = softDisc(uv + vec2(sway, 0.0), vec2(0.14, 0.82), vec2(0.28, 0.24))
+                     + softDisc(uv + vec2(sway, 0.0), vec2(0.34, 0.92), vec2(0.22, 0.16));
+        float maple2 = softDisc(uv - vec2(sway, 0.0), vec2(0.88, 0.72), vec2(0.25, 0.24))
+                     + softDisc(uv - vec2(sway, 0.0), vec2(0.82, 0.18), vec2(0.26, 0.20));
+        float tex = 0.8 + 0.2 * sin(uv.x * 32.0 - uv.y * 24.0);
+        col = mix(col, vec3(0.78, 0.27, 0.18), clamp(maple1 * tex, 0.0, 1.0) * 0.84);
+        col = mix(col, vec3(0.88, 0.50, 0.19), clamp(maple2 * tex, 0.0, 1.0) * 0.78);
+
+        // Gently falling golden & crimson autumn leaves
+        for (int i = 0; i < 6; i++) {
+          float fi = float(i);
+          float lx = fract(fi * 0.19 + 0.1 + sin(t * 0.8 + fi * 2.1) * 0.06 + t * 0.012);
+          float ly = fract(1.0 - (t * (0.045 + fi * 0.006) + fi * 0.23));
+          float leaf = smoothstep(0.022, 0.006, length((uv - vec2(lx, ly)) * vec2(1.0, 1.5)));
+          vec3 lCol = mod(fi, 2.0) < 0.5 ? vec3(0.86, 0.26, 0.16) : vec3(0.95, 0.66, 0.22);
+          col = mix(col, lCol, leaf * 0.9);
+        }
+        return col;
+      }
+
+      vec3 renderRain(vec2 uv, float t) {
+        vec3 sky = mix(vec3(0.72, 0.80, 0.82), vec3(0.50, 0.62, 0.69), smoothstep(0.05, 0.95, uv.y));
+        // Layered misty pine ridges
+        float m1 = 0.44 + 0.08 * sin(uv.x * 4.5 + 0.4) + 0.025 * sin(uv.x * 24.0);
+        vec3 col = mix(sky, vec3(0.46, 0.58, 0.60), smoothstep(m1 + 0.018, m1 - 0.01, uv.y));
+        float m2 = 0.29 + 0.06 * cos(uv.x * 5.2 - 1.3) + 0.02 * sin(uv.x * 32.0);
+        col = mix(col, vec3(0.32, 0.45, 0.46), smoothstep(m2 + 0.014, m2 - 0.008, uv.y));
+
+        // Cozy warm distant cabin window glowing through the mist
+        float glow = smoothstep(0.12, 0.0, length(uv - vec2(0.32, 0.22)));
+        col += vec3(0.42, 0.28, 0.10) * glow;
+        float wDot = step(0.30, uv.x) * step(uv.x, 0.34) * step(0.205, uv.y) * step(uv.y, 0.245);
+        col = mix(col, vec3(1.0, 0.86, 0.54), wDot);
+
+        // Soft diagonal falling rain streaks
+        vec2 rUv = vec2(uv.x * 28.0 + uv.y * 5.0, uv.y * 9.0 + t * 5.2);
+        vec2 cell = floor(rUv);
+        vec2 f = fract(rUv);
+        float rnd = hash21(cell);
+        float streak = smoothstep(0.11, 0.0, abs(f.x - rnd)) * smoothstep(0.0, 0.3, f.y) * smoothstep(1.0, 0.4, f.y);
+        col += vec3(0.84, 0.92, 0.96) * streak * 0.26;
+
+        // Soft slow raindrops gliding down the glass pane
+        vec2 dUv = vec2(uv.x * 11.0, uv.y * 7.0 + t * 0.28);
+        vec2 dCell = floor(dUv);
+        vec2 df = fract(dUv) - vec2(hash21(dCell) * 0.6 + 0.2, 0.5);
+        float drop = smoothstep(0.14, 0.04, length(df * vec2(1.3, 0.85)));
+        col += vec3(0.18, 0.22, 0.24) * drop * step(0.42, hash21(dCell + 7.3));
+        return col;
+      }
+
+      vec3 renderTwilight(vec2 uv, float t) {
+        vec3 sky = mix(vec3(0.58, 0.36, 0.44), vec3(0.14, 0.18, 0.34), smoothstep(0.06, 0.92, uv.y));
+        // Warm sunset horizon blush
+        sky += vec3(0.26, 0.14, 0.06) * smoothstep(0.38, 0.0, uv.y);
+
+        // Glowing crescent moon
+        float moonOuter = smoothstep(0.075, 0.064, length(uv - vec2(0.76, 0.78)));
+        float moonCut = smoothstep(0.068, 0.056, length(uv - vec2(0.795, 0.805)));
+        float crescent = clamp(moonOuter - moonCut, 0.0, 1.0);
+        float moonHalo = smoothstep(0.28, 0.0, length(uv - vec2(0.76, 0.78))) * 0.24;
+        sky += vec3(1.0, 0.94, 0.75) * (crescent * 0.95 + moonHalo);
+
+        // Twinkling tiny stars
+        vec2 sUv = uv * vec2(18.0, 22.0);
+        vec2 sc = floor(sUv);
+        vec2 sf = fract(sUv) - 0.5;
+        float sr = hash21(sc);
+        float twinkle = 0.55 + 0.45 * sin(t * 2.4 + sr * 25.0);
+        float star = step(0.90, sr) * step(0.45, uv.y) * smoothstep(0.14, 0.02, length(sf)) * twinkle;
+        sky += vec3(1.0, 0.96, 0.84) * star;
+
+        // Cozy hillside roofs silhouette
+        float hill = 0.28 + 0.05 * sin(uv.x * 4.5 + 0.8);
+        vec3 col = mix(sky, vec3(0.14, 0.14, 0.24), smoothstep(hill + 0.01, hill - 0.008, uv.y));
+
+        // Warm lit cottage windows + swaying golden paper lanterns
+        for (int i = 0; i < 4; i++) {
+          float fi = float(i);
+          vec2 wp = vec2(0.18 + fi * 0.21, 0.15 + mod(fi, 2.0) * 0.06);
+          float wGlow = smoothstep(0.11, 0.0, length(uv - wp));
+          col += vec3(0.46, 0.28, 0.08) * wGlow;
+          float pane = smoothstep(0.026, 0.016, max(abs(uv.x - wp.x), abs(uv.y - wp.y)));
+          col = mix(col, vec3(1.0, 0.85, 0.48), pane);
+        }
+
+        // Gentle warm paper lantern swaying near upper-left eaves
+        vec2 lanPos = vec2(0.24 + sin(t * 1.1) * 0.015, 0.72);
+        float lanGlow = smoothstep(0.18, 0.0, length(uv - lanPos));
+        float lanBody = smoothstep(0.042, 0.028, length((uv - lanPos) * vec2(1.25, 0.9)));
+        col += vec3(0.55, 0.28, 0.08) * lanGlow * 0.65;
+        col = mix(col, vec3(1.0, 0.78, 0.40), lanBody);
+        return col;
+      }
+
       void main() {
-        // Warm luminous morning-afternoon sky gradient
-        vec3 col = mix(uSkyLow, uSkyMid, smoothstep(0.0, 0.52, vUv.y));
-        col = mix(col, uSkyTop, smoothstep(0.52, 1.0, vUv.y));
+        vec3 col;
+        if (uScene < 0.5) {
+          col = renderGarden(vUv, uTime);
+        } else if (uScene < 1.5) {
+          col = renderAutumn(vUv, uTime);
+        } else if (uScene < 2.5) {
+          col = renderRain(vUv, uTime);
+        } else {
+          col = renderTwilight(vUv, uTime);
+        }
 
-        // Soft sunlit bloom in upper left-center
-        float sunHalo = smoothstep(0.85, 0.0, length(vUv - vec2(0.32, 0.78)));
-        col += vec3(0.05, 0.04, 0.02) * sunHalo;
-
-        // Soft painterly distant sunlit foliage silhouettes outside (very subtle, warm, atmospheric)
-        float bough1 =
-          softCluster(vUv, vec2(0.14, 0.24), vec2(0.24, 0.22)) * 0.55 +
-          softCluster(vUv, vec2(0.30, 0.14), vec2(0.22, 0.18)) * 0.48 +
-          softCluster(vUv, vec2(0.08, 0.44), vec2(0.18, 0.16)) * 0.42;
-
-        float bough2 =
-          softCluster(vUv, vec2(0.86, 0.78), vec2(0.24, 0.20)) * 0.48 +
-          softCluster(vUv, vec2(0.70, 0.88), vec2(0.20, 0.16)) * 0.40 +
-          softCluster(vUv, vec2(0.92, 0.58), vec2(0.16, 0.18)) * 0.36;
-
-        float boughLow =
-          softCluster(vUv, vec2(0.76, 0.10), vec2(0.26, 0.15)) * 0.45 +
-          softCluster(vUv, vec2(0.54, 0.07), vec2(0.20, 0.12)) * 0.32;
-
-        float dapple = 0.82 + 0.18 * sin(vUv.x * 16.0 + vUv.y * 11.0) * cos(vUv.y * 14.0 - vUv.x * 9.0);
-        float farLeaves = clamp((bough1 + bough2 + boughLow) * dapple, 0.0, 1.0);
-        float deepLeaves = clamp(
-          softCluster(vUv, vec2(0.10, 0.16), vec2(0.18, 0.15)) * 0.55 +
-          softCluster(vUv, vec2(0.90, 0.82), vec2(0.17, 0.14)) * 0.45,
-          0.0,
-          1.0
-        );
-
-        col = mix(col, uFoliageLight, farLeaves * 0.34);
-        col = mix(col, uFoliageMid, deepLeaves * 0.26);
-
-        // Gentle diagonal sunlit pane reflection sheen
+        // Subtle glass pane reflection sheen
         float sheen = smoothstep(0.06, 0.0, abs((vUv.x * 0.75 + vUv.y * 0.55) - 0.86)) * 0.07;
         col += vec3(1.0, 0.99, 0.95) * sheen;
 
@@ -1577,10 +1720,339 @@ export function createEnvironment(): EnvironmentRig {
   lampGroup.add(shadePivot);
   group.add(lampGroup);
 
+  // =========================================================================
+  // 8. COZY SUNLIT STUDIO ROOM DETAILS (WAINSCOTING, CURTAINS, BOOKSHELF,
+  //    BOTANICAL FRAMED PRINTS, WINDOWSILL SUCCULENT, FIELD GUIDES & FOOD JAR)
+  // =========================================================================
+  const wainscotMat = new THREE.MeshStandardMaterial({
+    color: '#dfd0b8',
+    roughness: 0.88,
+  });
+  const trimWoodMat = new THREE.MeshStandardMaterial({
+    map: woodTex,
+    color: '#c4966a',
+    roughness: 0.72,
+  });
+
+  // Warm hardwood studio floor beneath the desk
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: woodTex,
+    color: '#b4875e',
+    roughness: 0.82,
+  });
+  const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(24, 18), floorMat);
+  floorMesh.rotation.x = -Math.PI * 0.5;
+  floorMesh.position.set(0, -3.88, 1.0);
+  floorMesh.receiveShadow = true;
+  group.add(floorMesh);
+
+  // Back wall & left wall wooden wainscoting + chair rail + baseboard
+  const backWainscot = new THREE.Mesh(new THREE.BoxGeometry(24, 4.9, 0.04), wainscotMat);
+  backWainscot.position.set(0, -1.45, -3.53);
+  backWainscot.receiveShadow = true;
+  group.add(backWainscot);
+
+  const backChairRail = new THREE.Mesh(new THREE.BoxGeometry(24, 0.11, 0.09), trimWoodMat);
+  backChairRail.position.set(0, 1.02, -3.50);
+  backChairRail.receiveShadow = true;
+  group.add(backChairRail);
+
+  const leftWainscot = new THREE.Mesh(new THREE.BoxGeometry(0.04, 4.9, 18), wainscotMat);
+  leftWainscot.position.set(-5.58, -1.45, 1.5);
+  leftWainscot.receiveShadow = true;
+  group.add(leftWainscot);
+
+  const leftChairRail = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.11, 18), trimWoodMat);
+  leftChairRail.position.set(-5.55, 1.02, 1.5);
+  leftChairRail.receiveShadow = true;
+  group.add(leftChairRail);
+
+  // Soft pleated linen curtains framing the sunlit window (zero clipping with casing/sill!)
+  const curtainMat = new THREE.MeshStandardMaterial({
+    color: '#f4ebd9',
+    roughness: 0.92,
+    side: THREE.DoubleSide,
+  });
+  const curtainRod = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 3.85, 12), darkBrassMat);
+  curtainRod.rotation.z = Math.PI * 0.5;
+  curtainRod.position.set(2.45, 4.62, -3.28);
+  group.add(curtainRod);
+  for (const fx of [0.5, 4.4]) {
+    const fin = new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), brassMat);
+    fin.position.set(fx, 4.62, -3.28);
+    group.add(fin);
+  }
+  const buildCurtainPanel = (centerX: number) => {
+    const g = new THREE.Group();
+    g.position.set(centerX, 2.86, -3.26);
+    const geo = new THREE.PlaneGeometry(0.62, 3.48, 12, 10);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i);
+      const py = pos.getY(i);
+      const pleat = Math.sin(px * 26.0) * 0.045;
+      const drape = Math.sin(((py + 1.74) / 3.48) * Math.PI) * 0.02;
+      pos.setZ(i, pleat + drape);
+    }
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, curtainMat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    g.add(mesh);
+    return g;
+  };
+  group.add(buildCurtainPanel(0.84));
+  group.add(buildCurtainPanel(4.06));
+
+  // Cozy Windowsill Succulent Pot & Amber Apothecary Bottle (left sill — right sill stays clear for Marmalade!)
+  const sillPot = new THREE.Group();
+  sillPot.position.set(1.48, 1.23, -3.26);
+  const miniPotMat = new THREE.MeshStandardMaterial({ color: '#e6d8c3', roughness: 0.52 });
+  const miniPot = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.085, 0.16, 16), miniPotMat);
+  miniPot.position.y = 0.08;
+  miniPot.castShadow = true;
+  sillPot.add(miniPot);
+  const succMat = new THREE.MeshStandardMaterial({ color: '#7ea46d', roughness: 0.62 });
+  for (let i = 0; i < 10; i++) {
+    const ring = i < 4 ? 0 : 1;
+    const ang = (i / (ring === 0 ? 4 : 6)) * Math.PI * 2 + ring * 0.5;
+    const petal = new THREE.Mesh(new THREE.SphereGeometry(ring === 0 ? 0.045 : 0.056, 8, 6), succMat);
+    petal.scale.set(0.72, 0.45, 1.38);
+    petal.position.set(Math.cos(ang) * (ring === 0 ? 0.032 : 0.068), 0.175 + (1 - ring) * 0.025, Math.sin(ang) * (ring === 0 ? 0.032 : 0.068));
+    petal.rotation.set(ring === 0 ? -0.45 : -0.25, Math.atan2(Math.cos(ang), Math.sin(ang)), 0);
+    sillPot.add(petal);
+  }
+  group.add(sillPot);
+
+  const bottleMat = new THREE.MeshPhysicalMaterial({
+    color: '#c97e36',
+    roughness: 0.16,
+    transparent: true,
+    opacity: 0.78,
+  });
+  const amberBottle = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.055, 0.18, 14), bottleMat);
+  amberBottle.position.set(1.80, 1.32, -3.28);
+  amberBottle.userData.skipOutline = true;
+  group.add(amberBottle);
+  const bottleNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.065, 12), bottleMat);
+  bottleNeck.position.set(1.80, 1.44, -3.28);
+  bottleNeck.userData.skipOutline = true;
+  group.add(bottleNeck);
+
+  // Floating Oak Wall Bookshelf (Back Wall, Left of Window — x in [-3.55, -0.75], y = 2.55)
+  const shelfGroup = new THREE.Group();
+  shelfGroup.position.set(-2.15, 2.55, -3.28);
+  const shelfBoard = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.095, 0.52), trimWoodMat);
+  shelfBoard.castShadow = true;
+  shelfBoard.receiveShadow = true;
+  shelfGroup.add(shelfBoard);
+  for (const bx of [-1.05, 1.05]) {
+    const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.28, 0.42), darkBrassMat);
+    bracket.position.set(bx, -0.18, -0.04);
+    shelfGroup.add(bracket);
+  }
+
+  // Row of warm linen-bound books on the floating shelf
+  const bookSpecs = [
+    { x: -0.72, w: 0.11, h: 0.56, d: 0.36, col: '#5c7559', tilt: 0 },
+    { x: -0.60, w: 0.10, h: 0.62, d: 0.38, col: '#b85c42', tilt: 0 },
+    { x: -0.49, w: 0.09, h: 0.52, d: 0.35, col: '#d8a65a', tilt: 0 },
+    { x: -0.38, w: 0.11, h: 0.58, d: 0.37, col: '#4a6275', tilt: 0 },
+    { x: -0.26, w: 0.09, h: 0.48, d: 0.34, col: '#e3d5bc', tilt: 0 },
+    { x: -0.11, w: 0.10, h: 0.54, d: 0.36, col: '#8d5142', tilt: -0.22 },
+  ];
+  for (const bk of bookSpecs) {
+    const bMat = new THREE.MeshStandardMaterial({ color: bk.col, roughness: 0.85 });
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(bk.w, bk.h, bk.d), bMat);
+    mesh.position.set(bk.x, 0.048 + bk.h * 0.5, -0.02);
+    mesh.rotation.z = bk.tilt;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    shelfGroup.add(mesh);
+  }
+
+  // Trailing Ivy Ceramic Planter on the left end of the bookshelf
+  const ivyPot = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.11, 0.22, 16), potMat);
+  ivyPot.position.set(-1.12, 0.155, 0.02);
+  ivyPot.castShadow = true;
+  shelfGroup.add(ivyPot);
+  const ivyLeafMat = new THREE.MeshStandardMaterial({ color: '#538246', roughness: 0.58, side: THREE.DoubleSide });
+  const ivyLeafGeo = createHeartLeafGeometry(0.11, 0.052);
+  for (let v = 0; v < 3; v++) {
+    const vCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.12 + (v - 1) * 0.05, 0.26, 0.06),
+      new THREE.Vector3(-1.18 + (v - 1) * 0.09, 0.14, 0.24),
+      new THREE.Vector3(-1.14 + (v - 1) * 0.12, -0.22 - v * 0.12, 0.28),
+      new THREE.Vector3(-1.08 + (v - 1) * 0.14, -0.58 - v * 0.16, 0.25),
+    ]);
+    const vine = new THREE.Mesh(new THREE.TubeGeometry(vCurve, 12, 0.006, 5, false), stemMat);
+    vine.userData.skipOutline = true;
+    shelfGroup.add(vine);
+    for (let k = 1; k <= 6; k++) {
+      const pt = vCurve.getPointAt(k / 6.3);
+      const lf = new THREE.Mesh(ivyLeafGeo, ivyLeafMat);
+      lf.position.copy(pt);
+      lf.rotation.set(0.65, (k % 2 === 0 ? 1 : -1) * 0.75 + v * 0.3, 0.2);
+      shelfGroup.add(lf);
+    }
+  }
+
+  // Little Glass Cloche / Botanical Specimen Jar on the right side of the shelf
+  const clocheBase = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.16, 0.04, 16), trimWoodMat);
+  clocheBase.position.set(0.76, 0.068, 0.0);
+  shelfGroup.add(clocheBase);
+  const clocheMoss = new THREE.Mesh(new THREE.SphereGeometry(0.10, 10, 8), succMat);
+  clocheMoss.scale.set(1.1, 0.65, 1.0);
+  clocheMoss.position.set(0.76, 0.11, 0.0);
+  shelfGroup.add(clocheMoss);
+  const clocheGlass = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.135, 0.18, 8, 16),
+    new THREE.MeshPhysicalMaterial({ color: '#eef7f4', roughness: 0.08, transparent: true, opacity: 0.28, depthWrite: false })
+  );
+  clocheGlass.position.set(0.76, 0.21, 0.0);
+  clocheGlass.userData.skipOutline = true;
+  shelfGroup.add(clocheGlass);
+  group.add(shelfGroup);
+
+  // Framed Botanical Watercolor Prints on the Back Wall & Left Wall
+  function createFramedArtTexture(seed: number, accent: string, leafCol: string): THREE.CanvasTexture {
+    const [c, ctx] = makeCanvas(256, 320);
+    const rand = seededRand(seed);
+    ctx.fillStyle = '#f8f1e1';
+    ctx.fillRect(0, 0, 256, 320);
+    // Soft watercolor wash backdrop
+    const wash = ctx.createRadialGradient(128, 150, 12, 128, 150, 110);
+    wash.addColorStop(0, accent);
+    wash.addColorStop(1, 'rgba(248, 241, 225, 0)');
+    ctx.fillStyle = wash;
+    ctx.fillRect(16, 16, 224, 288);
+    // Botanical pressed sprig illustration
+    ctx.strokeStyle = '#4a4035';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(128, 268);
+    ctx.quadraticCurveTo(118, 175, 134, 66);
+    ctx.stroke();
+    ctx.fillStyle = leafCol;
+    for (let i = 0; i < 7; i++) {
+      const t = i / 6;
+      const y = 235 - t * 145;
+      const side = i % 2 === 0 ? 1 : -1;
+      ctx.save();
+      ctx.translate(128 + side * 6, y);
+      ctx.rotate(side * (0.55 - t * 0.2));
+      ctx.beginPath();
+      ctx.ellipse(side * 24, 0, 26 * (1 - t * 0.3), 11 * (1 - t * 0.2), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    // Delicate caption lines
+    ctx.fillStyle = 'rgba(74, 64, 53, 0.35)';
+    ctx.fillRect(82, 284, 92, 3);
+    ctx.fillRect(98, 294, 60, 2.5);
+    for (let i = 0; i < 250; i++) {
+      ctx.fillStyle = 'rgba(130, 108, 82, 0.06)';
+      ctx.fillRect(rand() * 256, rand() * 320, 2, 2);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  function buildFramedPrint(w: number, h: number, seed: number, accent: string, leafCol: string) {
+    const fg = new THREE.Group();
+    const border = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, h + 0.1, 0.05), trimWoodMat);
+    border.castShadow = true;
+    fg.add(border);
+    const canvas = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshStandardMaterial({ map: createFramedArtTexture(seed, accent, leafCol), roughness: 0.9 })
+    );
+    canvas.position.z = 0.028;
+    fg.add(canvas);
+    return fg;
+  }
+
+  const backPrint = buildFramedPrint(0.82, 1.04, 5101, 'rgba(218, 178, 128, 0.26)', '#5e8450');
+  backPrint.position.set(-1.75, 3.82, -3.50);
+  group.add(backPrint);
+
+  const leftPrint1 = buildFramedPrint(0.76, 0.96, 5207, 'rgba(176, 206, 176, 0.28)', '#4c7554');
+  leftPrint1.position.set(-5.53, 2.85, -0.55);
+  leftPrint1.rotation.y = Math.PI * 0.5;
+  group.add(leftPrint1);
+
+  const leftPrint2 = buildFramedPrint(0.68, 0.86, 5311, 'rgba(226, 166, 138, 0.28)', '#a85a46');
+  leftPrint2.position.set(-5.53, 2.75, 0.55);
+  leftPrint2.rotation.y = Math.PI * 0.5;
+  group.add(leftPrint2);
+
+  // Stacked Aquarium Field Guides (back-right corner of desk, well clear of lamp & cat cushion!)
+  const deskBooks = new THREE.Group();
+  deskBooks.position.set(3.55, 0.0, -1.62);
+  deskBooks.rotation.y = -0.28;
+  const db1 = new THREE.Mesh(
+    new THREE.BoxGeometry(0.76, 0.12, 0.56),
+    new THREE.MeshStandardMaterial({ color: '#4c6557', roughness: 0.86 })
+  );
+  db1.position.y = 0.06;
+  db1.castShadow = true;
+  db1.receiveShadow = true;
+  deskBooks.add(db1);
+  const db2 = new THREE.Mesh(
+    new THREE.BoxGeometry(0.66, 0.10, 0.48),
+    new THREE.MeshStandardMaterial({ color: '#c47b54', roughness: 0.86 })
+  );
+  db2.position.set(-0.02, 0.17, 0.01);
+  db2.rotation.y = 0.18;
+  db2.castShadow = true;
+  db2.receiveShadow = true;
+  deskBooks.add(db2);
+  group.add(deskBooks);
+
+  // Corked Glass Fish-Food Jar (next to lamp, clear of tank & cat cushion!)
+  const jarGroup = new THREE.Group();
+  jarGroup.position.set(1.62, 0.0, -1.72);
+  const jarGlassMat = new THREE.MeshPhysicalMaterial({
+    color: '#f5faf8',
+    roughness: 0.12,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+  const jarBody = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.098, 0.20, 16), jarGlassMat);
+  jarBody.position.y = 0.10;
+  jarBody.userData.skipOutline = true;
+  jarGroup.add(jarBody);
+  const foodFill = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.082, 0.084, 0.11, 14),
+    new THREE.MeshStandardMaterial({ color: '#c48647', roughness: 0.92 })
+  );
+  foodFill.position.y = 0.06;
+  jarGroup.add(foodFill);
+  const jarCork = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.064, 0.06, 14), coasterMat);
+  jarCork.position.y = 0.215;
+  jarCork.castShadow = true;
+  jarGroup.add(jarCork);
+  group.add(jarGroup);
+
+  const SCENE_INDEX: Record<WindowSceneId, number> = {
+    garden: 0,
+    autumn: 1,
+    rain: 2,
+    twilight: 3,
+  };
+
   return {
     group,
     deskCausticUniforms,
     lampLight,
     lampBulbMat,
+    setWindowScene(sceneId: WindowSceneId) {
+      windowUniforms.uScene.value = SCENE_INDEX[sceneId];
+    },
+    update(time: number) {
+      windowUniforms.uTime.value = time;
+    },
   };
 }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { DecorItemId, PlaceableItemId, PlantItemId } from '../game/catalog';
 import { AquascapeRig } from './aquascape';
-import { WATER_Y, sandHeightAt } from './constants';
+import { INNER_HALF_D, INNER_HALF_W, WATER_Y, sandHeightAt } from './constants';
 import { createDriftwoodTexture, createMossTexture, createStoneTexture } from './textures';
 import { WaterRig, enhanceUnderwaterMaterial, waterWaveOffset } from './water';
 
@@ -31,6 +31,7 @@ interface DynamicFloat {
   obj: THREE.Object3D;
   bx: number;
   bz: number;
+  outerR: number;
   phase: number;
 }
 
@@ -1593,6 +1594,19 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     aquascape.plantPickables.push(hit);
   }
 
+  const _tmpBox = new THREE.Box3();
+  function recordPlacedBox(id: string, obj: THREE.Object3D, surfaceOnly = false, padXZ = 0.02) {
+    obj.scale.setScalar(1);
+    obj.updateMatrixWorld(true);
+    _tmpBox.setFromObject(obj);
+    const box = _tmpBox.clone();
+    box.min.x -= padXZ;
+    box.max.x += padXZ;
+    box.min.z -= padXZ;
+    box.max.z += padXZ;
+    aquascape.placedBoxes.push({ id, box, surfaceOnly });
+  }
+
   function registerPopIn(obj: THREE.Object3D, targetScale = 1.0, animate = true, isLivingPlant = false) {
     if (isLivingPlant) livingPlants.push(obj);
     if (!animate) {
@@ -1672,19 +1686,25 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       }
 
       group.add(container);
+      recordPlacedBox('mossCushion', container, false, 0.015);
       registerPopIn(container, 1, animatePopIn, true);
-      aquascape.shrimpPerches.push(new THREE.Vector3(x, py + 0.052, z));
-      aquascape.plantPearlPoints.push(new THREE.Vector3(x, py + 0.09, z));
+      aquascape.colliders.spheres.push({
+        center: new THREE.Vector3(x, sy + 0.015, z),
+        radius: 0.125,
+      });
+      aquascape.shrimpPerches.push(new THREE.Vector3(x, py + 0.068, z));
+      aquascape.plantPearlPoints.push(new THREE.Vector3(x, py + 0.095, z));
       aquascape.habitat.mossPatchCount += 1;
       addAddedPlantHit('moss', x, py + 0.03, z, 0.16);
       return container.position.clone();
     }
 
     if (id === 'vallisneria') {
-      // Veined Vallisneria ribbon cluster with basal rosette crown & creeping stolon runner
+      // Veined Vallisneria ribbon cluster with non-intersecting radially fanned blades & creeping stolon
       const cluster = new THREE.Group();
       cluster.position.set(x, sy - 0.02, z);
       cluster.rotation.y = rotY;
+      const maxH = Math.max(0.62, WATER_Y - sy - 0.12);
 
       // Compact basal crown sheath nestled in sand
       const crown = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), crownMat);
@@ -1693,157 +1713,187 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       crown.receiveShadow = true;
       cluster.add(crown);
 
-      // Creeping stolon runner & emerging baby daughter shoot
+      // Creeping stolon runner & emerging baby daughter shoot cleanly outside the parent ring
       const stolonAng = index * 1.4 + 0.6;
-      const sx = Math.cos(stolonAng) * 0.12;
-      const sz = Math.sin(stolonAng) * 0.12;
+      const sx = Math.cos(stolonAng) * 0.145;
+      const sz = Math.sin(stolonAng) * 0.145;
       const stolonCurve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(0, 0.018, 0),
-        new THREE.Vector3(sx * 0.5, 0.028, sz * 0.5),
+        new THREE.Vector3(sx * 0.5, 0.026, sz * 0.5),
         new THREE.Vector3(sx, 0.014, sz),
       ]);
-      const stolon = new THREE.Mesh(new THREE.TubeGeometry(stolonCurve, 8, 0.008, 6, false), crownMat);
+      const stolon = new THREE.Mesh(new THREE.TubeGeometry(stolonCurve, 8, 0.0075, 6, false), crownMat);
       stolon.userData.skipOutline = true;
       cluster.add(stolon);
 
-      const babyCrown = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 6), crownMat);
+      const babyCrown = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), crownMat);
       babyCrown.scale.set(1.1, 0.65, 1.1);
       babyCrown.position.set(sx, 0.016, sz);
       babyCrown.userData.skipOutline = true;
       cluster.add(babyCrown);
 
-      // 8 sculpted veined ribbon blades (outer mature + inner young sunlit shoots)
-      const bladeCount = 8;
-      for (let i = 0; i < bladeCount; i++) {
-        const isYoung = i >= 6;
-        const a = (i / bladeCount) * Math.PI * 2 + index * 0.9;
-        const rad = isYoung ? 0.022 : 0.048 + (i % 2) * 0.016;
-        const h = isYoung ? 0.58 + (i - 6) * 0.16 : 0.92 + (i % 3) * 0.21;
-        const w = isYoung ? 0.058 : 0.08 + (i % 2) * 0.014;
-        const curve = (isYoung ? 0.09 : 0.16 + (i % 3) * 0.045) * (i % 2 === 0 ? 1 : 0.82);
-        const twist = (i % 2 === 0 ? 1 : -1) * (0.42 + (i % 3) * 0.16);
+      // 6 outer mature + 2 inner young blades oriented strictly RADIALLY OUTWARD so zero blades ever cross!
+      const outerCount = 6;
+      for (let i = 0; i < outerCount; i++) {
+        const a = (i / outerCount) * Math.PI * 2 + index * 0.55;
+        const rad = 0.058;
+        const dx = Math.cos(a);
+        const dz = Math.sin(a);
+        const h = Math.min(maxH, 0.84 + (i % 3) * 0.16);
+        const w = 0.068 + (i % 2) * 0.01;
+        const curve = 0.13 + (i % 3) * 0.028;
+        const twist = (i % 2 === 0 ? 1 : -1) * 0.24;
 
-        const blade = new THREE.Mesh(
-          createVallisneriaBladeGeo(h, w, curve, twist),
-          isYoung ? vallisYoungMat : vallisMat
-        );
-        blade.position.set(Math.cos(a) * rad, 0.01, Math.sin(a) * rad);
-        blade.rotation.y = a + 0.35;
+        const blade = new THREE.Mesh(createVallisneriaBladeGeo(h, w, curve, twist), vallisMat);
+        blade.position.set(dx * rad, 0.012, dz * rad);
+        // Point local +Z (arch direction) strictly radially outward (dx, dz)!
+        blade.rotation.y = Math.atan2(dx, dz);
         blade.castShadow = true;
         cluster.add(blade);
         sways.push({
           obj: blade,
           baseX: 0,
           baseZ: 0,
-          amp: isYoung ? 0.04 : 0.052,
-          speed: 1.05 + (i % 4) * 0.12,
-          phase: x * 3 + i * 0.85,
+          amp: 0.036,
+          speed: 1.02 + (i % 3) * 0.1,
+          phase: x * 3 + i * 0.65,
         });
       }
 
-      // 2 delicate daughter-shoot blades rising from the creeping stolon
+      for (let i = 0; i < 2; i++) {
+        const a = (i * Math.PI) + (Math.PI / outerCount) + index * 0.55;
+        const rad = 0.024;
+        const dx = Math.cos(a);
+        const dz = Math.sin(a);
+        const h = Math.min(maxH * 0.72, 0.54 + i * 0.14);
+        const blade = new THREE.Mesh(createVallisneriaBladeGeo(h, 0.052, 0.055, i === 0 ? 0.18 : -0.18), vallisYoungMat);
+        blade.position.set(dx * rad, 0.018, dz * rad);
+        blade.rotation.y = Math.atan2(dx, dz);
+        blade.castShadow = true;
+        cluster.add(blade);
+        sways.push({
+          obj: blade,
+          baseX: 0,
+          baseZ: 0,
+          amp: 0.028,
+          speed: 1.15 + i * 0.12,
+          phase: x * 3 + 4.2 + i,
+        });
+      }
+
+      // 2 delicate daughter-shoot blades fanning outward AWAY from parent crown
       for (let b = 0; b < 2; b++) {
+        const outAng = stolonAng + (b === 0 ? -0.45 : 0.45);
+        const odx = Math.cos(outAng);
+        const odz = Math.sin(outAng);
         const subBlade = new THREE.Mesh(
-          createVallisneriaBladeGeo(0.36 + b * 0.12, 0.046, 0.075, b === 0 ? 0.3 : -0.3),
+          createVallisneriaBladeGeo(Math.min(maxH * 0.5, 0.34 + b * 0.1), 0.042, 0.068, b === 0 ? 0.2 : -0.2),
           vallisYoungMat
         );
-        subBlade.position.set(sx, 0.01, sz);
-        subBlade.rotation.y = stolonAng + (b - 0.5) * 1.4;
+        subBlade.position.set(sx + odx * 0.014, 0.012, sz + odz * 0.014);
+        subBlade.rotation.y = Math.atan2(odx, odz);
         subBlade.castShadow = true;
         cluster.add(subBlade);
         sways.push({
           obj: subBlade,
           baseX: 0,
           baseZ: 0,
-          amp: 0.042,
-          speed: 1.25 + b * 0.15,
-          phase: z * 3 + b * 1.7,
+          amp: 0.032,
+          speed: 1.2 + b * 0.12,
+          phase: z * 3 + b * 1.4,
         });
       }
 
       group.add(cluster);
+      recordPlacedBox('vallisneria', cluster, false, 0.025);
       registerPopIn(cluster, 1, animatePopIn, true);
-      aquascape.plantPearlPoints.push(new THREE.Vector3(x, Math.min(WATER_Y - 0.2, sy + 1.05), z));
+      aquascape.colliders.plantCapsules.push({
+        a: new THREE.Vector3(x, sy + 0.05, z),
+        b: new THREE.Vector3(x, Math.min(WATER_Y - 0.14, sy + maxH * 0.85), z),
+        radius: 0.135,
+      });
+      aquascape.plantPearlPoints.push(new THREE.Vector3(x, Math.min(WATER_Y - 0.2, sy + maxH * 0.88), z));
       aquascape.habitat.plantClusterCount += 1;
-      addAddedPlantHit('vallisneria', x, sy + 0.62, z, 0.24);
+      addAddedPlantHit('vallisneria', x, sy + 0.56, z, 0.24);
       return cluster.position.clone();
     }
 
     if (id === 'javaFern') {
-      // Sculpted Java Fern with creeping knotty basal rhizome, holdfast rootlets & veined ruffled fronds
+      // Sculpted Java Fern with creeping knotty basal rhizome & cleanly fanned non-intersecting fronds
       const fern = new THREE.Group();
       fern.position.set(x, sy - 0.01, z);
       fern.rotation.y = rotY;
+      const maxH = Math.max(0.5, WATER_Y - sy - 0.14);
 
-      // Creeping horizontal basal rhizome
       const rhizomeCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-0.12, 0.022, 0.018),
-        new THREE.Vector3(-0.04, 0.032, -0.01),
+        new THREE.Vector3(-0.13, 0.022, 0.015),
+        new THREE.Vector3(-0.04, 0.03, -0.01),
         new THREE.Vector3(0.05, 0.028, 0.012),
-        new THREE.Vector3(0.13, 0.022, -0.008),
+        new THREE.Vector3(0.14, 0.022, -0.008),
       ]);
       const rhizome = new THREE.Mesh(
-        new THREE.TubeGeometry(rhizomeCurve, 12, 0.016, 7, false),
+        new THREE.TubeGeometry(rhizomeCurve, 12, 0.015, 7, false),
         rhizomeMat
       );
       rhizome.castShadow = true;
       rhizome.receiveShadow = true;
       fern.add(rhizome);
 
-      // Fine dark holdfast rootlets gripping down into the sand
       for (let r = 0; r < 6; r++) {
         const rt = 0.12 + (r / 5) * 0.76;
         const rp = rhizomeCurve.getPointAt(rt);
         const side = r % 2 === 0 ? 1 : -1;
         const rootCurve = new THREE.CatmullRomCurve3([
           rp.clone(),
-          new THREE.Vector3(rp.x + side * 0.02, rp.y - 0.02, rp.z + side * 0.035),
-          new THREE.Vector3(rp.x + side * 0.035, -0.025, rp.z + side * 0.065),
+          new THREE.Vector3(rp.x + side * 0.02, rp.y - 0.02, rp.z + side * 0.032),
+          new THREE.Vector3(rp.x + side * 0.032, -0.022, rp.z + side * 0.058),
         ]);
         const rootlet = new THREE.Mesh(
-          new THREE.TubeGeometry(rootCurve, 5, 0.0038, 4, false),
+          new THREE.TubeGeometry(rootCurve, 5, 0.0036, 4, false),
           rhizomeMat
         );
         rootlet.userData.skipOutline = true;
         fern.add(rootlet);
       }
 
-      // 6 lush veined Java Fern fronds arching organically from the rhizome
-      const frondCount = 6;
-      for (let f = 0; f < frondCount; f++) {
-        const isYoung = f === frondCount - 1;
-        const ft = 0.14 + (f / (frondCount - 1)) * 0.74;
-        const anchor = rhizomeCurve.getPointAt(ft);
+      // 6 fronds fanned strictly outward in distinct angular sectors (zero blade-to-blade slicing!)
+      const frondSpecs = [
+        { t: 0.12, ang: Math.PI * 0.84, pitch: 0.28, h: 0.62, w: 0.118, curve: 0.14, young: false },
+        { t: 0.28, ang: -Math.PI * 0.78, pitch: 0.25, h: 0.72, w: 0.124, curve: 0.15, young: false },
+        { t: 0.45, ang: Math.PI * 0.42, pitch: 0.18, h: 0.78, w: 0.128, curve: 0.13, young: false },
+        { t: 0.62, ang: -Math.PI * 0.36, pitch: 0.22, h: 0.70, w: 0.122, curve: 0.15, young: false },
+        { t: 0.80, ang: Math.PI * 0.12, pitch: 0.28, h: 0.60, w: 0.114, curve: 0.14, young: false },
+        { t: 0.52, ang: -Math.PI * 0.06, pitch: 0.12, h: 0.42, w: 0.088, curve: 0.08, young: true },
+      ];
 
+      frondSpecs.forEach((fs, f) => {
+        const anchor = rhizomeCurve.getPointAt(fs.t);
+        const dx = Math.cos(fs.ang);
+        const dz = Math.sin(fs.ang);
         const pivot = new THREE.Group();
-        pivot.position.copy(anchor);
-        const baseZ = ((f - 2.5) / 2.5) * 0.24;
-        const baseX = (f % 2 === 0 ? 1 : -1) * 0.14;
-        pivot.rotation.set(baseX, (f - 2.5) * 0.52, baseZ);
+        pivot.position.set(anchor.x + dx * 0.018, anchor.y, anchor.z + dz * 0.018);
+        pivot.rotation.y = Math.atan2(dx, dz);
+        pivot.rotation.x = fs.pitch;
 
-        const fh = isYoung ? 0.44 : 0.68 + (f % 3) * 0.14;
-        const fw = isYoung ? 0.10 : 0.145 + (f % 2) * 0.022;
-        const curve = isYoung ? 0.09 : 0.15 + (f % 3) * 0.035;
-
-        // Main veined ruffled lanceolate frond blade
+        const fh = Math.min(maxH, fs.h);
         const mainBlade = new THREE.Mesh(
-          createJavaFernBladeGeo(fh, fw, curve, index * 7 + f * 2.1),
-          isYoung ? fernYoungMat : fernMat
+          createJavaFernBladeGeo(fh, fs.w, fs.curve, index * 7 + f * 2.1),
+          fs.young ? fernYoungMat : fernMat
         );
         mainBlade.castShadow = true;
         pivot.add(mainBlade);
 
-        // Trident-style botanical side lobes on mature fronds for lush fern silhouette
-        if (!isYoung) {
+        // Compact in-plane trident side lobes emerging cleanly from blade margins (zero crossing!)
+        if (!fs.young) {
           for (const side of [-1, 1]) {
-            const lobeLen = fh * 0.36;
+            const lobeLen = fh * 0.25;
             const lobe = new THREE.Mesh(
-              createJavaFernBladeGeo(lobeLen, fw * 0.46, 0.04, f * 3.1 + side),
+              createJavaFernBladeGeo(lobeLen, fs.w * 0.34, 0.028, f * 3.1 + side),
               fernMat
             );
-            const lt = 0.38 + (side > 0 ? 0.08 : 0);
-            lobe.position.set(0, fh * lt, Math.pow(lt, 1.65) * curve);
-            lobe.rotation.set(0.08, side * 0.25, side * 0.68);
+            const lt = 0.42 + (side > 0 ? 0.07 : 0);
+            lobe.position.set(side * fs.w * 0.28, fh * lt, Math.pow(lt, 1.65) * fs.curve);
+            lobe.rotation.set(0.04, 0, -side * 0.48);
             lobe.castShadow = true;
             pivot.add(lobe);
           }
@@ -1852,68 +1902,88 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         fern.add(pivot);
         sways.push({
           obj: pivot,
-          baseX,
-          baseZ,
-          amp: 0.038,
-          speed: 0.92 + f * 0.09,
+          baseX: fs.pitch,
+          baseZ: 0,
+          amp: 0.028,
+          speed: 0.9 + f * 0.08,
           phase: z * 3 + f * 1.1,
         });
-      }
+      });
 
       group.add(fern);
+      recordPlacedBox('javaFern', fern, false, 0.025);
       registerPopIn(fern, 1, animatePopIn, true);
-      aquascape.plantPearlPoints.push(new THREE.Vector3(x, sy + 0.65, z));
+      aquascape.colliders.plantCapsules.push({
+        a: new THREE.Vector3(x, sy + 0.04, z),
+        b: new THREE.Vector3(x, Math.min(WATER_Y - 0.16, sy + 0.62), z),
+        radius: 0.155,
+      });
+      aquascape.plantPearlPoints.push(new THREE.Vector3(x, sy + 0.62, z));
       aquascape.habitat.plantClusterCount += 1;
       addAddedPlantHit('javaFern', x, sy + 0.36, z, 0.24);
       return fern.position.clone();
     }
 
     if (id === 'anubias') {
-      // Sculpted Anubias barteri var. nana: dark creeping rhizome + curved petioles + glossy heart leaves!
+      // Sculpted Anubias barteri var. nana: dark creeping rhizome + tiered radial non-overlapping heart leaves!
       const tuft = new THREE.Group();
       tuft.position.set(x, sy, z);
       tuft.rotation.y = rotY;
 
       const rzCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-0.08, 0.022, 0.014),
-        new THREE.Vector3(0.0, 0.03, -0.008),
-        new THREE.Vector3(0.075, 0.024, 0.01),
+        new THREE.Vector3(-0.075, 0.022, 0.012),
+        new THREE.Vector3(0.0, 0.028, -0.006),
+        new THREE.Vector3(0.075, 0.022, 0.01),
       ]);
-      const rzMesh = new THREE.Mesh(new THREE.TubeGeometry(rzCurve, 10, 0.018, 7, false), rhizomeMat);
+      const rzMesh = new THREE.Mesh(new THREE.TubeGeometry(rzCurve, 10, 0.017, 7, false), rhizomeMat);
       rzMesh.receiveShadow = true;
       tuft.add(rzMesh);
 
-      const leafGeo = createOvateLeafGeo(0.155, 0.118, 0.028, -0.014);
-      for (let l = 0; l < 7; l++) {
-        const ang = (l / 7) * Math.PI * 2 + 0.3;
-        const isYoung = l >= 5;
-        const anchor = rzCurve.getPointAt(0.15 + (l / 6) * 0.7);
-        const pivot = new THREE.Group();
-        pivot.position.copy(anchor);
-        pivot.rotation.y = ang;
+      const leafGeo = createOvateLeafGeo(0.135, 0.102, 0.022, -0.012);
+      // 4 outer mature leaves on a lower wide ring + 3 inner younger leaves strictly higher (+0.065 Y) at staggered angles!
+      const leafSpecs = [
+        { ang: 0.25, tier: 0, sh: 0.105, so: 0.088, sc: 1.0 },
+        { ang: 1.82, tier: 0, sh: 0.112, so: 0.086, sc: 0.98 },
+        { ang: 3.39, tier: 0, sh: 0.106, so: 0.088, sc: 1.0 },
+        { ang: 4.96, tier: 0, sh: 0.114, so: 0.085, sc: 0.96 },
+        { ang: 1.04, tier: 1, sh: 0.175, so: 0.055, sc: 0.82 },
+        { ang: 3.14, tier: 1, sh: 0.182, so: 0.052, sc: 0.80 },
+        { ang: 5.24, tier: 1, sh: 0.178, so: 0.055, sc: 0.78 },
+      ];
 
-        const sh = isYoung ? 0.11 : 0.145 + (l % 2) * 0.025;
-        const so = isYoung ? 0.04 : 0.078;
+      leafSpecs.forEach((ls, l) => {
+        const dx = Math.cos(ls.ang);
+        const dz = Math.sin(ls.ang);
+        const pivot = new THREE.Group();
+        pivot.position.set(dx * 0.022, 0.026, dz * 0.016);
+        pivot.rotation.y = Math.atan2(dx, dz);
+
         const pCurve = new THREE.CatmullRomCurve3([
           new THREE.Vector3(0, 0, 0),
-          new THREE.Vector3(0, sh * 0.6, so * 0.4),
-          new THREE.Vector3(0, sh, so),
+          new THREE.Vector3(0, ls.sh * 0.62, ls.so * 0.42),
+          new THREE.Vector3(0, ls.sh, ls.so),
         ]);
-        pivot.add(new THREE.Mesh(new THREE.TubeGeometry(pCurve, 6, 0.0065, 5, false), petioleMat));
+        pivot.add(new THREE.Mesh(new THREE.TubeGeometry(pCurve, 6, 0.006, 5, false), petioleMat));
 
         const lf = new THREE.Mesh(leafGeo, anubiasMat);
-        lf.scale.setScalar(isYoung ? 0.8 : 1.0);
-        lf.position.set(0, sh, so);
-        lf.rotation.x = 1.08;
+        lf.scale.setScalar(ls.sc);
+        lf.position.set(0, ls.sh, ls.so);
+        lf.rotation.x = ls.tier === 0 ? 1.18 : 0.96;
         lf.castShadow = true;
         pivot.add(lf);
 
         tuft.add(pivot);
-        sways.push({ obj: pivot, baseX: 0, baseZ: 0, amp: 0.022, speed: 0.85 + l * 0.08, phase: x * 4 + l });
-      }
+        sways.push({ obj: pivot, baseX: 0, baseZ: 0, amp: 0.018, speed: 0.85 + l * 0.08, phase: x * 4 + l });
+      });
 
       group.add(tuft);
+      recordPlacedBox('anubias', tuft, false, 0.02);
       registerPopIn(tuft, 1, animatePopIn, true);
+      aquascape.colliders.plantCapsules.push({
+        a: new THREE.Vector3(x, sy + 0.04, z),
+        b: new THREE.Vector3(x, sy + 0.24, z),
+        radius: 0.165,
+      });
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, sy + 0.24, z));
       aquascape.habitat.plantClusterCount += 1;
       addAddedPlantHit('anubias', x, sy + 0.16, z, 0.2);
@@ -1921,25 +1991,24 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     }
 
     if (id === 'ludwigia') {
-      // Lush multi-stem Red Ludwigia: curving stems, visible node rings, decussate ovate veined leaves
-      // transitioning smoothly from olive-bronze lower foliage to glowing sunlit rosy-crimson crowns!
+      // Lush multi-stem Red Ludwigia with cleanly separated outward-leaning stems so leaves never clip!
       const stemGroup = new THREE.Group();
       stemGroup.position.set(x, sy - 0.02, z);
       stemGroup.rotation.y = rotY;
+      const maxH = Math.max(0.64, WATER_Y - sy - 0.14);
 
       const stemSpecs = [
-        { ox: 0.0, oz: -0.015, h: 1.14, leanX: 0.04, leanZ: 0.025, tiers: 8 },
-        { ox: -0.075, oz: 0.025, h: 0.96, leanX: -0.065, leanZ: 0.04, tiers: 7 },
-        { ox: 0.078, oz: 0.018, h: 0.88, leanX: 0.06, leanZ: 0.035, tiers: 7 },
-        { ox: -0.032, oz: -0.068, h: 0.78, leanX: -0.035, leanZ: -0.045, tiers: 6 },
-        { ox: 0.042, oz: 0.065, h: 0.66, leanX: 0.045, leanZ: 0.055, tiers: 5 },
+        { ox: 0.0, oz: 0.0, h: Math.min(maxH, 1.08), leanX: 0.01, leanZ: -0.015, tiers: 7 },
+        { ox: -0.105, oz: 0.032, h: Math.min(maxH * 0.86, 0.90), leanX: -0.085, leanZ: 0.045, tiers: 6 },
+        { ox: 0.108, oz: 0.028, h: Math.min(maxH * 0.80, 0.82), leanX: 0.085, leanZ: 0.04, tiers: 6 },
+        { ox: -0.052, oz: -0.098, h: Math.min(maxH * 0.72, 0.72), leanX: -0.055, leanZ: -0.075, tiers: 5 },
+        { ox: 0.055, oz: 0.096, h: Math.min(maxH * 0.62, 0.62), leanX: 0.055, leanZ: 0.075, tiers: 5 },
       ];
 
       stemSpecs.forEach((sp, s) => {
         const stem = new THREE.Group();
         stem.position.set(sp.ox, 0, sp.oz);
 
-        // Gently curving organic stem curve
         const stemCurve = new THREE.CatmullRomCurve3([
           new THREE.Vector3(0, 0, 0),
           new THREE.Vector3(sp.leanX * 0.35, sp.h * 0.34, sp.leanZ * 0.25),
@@ -1948,42 +2017,37 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         ]);
 
         const stalk = new THREE.Mesh(
-          new THREE.TubeGeometry(stemCurve, 12, 0.0085, 6, false),
+          new THREE.TubeGeometry(stemCurve, 12, 0.008, 6, false),
           ludwigiaStemMat
         );
         stalk.castShadow = true;
         stem.add(stalk);
 
         const upVec = new THREE.Vector3(0, 1, 0);
-        const nodeGeo = new THREE.TorusGeometry(0.0105, 0.0036, 6, 10);
+        const nodeGeo = new THREE.TorusGeometry(0.01, 0.0034, 6, 10);
         nodeGeo.rotateX(Math.PI * 0.5);
 
         for (let tier = 1; tier <= sp.tiers; tier++) {
-          const nt = 0.14 + (tier / (sp.tiers + 0.35)) * 0.84;
+          const nt = 0.16 + (tier / (sp.tiers + 0.35)) * 0.82;
           const pt = stemCurve.getPointAt(nt);
           const tan = stemCurve.getTangentAt(nt).normalize();
 
-          // Visible slightly swollen botanical node ring
           const nodeRing = new THREE.Mesh(nodeGeo, ludwigiaNodeMat);
           nodeRing.position.copy(pt);
           nodeRing.quaternion.setFromUnitVectors(upVec, tan);
           nodeRing.userData.skipOutline = true;
           stem.add(nodeRing);
 
-          // Natural color transition: olive-bronze lower -> russet mid -> glowing rosy-crimson crown
           const leafMat =
             nt < 0.40 ? ludwigiaLowerMat : nt < 0.70 ? ludwigiaMidMat : ludwigiaCrownMat;
 
-          // Leaf size peaks mid-stem and tapers into a tender sunlit rosette at the crown
-          const sizeFactor = nt > 0.85 ? 0.64 : 0.85 + Math.sin(nt * Math.PI) * 0.28;
-          const leafLen = 0.135 * sizeFactor;
-          const leafWid = 0.088 * sizeFactor;
-          const leafGeo = createOvateLeafGeo(leafLen, leafWid, 0.024 * sizeFactor, -0.011);
+          const sizeFactor = nt > 0.85 ? 0.62 : 0.80 + Math.sin(nt * Math.PI) * 0.22;
+          const leafLen = 0.092 * sizeFactor;
+          const leafWid = 0.062 * sizeFactor;
+          const leafGeo = createOvateLeafGeo(leafLen, leafWid, 0.018 * sizeFactor, -0.009);
 
-          // True opposite decussate phyllotaxis (90 deg rotation per tier + tiny organic jitter)
-          const pairYaw = tier * (Math.PI * 0.5) + s * 0.65 + Math.sin(tier * 2.1 + index) * 0.12;
-          // Lower leaves spread wide; sunlit crown leaves cup gracefully upward
-          const spreadPitch = THREE.MathUtils.lerp(1.12, 0.42, Math.pow(nt, 1.4));
+          const pairYaw = tier * (Math.PI * 0.5) + s * 0.78;
+          const spreadPitch = THREE.MathUtils.lerp(1.06, 0.44, Math.pow(nt, 1.4));
 
           for (const side of [-1, 1]) {
             const leafPivot = new THREE.Group();
@@ -1993,22 +2057,26 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
             const leaf = new THREE.Mesh(leafGeo, leafMat);
             leaf.rotation.x = spreadPitch;
-            leaf.position.z = 0.008;
+            leaf.position.z = 0.011;
             leaf.castShadow = true;
             leafPivot.add(leaf);
             stem.add(leafPivot);
           }
         }
 
-        // Tiny glowing crimson apical bud pair crowning the stem apex
+        // Cleanly offset glowing crimson apical bud pair crowning the stem apex (zero overlap!)
         const apexPt = stemCurve.getPointAt(0.99);
-        const budGeo = createOvateLeafGeo(0.052, 0.032, 0.008, 0.006);
+        const budGeo = createOvateLeafGeo(0.044, 0.028, 0.007, 0.005);
         for (const side of [-1, 1]) {
+          const budPivot = new THREE.Group();
+          budPivot.position.copy(apexPt);
+          budPivot.rotation.y = s * 0.9 + (side > 0 ? 0 : Math.PI);
           const bud = new THREE.Mesh(budGeo, ludwigiaCrownMat);
-          bud.position.copy(apexPt);
-          bud.rotation.set(0.26 * side, s * 0.9, side * 0.22);
+          bud.position.z = 0.009;
+          bud.rotation.x = 0.34;
           bud.castShadow = true;
-          stem.add(bud);
+          budPivot.add(bud);
+          stem.add(budPivot);
         }
 
         stemGroup.add(stem);
@@ -2016,99 +2084,126 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
           obj: stem,
           baseX: 0,
           baseZ: 0,
-          amp: 0.044,
+          amp: 0.032,
           speed: 0.96 + s * 0.11,
           phase: x * 4 + s * 1.15,
         });
       });
 
       group.add(stemGroup);
+      recordPlacedBox('ludwigia', stemGroup, false, 0.025);
       registerPopIn(stemGroup, 1, animatePopIn, true);
-      aquascape.plantPearlPoints.push(new THREE.Vector3(x, sy + 0.95, z));
+      aquascape.colliders.plantCapsules.push({
+        a: new THREE.Vector3(x, sy + 0.05, z),
+        b: new THREE.Vector3(x, Math.min(WATER_Y - 0.16, sy + maxH * 0.85), z),
+        radius: 0.165,
+      });
+      aquascape.plantPearlPoints.push(new THREE.Vector3(x, Math.min(WATER_Y - 0.18, sy + maxH * 0.88), z));
       aquascape.habitat.plantClusterCount += 1;
       addAddedPlantHit('ludwigia', x, sy + 0.52, z, 0.25);
       return stemGroup.position.clone();
     }
 
     if (id === 'frogbit') {
-      // Sculpted veined Frogbit floating rosettes rotated smoothly around (x, z) by rotY!
+      // Botanical Limnobium laevigatum: 3 non-overlapping clover rosettes (zero pad-to-pad slicing!)
       const cosR = Math.cos(rotY);
       const sinR = Math.sin(rotY);
-      for (let k = 0; k < 3; k++) {
-        const lx = (k - 1) * 0.145;
-        const lz = (k % 2 - 0.5) * 0.125;
-        const ox = lx * cosR - lz * sinR;
-        const oz = lx * sinR + lz * cosR;
+      const clusterSpecs = [
+        { lx: 0.0, lz: -0.155, padScale: 0.86 },
+        { lx: -0.145, lz: 0.115, padScale: 0.78 },
+        { lx: 0.145, lz: 0.105, padScale: 0.72 },
+      ];
+      const clusterGroup = new THREE.Group();
+      clusterGroup.position.set(x, WATER_Y + 0.007, z);
+
+      clusterSpecs.forEach((cs, k) => {
+        const ox = cs.lx * cosR - cs.lz * sinR;
+        const oz = cs.lx * sinR + cs.lz * cosR;
         const pg = new THREE.Group();
-        const padScale = 1.0 - k * 0.13;
+        const padScale = cs.padScale;
+        const baseAng = index * 1.7 + k * 2.1;
 
-        // Primary mature cupped floating pad
-        const mainRadius = 0.105 * padScale;
-        const mainPad = new THREE.Mesh(createFrogbitPadGeo(mainRadius), frogbitPadMat);
-        mainPad.rotation.y = index * 1.7 + k * 2.1;
-        mainPad.castShadow = true;
-        pg.add(mainPad);
+        // 3 distinct heart-shaped pads radiating cleanly outward at ~120 deg intervals (mathematically zero overlap!)
+        const padRadii = [0.062 * padScale, 0.054 * padScale, 0.045 * padScale];
+        let maxOuterR = 0.08;
+        for (let p = 0; p < 3; p++) {
+          const r = padRadii[p];
+          const pAng = baseAng + p * 2.094 + (p === 1 ? 0.06 : p === 2 ? -0.05 : 0);
+          const dist = r * 1.28 + 0.009; // Guaranteed clear gap between every pair of pads!
+          maxOuterR = Math.max(maxOuterR, dist + r * 1.06);
+          const px = Math.cos(pAng) * dist;
+          const pz = Math.sin(pAng) * dist;
 
-        // Companion overlapping medium pad
-        const compPad = new THREE.Mesh(createFrogbitPadGeo(mainRadius * 0.68), frogbitPadMat);
-        compPad.position.set(
-          Math.cos(k * 2.4 + 0.8) * mainRadius * 0.72,
-          0.003,
-          Math.sin(k * 2.4 + 0.8) * mainRadius * 0.72
-        );
-        compPad.rotation.set(0.06, k * 2.4 + 3.4, -0.05);
-        pg.add(compPad);
+          const pad = new THREE.Mesh(createFrogbitPadGeo(r), frogbitPadMat);
+          pad.position.set(px, 0, pz);
+          // Aim the V-notch inward toward the central rosette crown
+          pad.rotation.y = Math.PI - pAng;
+          pad.castShadow = true;
+          pg.add(pad);
 
-        // Tender bright-lime baby center leaf sprouting from rosette crown
-        const babyPad = new THREE.Mesh(createFrogbitPadGeo(mainRadius * 0.36), frogbitBabyMat);
-        babyPad.position.set(-mainRadius * 0.16, 0.009, mainRadius * 0.14);
-        babyPad.rotation.set(-0.18, k * 1.5, 0.14);
+          // Slender green petiole bridging crown bulb cleanly to each pad's inner notch
+          const stemCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(0, -0.008, 0),
+            new THREE.Vector3(px * 0.45, -0.006, pz * 0.45),
+            new THREE.Vector3(px * 0.75, -0.002, pz * 0.75),
+          ]);
+          const petiole = new THREE.Mesh(
+            new THREE.TubeGeometry(stemCurve, 5, 0.0028 * padScale, 4, false),
+            crownMat
+          );
+          petiole.userData.skipOutline = true;
+          pg.add(petiole);
+        }
+
+        // Tiny flat bright-lime central baby sprout sitting cleanly above the open center gap (zero clipping!)
+        const babyPad = new THREE.Mesh(createFrogbitPadGeo(0.017 * padScale), frogbitBabyMat);
+        babyPad.position.set(0, 0.008, 0);
+        babyPad.rotation.y = baseAng + 0.9;
         babyPad.userData.skipOutline = true;
         pg.add(babyPad);
 
-        // Small submerged rosette crown bulb beneath the pad
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.014 * padScale, 6, 5), crownMat);
+        // Submerged rosette crown bulb
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.013 * padScale, 6, 5), crownMat);
         bulb.position.set(0, -0.01, 0);
         bulb.userData.skipOutline = true;
         pg.add(bulb);
 
-        // Feathery trailing Frogbit roots (skipOutline = true so fine roots stay delicate!)
+        // Feathery trailing Frogbit roots
         const rootCount = 4;
         for (let r = 0; r < rootCount; r++) {
           const rAng = (r / rootCount) * Math.PI * 2 + k * 0.9;
-          const rLen = (0.19 + (r % 3) * 0.075) * padScale;
-          const swayX = Math.cos(rAng) * 0.022;
-          const swayZ = Math.sin(rAng) * 0.022;
+          const rLen = (0.18 + (r % 3) * 0.065) * padScale;
+          const swayX = Math.cos(rAng) * 0.02;
+          const swayZ = Math.sin(rAng) * 0.02;
 
           const rootCurve = new THREE.CatmullRomCurve3([
-            new THREE.Vector3(Math.cos(rAng) * 0.01, -0.008, Math.sin(rAng) * 0.01),
+            new THREE.Vector3(Math.cos(rAng) * 0.008, -0.008, Math.sin(rAng) * 0.008),
             new THREE.Vector3(swayX, -rLen * 0.38, swayZ),
-            new THREE.Vector3(-swayX * 0.65, -rLen * 0.74, swayZ * 1.15),
-            new THREE.Vector3(swayX * 0.45, -rLen, -swayZ * 0.4),
+            new THREE.Vector3(-swayX * 0.65, -rLen * 0.74, swayZ * 1.1),
+            new THREE.Vector3(swayX * 0.4, -rLen, -swayZ * 0.38),
           ]);
           const primaryRoot = new THREE.Mesh(
-            new THREE.TubeGeometry(rootCurve, 8, 0.0026, 4, false),
+            new THREE.TubeGeometry(rootCurve, 8, 0.0025, 4, false),
             frogbitRootMat
           );
           primaryRoot.userData.skipOutline = true;
           pg.add(primaryRoot);
 
-          // Delicate feathery lateral root-hair filaments along the root curtain
-          const hairCount = 5;
+          const hairCount = 4;
           for (let h = 0; h < hairCount; h++) {
-            const ht = 0.25 + (h / (hairCount - 1)) * 0.66;
+            const ht = 0.28 + (h / (hairCount - 1)) * 0.62;
             const hp = rootCurve.getPointAt(ht);
-            const hLen = (0.028 + (1 - ht) * 0.022) * padScale;
-            const hairGeo = new THREE.CylinderGeometry(0.0011, 0.0004, hLen, 3);
+            const hLen = (0.024 + (1 - ht) * 0.018) * padScale;
+            const hairGeo = new THREE.CylinderGeometry(0.001, 0.0004, hLen, 3);
             hairGeo.translate(0, -hLen * 0.5, 0);
 
             for (const side of [-1, 1]) {
               const hair = new THREE.Mesh(hairGeo, frogbitHairMat);
               hair.position.copy(hp);
               hair.rotation.set(
-                (h % 2 === 0 ? 1 : -1) * 0.24,
+                (h % 2 === 0 ? 1 : -1) * 0.22,
                 rAng + h * 0.6,
-                side * (0.68 + (h % 2) * 0.16)
+                side * (0.64 + (h % 2) * 0.14)
               );
               hair.userData.skipOutline = true;
               pg.add(hair);
@@ -2118,11 +2213,24 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
         pg.position.set(x + ox, WATER_Y + 0.007, z + oz);
         group.add(pg);
+        // Add temporary clone marker to compute exact cluster Box3 before animation
+        const marker = new THREE.Mesh(new THREE.CylinderGeometry(maxOuterR, maxOuterR, 0.26, 8));
+        marker.position.set(ox, -0.11, oz);
+        clusterGroup.add(marker);
+
         registerPopIn(pg, 1, animatePopIn);
-        floats.push({ obj: pg, bx: x + ox, bz: z + oz, phase: index * 2.1 + k * 1.3 });
-      }
+        floats.push({ obj: pg, bx: x + ox, bz: z + oz, outerR: maxOuterR + 0.008, phase: index * 2.1 + k * 1.3 });
+        // Register root-curtain collider so upper-water Danios glide cleanly around/under Frogbit!
+        aquascape.colliders.plantCapsules.push({
+          a: new THREE.Vector3(x + ox, WATER_Y - 0.22 * padScale, z + oz),
+          b: new THREE.Vector3(x + ox, WATER_Y + 0.02, z + oz),
+          radius: maxOuterR * 0.82,
+        });
+      });
+
+      recordPlacedBox('frogbit', clusterGroup, true, 0.04);
       aquascape.habitat.plantClusterCount += 1;
-      addAddedPlantHit('frogbit', x, WATER_Y, z, 0.2);
+      addAddedPlantHit('frogbit', x, WATER_Y, z, 0.24);
       return new THREE.Vector3(x, WATER_Y, z);
     }
 
@@ -2199,14 +2307,14 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         woodGroup.add(mesh);
       }
 
-      // Lush 3-tone Java Moss cushions nestled strictly along open sunlit horizontal upper ridges
-      // (so shrimp perched on top ALWAYS have open water above them and never clip a vertical trunk!)
+      // Lush 3-tone Java Moss cushions nestled strictly along OPEN sunlit ridges
+      // well clear (>= 0.28 units) of the vertical spire so shrimp tails NEVER clip wood!
       const localMossSpots = [
-        { pt: archCurve.getPointAt(0.32), r: 0.078, branchR: 0.095 },
-        { pt: archCurve.getPointAt(0.48), r: 0.088, branchR: 0.085 },
-        { pt: archCurve.getPointAt(0.64), r: 0.074, branchR: 0.076 },
-        { pt: archCurve.getPointAt(0.76), r: 0.062, branchR: 0.068 },
-        { pt: twigCurve.getPointAt(0.68), r: 0.048, branchR: 0.028 },
+        { pt: archCurve.getPointAt(0.50), r: 0.084, branchR: 0.086, perch: true },
+        { pt: archCurve.getPointAt(0.66), r: 0.072, branchR: 0.076, perch: true },
+        { pt: archCurve.getPointAt(0.78), r: 0.060, branchR: 0.066, perch: true },
+        { pt: twigCurve.getPointAt(0.84), r: 0.044, branchR: 0.022, perch: true },
+        { pt: archCurve.getPointAt(0.35), r: 0.064, branchR: 0.092, perch: false },
       ];
 
       const rotMat = new THREE.Matrix4().makeRotationY(rotY);
@@ -2230,9 +2338,10 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         crown.userData.skipOutline = true;
         woodGroup.add(crown);
 
-        // Perch strictly above both branch radius AND moss cushion!
-        const wp = toWorld(new THREE.Vector3(ms.pt.x, yBase + ms.r * 0.72 + 0.014, ms.pt.z));
-        aquascape.shrimpPerches.push(wp);
+        const wp = toWorld(new THREE.Vector3(ms.pt.x, yBase + ms.r * 0.78 + 0.02, ms.pt.z));
+        if (ms.perch) {
+          aquascape.shrimpPerches.push(wp);
+        }
         if (mi % 2 === 0) aquascape.plantPearlPoints.push(wp.clone().add(new THREE.Vector3(0, 0.02, 0)));
         addAddedPlantHit('moss', wp.x, wp.y - 0.03, wp.z, 0.13);
       });
@@ -2243,13 +2352,14 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         for (let step = 1; step <= b.steps; step++) {
           const t = step / b.steps;
           const next = toWorld(b.curve.getPointAt(t));
-          const rad = THREE.MathUtils.lerp(b.r0, b.r1, (step - 0.5) / b.steps) + 0.028;
+          const rad = THREE.MathUtils.lerp(b.r0, b.r1, (step - 0.5) / b.steps) + 0.034;
           aquascape.colliders.capsules.push({ a: prev, b: next, radius: rad });
           prev = next;
         }
       }
 
       group.add(woodGroup);
+      recordPlacedBox('driftwood', woodGroup, false, 0.025);
       registerPopIn(woodGroup, 1, animatePopIn);
       aquascape.habitat.driftwoodCount += 1;
       aquascape.habitat.mossPatchCount += 2;
@@ -2278,14 +2388,20 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       stoneGroup.add(p2);
 
       group.add(stoneGroup);
+      recordPlacedBox('riverStone', stoneGroup, false, 0.02);
       registerPopIn(stoneGroup, 1, animatePopIn);
 
-      aquascape.colliders.spheres.push({
-        center: new THREE.Vector3(x, sy + 0.05, z),
-        radius: 0.21,
-      });
-      aquascape.stonePerches.push(new THREE.Vector3(x, sy + 0.17, z));
-      aquascape.shrimpPerches.push(new THREE.Vector3(x, sy + 0.18, z));
+      const cosS = Math.cos(rotY);
+      const sinS = Math.sin(rotY);
+      const toW = (lx: number, ly: number, lz: number) =>
+        new THREE.Vector3(x + lx * cosS + lz * sinS, sy + 0.04 + ly, z - lx * sinS + lz * cosS);
+      aquascape.colliders.spheres.push(
+        { center: new THREE.Vector3(x, sy + 0.05, z), radius: 0.22 },
+        { center: toW(0.17, -0.015, 0.09), radius: 0.095 },
+        { center: toW(-0.15, -0.02, -0.08), radius: 0.075 }
+      );
+      aquascape.stonePerches.push(new THREE.Vector3(x, sy + 0.185, z));
+      aquascape.shrimpPerches.push(new THREE.Vector3(x, sy + 0.205, z));
       aquascape.habitat.stoneCount += 1;
       return stoneGroup.position.clone();
     }
@@ -2351,14 +2467,16 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       });
 
       group.add(hide);
-      registerPopIn(hide, 1);
+      recordPlacedBox('terracottaHide', hide, false, 0.02);
+      registerPopIn(hide, 1, animatePopIn);
 
-      // Register solid collision sphere + shrimp perch on top!
-      aquascape.colliders.spheres.push({
-        center: new THREE.Vector3(x, sy + 0.1, z),
-        radius: 0.19,
-      });
-      aquascape.shrimpPerches.push(new THREE.Vector3(x, sy + 0.21, z));
+      // Exact rotated capsule covering full clay tunnel length & rims + elevated mossy roof perch!
+      const rotH = new THREE.Matrix4().makeRotationY(rotY);
+      const offH = new THREE.Vector3(x, sy + 0.01, z);
+      const hA = new THREE.Vector3(-0.15, 0.095, 0).applyMatrix4(rotH).add(offH);
+      const hB = new THREE.Vector3(0.15, 0.095, 0).applyMatrix4(rotH).add(offH);
+      aquascape.colliders.capsules.push({ a: hA, b: hB, radius: 0.195 });
+      aquascape.shrimpPerches.push(new THREE.Vector3(x, sy + 0.245, z));
       return hide.position.clone();
     }
 
@@ -2440,13 +2558,21 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       });
 
       group.add(rockGroup);
-      registerPopIn(rockGroup, 1);
+      recordPlacedBox('lavaRock', rockGroup, false, 0.02);
+      registerPopIn(rockGroup, 1, animatePopIn);
 
-      aquascape.colliders.spheres.push({
-        center: new THREE.Vector3(x, sy + 0.14, z),
-        radius: 0.26,
-      });
-      aquascape.shrimpPerches.push(new THREE.Vector3(x + 0.03, sy + 0.39, z + 0.02));
+      // Exact rotated multi-sphere colliders covering primary spire, buttress, and shoulder!
+      const rotL = new THREE.Matrix4().makeRotationY(rotY);
+      const offL = new THREE.Vector3(x, sy + 0.12, z);
+      const toWL = (lx: number, ly: number, lz: number) =>
+        new THREE.Vector3(lx, ly, lz).applyMatrix4(rotL).add(offL);
+      aquascape.colliders.spheres.push(
+        { center: toWL(0.01, 0.02, 0), radius: 0.245 },
+        { center: toWL(0.02, 0.16, 0), radius: 0.17 },
+        { center: toWL(-0.145, -0.04, 0.075), radius: 0.165 },
+        { center: toWL(0.135, -0.065, -0.06), radius: 0.13 }
+      );
+      aquascape.shrimpPerches.push(toWL(0.036, 0.305, 0.028));
       return rockGroup.position.clone();
     }
 
@@ -2486,9 +2612,10 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       leafGroup.add(stemCap);
 
       group.add(leafGroup);
-      registerPopIn(leafGroup, 1);
+      recordPlacedBox('almondLeaf', leafGroup, false, 0.015);
+      registerPopIn(leafGroup, 1, animatePopIn);
 
-      aquascape.shrimpPerches.push(new THREE.Vector3(x, sy + 0.055, z));
+      aquascape.shrimpPerches.push(new THREE.Vector3(x, sy + 0.068, z));
       return leafGroup.position.clone();
     }
 
@@ -2552,13 +2679,15 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       });
 
       group.add(jar);
-      registerPopIn(jar, 1);
+      recordPlacedBox('amphora', jar, false, 0.02);
+      registerPopIn(jar, 1, animatePopIn);
 
-      aquascape.colliders.spheres.push({
-        center: new THREE.Vector3(x, sy + 0.1, z),
-        radius: 0.18,
-      });
-      aquascape.shrimpPerches.push(new THREE.Vector3(x, sy + 0.22, z));
+      // Exact rotated capsule covering full tipped amphora from foot to collared rim!
+      jar.updateMatrixWorld(true);
+      const ampA = new THREE.Vector3(0, -0.14, 0).applyMatrix4(jar.matrixWorld);
+      const ampB = new THREE.Vector3(0, 0.16, 0).applyMatrix4(jar.matrixWorld);
+      aquascape.colliders.capsules.push({ a: ampA, b: ampB, radius: 0.155 });
+      aquascape.shrimpPerches.push(new THREE.Vector3(x, sy + 0.25, z));
       return jar.position.clone();
     }
 
@@ -2598,10 +2727,11 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       cluster.add(pebbleMoss);
 
       group.add(cluster);
+      recordPlacedBox('quartzPebbles', cluster, false, 0.015);
       registerPopIn(cluster, 1, animatePopIn);
       aquascape.colliders.spheres.push({
-        center: new THREE.Vector3(x, sy + 0.05, z),
-        radius: 0.13,
+        center: new THREE.Vector3(x, sy + 0.04, z),
+        radius: 0.165,
       });
       aquascape.habitat.stoneCount += 3;
       return cluster.position.clone();
@@ -2709,65 +2839,84 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       jar.rotation.set(0.18, 0, Math.PI * 0.44);
       body = jar;
     } else if (id === 'lavaRock') {
-      radius = 0.24;
+      radius = 0.28;
+      const g = new THREE.Group();
       const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 1), ghostMat);
-      rock.scale.set(1.0, 1.35, 0.95);
-      rock.position.y = 0.18;
-      body = rock;
+      rock.scale.set(1.0, 1.32, 0.95);
+      rock.position.y = 0.14;
+      g.add(rock);
+      const side = new THREE.Mesh(new THREE.DodecahedronGeometry(0.15, 1), ghostMat);
+      side.position.set(-0.15, 0.08, 0.075);
+      g.add(side);
+      const shoulder = new THREE.Mesh(new THREE.DodecahedronGeometry(0.12, 1), ghostMat);
+      shoulder.position.set(0.14, 0.06, -0.06);
+      g.add(shoulder);
+      body = g;
     } else if (id === 'riverStone' || id === 'quartzPebbles') {
-      radius = 0.2;
-      const st = new THREE.Mesh(new THREE.IcosahedronGeometry(0.18, 2), ghostMat);
-      st.scale.set(1.15, 0.68, 0.95);
+      radius = 0.24;
+      const st = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 2), ghostMat);
+      st.scale.set(1.15, 0.68, 0.98);
       st.position.y = 0.08;
       body = st;
     } else if (id === 'almondLeaf') {
-      radius = 0.22;
-      const lf = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.42), ghostMat);
+      radius = 0.24;
+      const lf = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.48), ghostMat);
       lf.rotation.x = -Math.PI * 0.5;
       lf.position.y = 0.03;
       body = lf;
     } else if (id === 'vallisneria' || id === 'ludwigia') {
-      radius = 0.18;
+      radius = 0.24;
       const g = new THREE.Group();
-      for (let i = 0; i < 4; i++) {
-        const blade = new THREE.Mesh(createVallisneriaBladeGeo(0.95, 0.085, 0.15, 0.3), ghostMat);
-        blade.rotation.y = (i / 4) * Math.PI * 2;
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        const blade = new THREE.Mesh(createVallisneriaBladeGeo(0.95, 0.085, 0.16, 0.2), ghostMat);
+        blade.position.set(Math.cos(a) * 0.09, 0, Math.sin(a) * 0.09);
+        blade.rotation.y = Math.atan2(Math.cos(a), Math.sin(a));
         g.add(blade);
       }
       body = g;
     } else if (id === 'javaFern') {
-      radius = 0.2;
+      radius = 0.25;
       const g = new THREE.Group();
       for (let i = 0; i < 4; i++) {
-        const frond = new THREE.Mesh(createJavaFernBladeGeo(0.66, 0.12, 0.14, i), ghostMat);
-        frond.rotation.y = (i / 4) * Math.PI * 2;
+        const a = (i / 4) * Math.PI * 2 + 0.4;
+        const frond = new THREE.Mesh(createJavaFernBladeGeo(0.68, 0.12, 0.15, i), ghostMat);
+        frond.position.set(Math.cos(a) * 0.07, 0, Math.sin(a) * 0.07);
+        frond.rotation.y = Math.atan2(Math.cos(a), Math.sin(a));
+        frond.rotation.x = 0.24;
         g.add(frond);
       }
       body = g;
     } else if (id === 'anubias') {
-      radius = 0.18;
+      radius = 0.22;
       const g = new THREE.Group();
       for (let i = 0; i < 5; i++) {
-        const lf = new THREE.Mesh(createOvateLeafGeo(0.16, 0.11, 0.03), ghostMat);
-        lf.position.y = 0.14;
-        lf.rotation.set(1.05, (i / 5) * Math.PI * 2, 0);
+        const a = (i / 5) * Math.PI * 2;
+        const lf = new THREE.Mesh(createOvateLeafGeo(0.14, 0.105, 0.025), ghostMat);
+        lf.position.set(Math.cos(a) * 0.09, 0.14, Math.sin(a) * 0.09);
+        lf.rotation.set(1.1, Math.atan2(Math.cos(a), Math.sin(a)), 0);
         g.add(lf);
       }
       body = g;
     } else if (id === 'frogbit') {
-      radius = 0.22;
+      radius = 0.30;
       const g = new THREE.Group();
-      for (let k = 0; k < 3; k++) {
-        const pad = new THREE.Mesh(createFrogbitPadGeo(0.1), ghostMat);
-        pad.position.set((k - 1) * 0.14, 0.01, (k % 2 - 0.5) * 0.11);
+      const clusterSpecs = [
+        { lx: 0.0, lz: -0.155, r: 0.138 },
+        { lx: -0.145, lz: 0.115, r: 0.126 },
+        { lx: 0.145, lz: 0.105, r: 0.117 },
+      ];
+      for (const cs of clusterSpecs) {
+        const pad = new THREE.Mesh(createFrogbitPadGeo(cs.r), ghostMat);
+        pad.position.set(cs.lx, 0.01, cs.lz);
         g.add(pad);
       }
       body = g;
     } else {
       // mossCushion
-      radius = 0.16;
-      const mound = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), ghostMat);
-      mound.scale.set(1.25, 0.55, 1.15);
+      radius = 0.18;
+      const mound = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), ghostMat);
+      mound.scale.set(1.15, 0.55, 1.12);
       mound.position.y = 0.05;
       body = mound;
     }
@@ -2807,26 +2956,61 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     placeItemAt,
     createGhostPreview,
     update(time: number, plantHealth = 90) {
-      // Visual lushness feedback: overgrazed/starved plants subtly stunt down (0.74x), lush plants stand tall (1.05x)!
-      const healthScale = THREE.MathUtils.lerp(0.74, 1.05, THREE.MathUtils.clamp((plantHealth - 15) / 85, 0, 1));
+      // Visual lushness feedback: stressed plants stunt to 0.76x, healthy plants reach 1.0x (never outgrowing bounds!)
+      const healthScale = THREE.MathUtils.lerp(0.76, 1.0, THREE.MathUtils.clamp((plantHealth - 15) / 85, 0, 1));
       const poppingSet = new Set(popIns.map((p) => p.obj));
       for (const lp of livingPlants) {
         if (poppingSet.has(lp)) continue;
         const cur = lp.scale.y;
         const next = cur + (healthScale - cur) * 0.04;
-        lp.scale.set(0.88 + (next - 0.74) * 0.48, next, 0.88 + (next - 0.74) * 0.48);
+        const xz = 0.88 + ((next - 0.76) / 0.24) * 0.12;
+        lp.scale.set(xz, next, xz);
       }
 
       for (const sw of sways) {
         sw.obj.rotation.x = sw.baseX + Math.sin(time * sw.speed + sw.phase) * sw.amp;
         sw.obj.rotation.z = sw.baseZ + Math.cos(time * sw.speed * 0.85 + sw.phase) * sw.amp;
       }
+
+      // Floating Frogbit gentle bobbing + strict rosette-to-rosette & glass-wall separation (ZERO overlap!)
       for (const fl of floats) {
-        const dx = fl.bx + Math.sin(time * 0.3 + fl.phase) * 0.035;
-        const dz = fl.bz + Math.cos(time * 0.26 + fl.phase) * 0.035;
+        const dx = fl.bx + Math.sin(time * 0.28 + fl.phase) * 0.016;
+        const dz = fl.bz + Math.cos(time * 0.24 + fl.phase) * 0.016;
         fl.obj.position.set(dx, WATER_Y + waterWaveOffset(dx, dz, time) + 0.007, dz);
-        fl.obj.rotation.y = fl.phase + Math.sin(time * 0.35 + fl.phase) * 0.14;
-        fl.obj.rotation.z = Math.sin(time * 1.2 + fl.phase) * 0.04;
+        fl.obj.rotation.y = Math.sin(time * 0.3 + fl.phase) * 0.09;
+        fl.obj.rotation.z = Math.sin(time * 1.1 + fl.phase) * 0.025;
+      }
+      for (let i = 0; i < floats.length; i++) {
+        for (let j = i + 1; j < floats.length; j++) {
+          const a = floats[i];
+          const b = floats[j];
+          const ddx = b.obj.position.x - a.obj.position.x;
+          const ddz = b.obj.position.z - a.obj.position.z;
+          const minSep = a.outerR + b.outerR + 0.012;
+          const distSq = ddx * ddx + ddz * ddz;
+          if (distSq < minSep * minSep) {
+            const dist = Math.sqrt(distSq);
+            const nx = dist > 1e-4 ? ddx / dist : 1;
+            const nz = dist > 1e-4 ? ddz / dist : 0;
+            const push = (minSep - dist) * 0.5;
+            a.obj.position.x -= nx * push;
+            a.obj.position.z -= nz * push;
+            b.obj.position.x += nx * push;
+            b.obj.position.z += nz * push;
+            // Gently relax base anchors so clusters settle cleanly apart
+            a.bx -= nx * push * 0.08;
+            a.bz -= nz * push * 0.08;
+            b.bx += nx * push * 0.08;
+            b.bz += nz * push * 0.08;
+          }
+        }
+        const fl = floats[i];
+        const maxX = INNER_HALF_W - fl.outerR - 0.04;
+        const maxZ = INNER_HALF_D - fl.outerR - 0.04;
+        fl.obj.position.x = THREE.MathUtils.clamp(fl.obj.position.x, -maxX, maxX);
+        fl.obj.position.z = THREE.MathUtils.clamp(fl.obj.position.z, -maxZ, maxZ);
+        fl.bx = THREE.MathUtils.clamp(fl.bx, -maxX, maxX);
+        fl.bz = THREE.MathUtils.clamp(fl.bz, -maxZ, maxZ);
       }
       for (let i = popIns.length - 1; i >= 0; i--) {
         const p = popIns[i];

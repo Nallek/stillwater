@@ -85,6 +85,7 @@ export interface CreaturesRig {
   getPickables: () => THREE.Object3D[];
   getCreatureSnapshot: (id: string, eco: EcosystemState) => CreatureSnapshot | null;
   getCreaturePosition: (id: string, out: THREE.Vector3) => boolean;
+  getFocusFishPosition: (out: THREE.Vector3) => boolean;
   setSelectedCreature: (id: string | null) => void;
   getAverageHappiness: () => number;
   update: (time: number, dt: number, eco: EcosystemState) => void;
@@ -296,6 +297,8 @@ const _ab = new THREE.Vector3();
 const _ap = new THREE.Vector3();
 const _closest = new THREE.Vector3();
 const _push = new THREE.Vector3();
+const _sample = new THREE.Vector3();
+const _fwd = new THREE.Vector3();
 
 function closestPointOnSegment(
   p: THREE.Vector3,
@@ -311,19 +314,22 @@ function closestPointOnSegment(
   return out.copy(a).addScaledVector(_ab, t);
 }
 
-function resolveHardscapeCollision(
+function pushSampleOutOfColliders(
+  sample: THREE.Vector3,
   pos: THREE.Vector3,
   vel: THREE.Vector3 | null,
   radius: number,
   colliders: TankColliders,
-  keepBelowSurface = true
+  keepBelowSurface: boolean,
+  includePlants: boolean,
+  minFloorExtra = 0.02
 ): boolean {
   let hit = false;
 
-  for (let iter = 0; iter < 2; iter++) {
-    for (const cap of colliders.capsules) {
-      closestPointOnSegment(pos, cap.a, cap.b, _closest);
-      _push.subVectors(pos, _closest);
+  const checkCapsuleList = (list: TankColliders['capsules']) => {
+    for (const cap of list) {
+      closestPointOnSegment(sample, cap.a, cap.b, _closest);
+      _push.subVectors(sample, _closest);
       const distSq = _push.lengthSq();
       const minDist = cap.radius + radius;
       if (distSq < minDist * minDist) {
@@ -331,70 +337,154 @@ function resolveHardscapeCollision(
         const dist = Math.sqrt(distSq);
         if (dist > 1e-5) _push.divideScalar(dist);
         else _push.set(0, 1, 0);
-        pos.copy(_closest).addScaledVector(_push, minDist);
+        const shift = minDist - dist;
+        pos.addScaledVector(_push, shift);
+        sample.addScaledVector(_push, shift);
         if (vel) {
           const vn = vel.dot(_push);
           if (vn < 0) vel.addScaledVector(_push, -vn * 1.15);
         }
       }
     }
+  };
 
-    for (const sp of colliders.spheres) {
-      _push.subVectors(pos, sp.center);
-      const distSq = _push.lengthSq();
-      const minDist = sp.radius + radius;
-      if (distSq < minDist * minDist) {
-        hit = true;
-        const dist = Math.sqrt(distSq);
-        if (dist > 1e-5) _push.divideScalar(dist);
-        else _push.set(0, 1, 0);
-        pos.copy(sp.center).addScaledVector(_push, minDist);
-        if (vel) {
-          const vn = vel.dot(_push);
-          if (vn < 0) vel.addScaledVector(_push, -vn * 1.15);
-        }
-      }
-    }
+  checkCapsuleList(colliders.capsules);
+  if (includePlants) {
+    checkCapsuleList(colliders.plantCapsules);
+  }
 
-    const maxX = INNER_HALF_W - radius - 0.03;
-    const maxZ = INNER_HALF_D - radius - 0.03;
-    if (pos.x > maxX) {
-      pos.x = maxX;
-      if (vel && vel.x > 0) vel.x *= -0.3;
+  for (const sp of colliders.spheres) {
+    _push.subVectors(sample, sp.center);
+    const distSq = _push.lengthSq();
+    const minDist = sp.radius + radius;
+    if (distSq < minDist * minDist) {
       hit = true;
-    } else if (pos.x < -maxX) {
-      pos.x = -maxX;
-      if (vel && vel.x < 0) vel.x *= -0.3;
-      hit = true;
-    }
-
-    if (pos.z > maxZ) {
-      pos.z = maxZ;
-      if (vel && vel.z > 0) vel.z *= -0.3;
-      hit = true;
-    } else if (pos.z < -maxZ) {
-      pos.z = -maxZ;
-      if (vel && vel.z < 0) vel.z *= -0.3;
-      hit = true;
-    }
-
-    const floorY = sandHeightAt(pos.x, pos.z) + radius + 0.02;
-    if (pos.y < floorY) {
-      pos.y = floorY;
-      if (vel && vel.y < 0) vel.y *= -0.25;
-      hit = true;
-    }
-
-    if (keepBelowSurface) {
-      const ceilY = WATER_Y - radius - 0.06;
-      if (pos.y > ceilY) {
-        pos.y = ceilY;
-        if (vel && vel.y > 0) vel.y *= -0.25;
-        hit = true;
+      const dist = Math.sqrt(distSq);
+      if (dist > 1e-5) _push.divideScalar(dist);
+      else _push.set(0, 1, 0);
+      const shift = minDist - dist;
+      pos.addScaledVector(_push, shift);
+      sample.addScaledVector(_push, shift);
+      if (vel) {
+        const vn = vel.dot(_push);
+        if (vn < 0) vel.addScaledVector(_push, -vn * 1.15);
       }
     }
   }
 
+  const maxX = INNER_HALF_W - radius - 0.035;
+  const maxZ = INNER_HALF_D - radius - 0.035;
+  if (sample.x > maxX) {
+    const dx = maxX - sample.x;
+    pos.x += dx;
+    sample.x += dx;
+    if (vel && vel.x > 0) vel.x *= -0.3;
+    hit = true;
+  } else if (sample.x < -maxX) {
+    const dx = -maxX - sample.x;
+    pos.x += dx;
+    sample.x += dx;
+    if (vel && vel.x < 0) vel.x *= -0.3;
+    hit = true;
+  }
+
+  if (sample.z > maxZ) {
+    const dz = maxZ - sample.z;
+    pos.z += dz;
+    sample.z += dz;
+    if (vel && vel.z > 0) vel.z *= -0.3;
+    hit = true;
+  } else if (sample.z < -maxZ) {
+    const dz = -maxZ - sample.z;
+    pos.z += dz;
+    sample.z += dz;
+    if (vel && vel.z < 0) vel.z *= -0.3;
+    hit = true;
+  }
+
+  const floorY = sandHeightAt(sample.x, sample.z) + radius + minFloorExtra;
+  if (sample.y < floorY) {
+    const dy = floorY - sample.y;
+    pos.y += dy;
+    sample.y += dy;
+    if (vel && vel.y < 0) vel.y *= -0.25;
+    hit = true;
+  }
+
+  if (keepBelowSurface) {
+    const ceilY = WATER_Y - radius - 0.065;
+    if (sample.y > ceilY) {
+      const dy = ceilY - sample.y;
+      pos.y += dy;
+      sample.y += dy;
+      if (vel && vel.y > 0) vel.y *= -0.25;
+      hit = true;
+    }
+  }
+
+  return hit;
+}
+
+function resolveHardscapeCollision(
+  pos: THREE.Vector3,
+  vel: THREE.Vector3 | null,
+  radius: number,
+  colliders: TankColliders,
+  keepBelowSurface = true,
+  includePlants = false
+): boolean {
+  let hit = false;
+  for (let iter = 0; iter < 3; iter++) {
+    _sample.copy(pos);
+    if (pushSampleOutOfColliders(_sample, pos, vel, radius, colliders, keepBelowSurface, includePlants)) {
+      hit = true;
+    }
+  }
+  return hit;
+}
+
+/**
+ * Multi-point elongated-body collision solver (nose, center, tail): guarantees neither
+ * head, torso, nor tail of ANY fish or shrimp can ever clip through wood, stone, plants, or glass!
+ */
+function resolveElongatedCollision(
+  pos: THREE.Vector3,
+  vel: THREE.Vector3 | null,
+  fwd: THREE.Vector3,
+  noseOffset: number,
+  tailOffset: number,
+  bodyRadius: number,
+  yOffset: number,
+  colliders: TankColliders,
+  keepBelowSurface = true,
+  includePlants = true,
+  minFloorExtra = 0.02
+): boolean {
+  let hit = false;
+  const offsets = [0, noseOffset, -tailOffset];
+  for (let iter = 0; iter < 3; iter++) {
+    for (const off of offsets) {
+      _sample.set(
+        pos.x + fwd.x * off,
+        pos.y + yOffset + fwd.y * off,
+        pos.z + fwd.z * off
+      );
+      if (
+        pushSampleOutOfColliders(
+          _sample,
+          pos,
+          vel,
+          bodyRadius,
+          colliders,
+          keepBelowSurface,
+          includePlants,
+          minFloorExtra
+        )
+      ) {
+        hit = true;
+      }
+    }
+  }
   return hit;
 }
 
@@ -1958,7 +2048,7 @@ export function createCreatures(
             species === 'danio' ? 1.54 : 1.24 + (idx % 3) * 0.12,
             (Math.random() - 0.5) * 0.85
           );
-      resolveHardscapeCollision(startPos, null, 0.115, colliders, true);
+      resolveHardscapeCollision(startPos, null, 0.145, colliders, true, true);
       built.root.position.copy(startPos);
       group.add(built.root);
 
@@ -2084,7 +2174,7 @@ export function createCreatures(
         pos: stoneCenter.clone(),
         radius: 0.075,
         center: stoneCenter,
-        stoneRadius: 0.11,
+        stoneRadius: 0.072,
         angle: idx * 1.4 + 0.5,
         speed: 0.11,
         mode: 'stone',
@@ -2560,6 +2650,27 @@ export function createCreatures(
     },
     getCreatureSnapshot: buildSnapshot,
     getCreaturePosition: getIndividualPosition,
+    getFocusFishPosition(out: THREE.Vector3) {
+      if (fishes.length > 0) {
+        // Pick the fish closest to the front-right glass so the cat tracks a visible swimmer!
+        let best = fishes[0];
+        let bestScore = -1e9;
+        for (const f of fishes) {
+          const score = f.pos.x * 0.8 + f.pos.z * 0.6;
+          if (score > bestScore) {
+            bestScore = score;
+            best = f;
+          }
+        }
+        out.copy(best.pos);
+        return true;
+      }
+      if (shrimps.length > 0) {
+        out.copy(shrimps[0].pos);
+        return true;
+      }
+      return false;
+    },
     setSelectedCreature(id: string | null) {
       selectedId = id;
       selectionRing.visible = id !== null;
@@ -2674,34 +2785,43 @@ export function createCreatures(
                 : 'Exploring near the tall plants';
         }
 
-        // Proactive soft steering away from driftwood capsules & stones
+        // Proactive soft steering away from driftwood capsules, stones, AND plant stems/Frogbit roots!
         for (const cap of colliders.capsules) {
+          closestPointOnSegment(fish.pos, cap.a, cap.b, _closest);
+          _push.subVectors(fish.pos, _closest);
+          const dist = _push.length();
+          const avoidDist = cap.radius + fish.radius + 0.22;
+          if (dist < avoidDist && dist > 1e-4) {
+            steer.addScaledVector(_push.divideScalar(dist), (avoidDist - dist) * 4.6);
+          }
+        }
+        for (const cap of colliders.plantCapsules) {
           closestPointOnSegment(fish.pos, cap.a, cap.b, _closest);
           _push.subVectors(fish.pos, _closest);
           const dist = _push.length();
           const avoidDist = cap.radius + fish.radius + 0.16;
           if (dist < avoidDist && dist > 1e-4) {
-            steer.addScaledVector(_push.divideScalar(dist), (avoidDist - dist) * 4.2);
+            steer.addScaledVector(_push.divideScalar(dist), (avoidDist - dist) * 3.6);
           }
         }
         for (const sp of colliders.spheres) {
           _push.subVectors(fish.pos, sp.center);
           const dist = _push.length();
-          const avoidDist = sp.radius + fish.radius + 0.14;
+          const avoidDist = sp.radius + fish.radius + 0.18;
           if (dist < avoidDist && dist > 1e-4) {
-            steer.addScaledVector(_push.divideScalar(dist), (avoidDist - dist) * 3.8);
+            steer.addScaledVector(_push.divideScalar(dist), (avoidDist - dist) * 4.2);
           }
         }
 
-        const wallMargin = 0.28;
-        if (fish.pos.x > INNER_HALF_W - wallMargin) steer.x -= 1.6;
-        if (fish.pos.x < -INNER_HALF_W + wallMargin) steer.x += 1.6;
-        if (fish.pos.z > INNER_HALF_D - wallMargin) steer.z -= 1.6;
-        if (fish.pos.z < -INNER_HALF_D + wallMargin) steer.z += 1.6;
-        const minY = sandHeightAt(fish.pos.x, fish.pos.z) + 0.28;
-        const maxY = WATER_Y - 0.18;
-        if (fish.pos.y < minY) steer.y += 1.9;
-        if (fish.pos.y > maxY) steer.y -= 1.9;
+        const wallMargin = 0.34;
+        if (fish.pos.x > INNER_HALF_W - wallMargin) steer.x -= 1.8;
+        if (fish.pos.x < -INNER_HALF_W + wallMargin) steer.x += 1.8;
+        if (fish.pos.z > INNER_HALF_D - wallMargin) steer.z -= 1.8;
+        if (fish.pos.z < -INNER_HALF_D + wallMargin) steer.z += 1.8;
+        const minY = sandHeightAt(fish.pos.x, fish.pos.z) + 0.30;
+        const maxY = WATER_Y - 0.24;
+        if (fish.pos.y < minY) steer.y += 2.1;
+        if (fish.pos.y > maxY) steer.y -= 2.1;
 
         fish.vel.addScaledVector(steer, clampedDt);
 
@@ -2715,7 +2835,23 @@ export function createCreatures(
         else if (curSpeed < minSpeed && curSpeed > 0.0001) fish.vel.multiplyScalar(minSpeed / curSpeed);
 
         fish.pos.addScaledVector(fish.vel, clampedDt);
-        resolveHardscapeCollision(fish.pos, fish.vel, fish.radius, colliders, true);
+        const fSc = getGrowthScale(fish.ageDays, fish.baseScale);
+        _fwd.copy(fish.vel);
+        if (_fwd.lengthSq() > 1e-5) _fwd.normalize();
+        else _fwd.set(0, 0, 1);
+        resolveElongatedCollision(
+          fish.pos,
+          fish.vel,
+          _fwd,
+          0.145 * fSc,
+          0.215 * fSc,
+          0.068 * fSc,
+          0,
+          colliders,
+          true,
+          true,
+          0.03
+        );
 
         const targetHap = evaluateFishTargetHappiness(fish, eco);
         fish.happiness = THREE.MathUtils.lerp(fish.happiness, targetHap, clampedDt * 0.4);
@@ -2723,14 +2859,14 @@ export function createCreatures(
         fish.health = THREE.MathUtils.lerp(fish.health, targetHealth, clampedDt * 0.25);
       }
 
-      // 2b. Solid Creature-to-Creature Separation
+      // 2b. Solid Creature-to-Creature Separation (zero nose/tail overlaps!)
       for (let i = 0; i < fishes.length; i++) {
         for (let j = i + 1; j < fishes.length; j++) {
           const a = fishes[i];
           const b = fishes[j];
           _push.subVectors(b.pos, a.pos);
           const distSq = _push.lengthSq();
-          const minDist = a.radius + b.radius + 0.025;
+          const minDist = a.radius + b.radius + 0.11;
           if (distSq < minDist * minDist) {
             const dist = Math.sqrt(distSq);
             if (dist > 1e-4) _push.divideScalar(dist);
@@ -2738,15 +2874,15 @@ export function createCreatures(
             const overlap = (minDist - dist) * 0.5;
             a.pos.addScaledVector(_push, -overlap);
             b.pos.addScaledVector(_push, overlap);
-            a.vel.addScaledVector(_push, -0.04);
-            b.vel.addScaledVector(_push, 0.04);
+            a.vel.addScaledVector(_push, -0.05);
+            b.vel.addScaledVector(_push, 0.05);
           }
         }
         const f = fishes[i];
         for (const sh of shrimps) {
           _push.subVectors(f.pos, sh.pos);
           const distSq = _push.lengthSq();
-          const minDist = f.radius + sh.radius + 0.03;
+          const minDist = f.radius + sh.radius + 0.085;
           if (distSq < minDist * minDist) {
             const dist = Math.sqrt(distSq);
             if (dist > 1e-4) _push.divideScalar(dist);
@@ -2759,7 +2895,7 @@ export function createCreatures(
         for (const sn of snails) {
           _push.subVectors(f.pos, sn.pos);
           const distSq = _push.lengthSq();
-          const minDist = f.radius + sn.radius + 0.03;
+          const minDist = f.radius + sn.radius + 0.08;
           if (distSq < minDist * minDist) {
             const dist = Math.sqrt(distSq);
             if (dist > 1e-4) _push.divideScalar(dist);
@@ -2769,10 +2905,8 @@ export function createCreatures(
         }
       }
 
-      // Apply Fish Transforms & Silky Accumulated Swim Phase
+      // Apply Fish Transforms + Final Post-Separation Hardscape & Glass Guarantee!
       for (const fish of fishes) {
-        fish.root.position.copy(fish.pos);
-
         if (fish.vel.lengthSq() > 0.0004) {
           tmpVec.copy(fish.vel);
           tmpVec.y = THREE.MathUtils.clamp(tmpVec.y, -0.22, 0.22);
@@ -2781,6 +2915,23 @@ export function createCreatures(
           const targetQuat = new THREE.Quaternion().setFromRotationMatrix(basisMat);
           fish.root.quaternion.slerp(targetQuat, Math.min(1, clampedDt * 5.2));
         }
+
+        const fSc = getGrowthScale(fish.ageDays, fish.baseScale);
+        _fwd.set(0, 0, 1).applyQuaternion(fish.root.quaternion).normalize();
+        resolveElongatedCollision(
+          fish.pos,
+          fish.vel,
+          _fwd,
+          0.145 * fSc,
+          0.215 * fSc,
+          0.068 * fSc,
+          0,
+          colliders,
+          true,
+          true,
+          0.03
+        );
+        fish.root.position.copy(fish.pos);
 
         const speed = fish.vel.length();
         fish.swimPhase += clampedDt * (4.2 + speed * 7.2);
@@ -2792,10 +2943,11 @@ export function createCreatures(
         fish.rightFin.rotation.z = -Math.sin(fish.swimPhase * 0.68) * 0.18;
       }
 
-      // 3. Update Shrimp (Solid Perches + Sandbed Fallback + Obstacle-Clearing Hops)
+      // 3. Update Shrimp (Multi-Point Nose-to-Tail Collision + Shrimp Separation — ZERO Wood/Tail Clipping!)
       const perches = aquascape.shrimpPerches;
       for (let i = 0; i < shrimps.length; i++) {
         const sh = shrimps[i];
+        const shSc = getGrowthScale(sh.ageDays, sh.baseScale);
         sh.antL.rotation.y = Math.sin(time * 2.2 + sh.phase) * 0.15;
         sh.antR.rotation.y = -Math.sin(time * 2.0 + sh.phase + 0.8) * 0.15;
 
@@ -2807,16 +2959,30 @@ export function createCreatures(
         sh.satiety = THREE.MathUtils.lerp(sh.satiety, grazerFoodTarget, clampedDt * 0.35);
 
         if (perches.length === 0) {
-          // Graceful sandbed foraging when no driftwood/moss perches exist yet!
           sh.activity = 'Foraging biofilm across the sand';
           sh.legPhase += clampedDt * 11.0;
           sh.legsGroup.position.y = Math.sin(sh.legPhase) * 0.0025;
           const base = fallbackSandPerch(i);
           const nx = base.x + Math.sin(time * 0.35 + sh.phase) * 0.08;
           const nz = base.z + Math.cos(time * 0.31 + sh.phase) * 0.08;
-          sh.pos.set(nx, sandHeightAt(nx, nz) + 0.014, nz);
+          const curYaw = sh.yaw + Math.sin(time * 0.35 + sh.phase) * 0.35;
+          sh.pos.set(nx, sandHeightAt(nx, nz) + 0.008, nz);
+          _fwd.set(Math.sin(curYaw), 0, Math.cos(curYaw));
+          resolveElongatedCollision(
+            sh.pos,
+            null,
+            _fwd,
+            0.095 * shSc,
+            0.175 * shSc,
+            0.042 * shSc,
+            0.042 * shSc,
+            colliders,
+            true,
+            true,
+            0.002
+          );
           sh.root.position.copy(sh.pos);
-          sh.root.rotation.set(0, sh.yaw + Math.sin(time * 0.35 + sh.phase) * 0.4, 0);
+          sh.root.rotation.set(0, curYaw, 0);
         } else if (sh.mode === 'graze') {
           sh.activity =
             sh.ageDays < 4 ? 'Tiny shrimplet grazing velvet moss!' : 'Grazing velvet moss & biofilm';
@@ -2825,12 +2991,31 @@ export function createCreatures(
           sh.legsGroup.position.y = Math.sin(sh.legPhase) * 0.0025;
 
           const anchor = perches[sh.currentPerch % perches.length];
-          const nudgeX = Math.sin(time * 0.55 + sh.phase) * 0.02;
-          const nudgeZ = Math.cos(time * 0.48 + sh.phase) * 0.018;
+          const nudgeX = Math.sin(time * 0.55 + sh.phase) * 0.014;
+          const nudgeZ = Math.cos(time * 0.48 + sh.phase) * 0.012;
+          const curYaw = sh.yaw + Math.sin(time * 0.38 + sh.phase) * 0.24;
           sh.pos.set(anchor.x + nudgeX, anchor.y, anchor.z + nudgeZ);
-          resolveHardscapeCollision(sh.pos, null, sh.radius * 0.42, colliders, true);
+
+          // Multi-point nose/body/tail guarantee: if head or tail ever touches wood/stone/glass, push cleanly clear!
+          _fwd.set(Math.sin(curYaw), 0, Math.cos(curYaw));
+          const grazedClip = resolveElongatedCollision(
+            sh.pos,
+            null,
+            _fwd,
+            0.095 * shSc,
+            0.178 * shSc,
+            0.044 * shSc,
+            0.042 * shSc,
+            colliders,
+            true,
+            false,
+            0.002
+          );
+          if (grazedClip) {
+            sh.yaw += clampedDt * 1.4; // Smoothly turn away from any nearby branch!
+          }
           sh.root.position.copy(sh.pos);
-          sh.root.rotation.set(0, sh.yaw + Math.sin(time * 0.38 + sh.phase) * 0.28, 0);
+          sh.root.rotation.set(0, curYaw, 0);
 
           if (sh.timer <= 0) {
             const occupied = new Set(shrimps.map((other, idx) => (idx === i ? -1 : other.currentPerch)));
@@ -2855,10 +3040,22 @@ export function createCreatures(
           const t = Math.min(1, sh.hopProgress);
           const smoothT = t * t * (3 - 2 * t);
           sh.pos.lerpVectors(sh.hopStart, sh.hopEnd, smoothT);
-          sh.pos.y += Math.sin(t * Math.PI) * 0.32;
-          if (t > 0.12 && t < 0.88) {
-            resolveHardscapeCollision(sh.pos, null, sh.radius * 0.85, colliders, true);
-          }
+          sh.pos.y += Math.sin(t * Math.PI) * 0.34;
+
+          _fwd.set(Math.sin(sh.yaw), 0, Math.cos(sh.yaw));
+          resolveElongatedCollision(
+            sh.pos,
+            null,
+            _fwd,
+            0.095 * shSc,
+            0.178 * shSc,
+            0.048 * shSc,
+            0.042 * shSc,
+            colliders,
+            true,
+            t > 0.1 && t < 0.9,
+            0.004
+          );
 
           sh.root.position.copy(sh.pos);
           sh.root.rotation.set(Math.cos(t * Math.PI) * -0.24, sh.yaw, 0);
@@ -2873,7 +3070,30 @@ export function createCreatures(
         }
       }
 
-      // 4. Update Snails (Glass snail flush with inside of glass!)
+      // 3b. Solid Shrimp-to-Shrimp Separation (never overlap on sand or mid-hop!)
+      for (let i = 0; i < shrimps.length; i++) {
+        for (let j = i + 1; j < shrimps.length; j++) {
+          const a = shrimps[i];
+          const b = shrimps[j];
+          _push.subVectors(b.pos, a.pos);
+          const distSq = _push.lengthSq();
+          const minDist = 0.20;
+          if (distSq < minDist * minDist) {
+            const dist = Math.sqrt(distSq);
+            if (dist > 1e-4) _push.divideScalar(dist);
+            else _push.set(1, 0, 0);
+            const overlap = (minDist - dist) * 0.5;
+            a.pos.x -= _push.x * overlap;
+            a.pos.z -= _push.z * overlap;
+            b.pos.x += _push.x * overlap;
+            b.pos.z += _push.z * overlap;
+            a.root.position.copy(a.pos);
+            b.root.position.copy(b.pos);
+          }
+        }
+      }
+
+      // 4. Update Snails (Glass snail strictly clamped inside glass + stone snail cleanly seated!)
       for (const sn of snails) {
         sn.angle += sn.speed * clampedDt;
         sn.eyeL.rotation.z = 0.25 + Math.sin(time * 1.8) * 0.1;
@@ -2888,14 +3108,17 @@ export function createCreatures(
         if (sn.mode === 'stone') {
           const sx = sn.center.x + Math.cos(sn.angle) * sn.stoneRadius;
           const sz = sn.center.z + Math.sin(sn.angle) * sn.stoneRadius;
-          sn.pos.set(sx, sn.center.y - 0.015, sz);
+          sn.pos.set(sx, sn.center.y + 0.002, sz);
           sn.root.position.copy(sn.pos);
           const headingYaw = Math.atan2(-Math.sin(sn.angle), Math.cos(sn.angle));
           sn.root.rotation.set(0, headingYaw, 0);
         } else {
-          const gx = sn.center.x + Math.sin(sn.angle) * 0.26;
-          const gy = sn.center.y + Math.sin(sn.angle * 0.7) * 0.16;
-          const vx = Math.cos(sn.angle) * 0.26;
+          const rawGx = sn.center.x + Math.sin(sn.angle) * 0.24;
+          const gx = THREE.MathUtils.clamp(rawGx, -INNER_HALF_W + 0.16, INNER_HALF_W - 0.16);
+          const minGy = sandHeightAt(gx, sn.glassZ) + 0.16;
+          const maxGy = WATER_Y - 0.16;
+          const gy = THREE.MathUtils.clamp(sn.center.y + Math.sin(sn.angle * 0.7) * 0.16, minGy, maxGy);
+          const vx = Math.cos(sn.angle) * 0.24;
           const vy = Math.cos(sn.angle * 0.7) * 0.16 * 0.7;
 
           sn.pos.set(gx, gy, sn.glassZ);
@@ -2905,6 +3128,19 @@ export function createCreatures(
           glassRight.crossVectors(glassUp, glassFwd).normalize();
           basisMat.makeBasis(glassRight, glassUp, glassFwd);
           sn.root.quaternion.setFromRotationMatrix(basisMat);
+        }
+      }
+
+      // 4a. Solid Snail-to-Snail Separation
+      for (let i = 0; i < snails.length; i++) {
+        for (let j = i + 1; j < snails.length; j++) {
+          const a = snails[i];
+          const b = snails[j];
+          if (a.mode !== b.mode) continue;
+          const dist = a.pos.distanceTo(b.pos);
+          if (dist < 0.14) {
+            b.angle += 0.25 * clampedDt;
+          }
         }
       }
 

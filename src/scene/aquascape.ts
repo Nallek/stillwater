@@ -14,9 +14,16 @@ export interface SphereCollider {
   radius: number;
 }
 
+export interface PlacedBoxRecord {
+  id: string;
+  box: THREE.Box3;
+  surfaceOnly: boolean;
+}
+
 export interface TankColliders {
   capsules: CapsuleCollider[];
   spheres: SphereCollider[];
+  plantCapsules: CapsuleCollider[];
 }
 
 export interface TankHabitatSummary {
@@ -34,6 +41,7 @@ export interface AquascapeRig {
   plantPearlPoints: THREE.Vector3[];
   stonePerches: THREE.Vector3[];
   plantPickables: THREE.Object3D[];
+  placedBoxes: PlacedBoxRecord[];
   colliders: TankColliders;
   habitat: TankHabitatSummary;
   update: (time: number) => void;
@@ -46,7 +54,7 @@ export interface AquascapeRig {
  */
 export function createAquascape(waterRig: WaterRig): AquascapeRig {
   const group = new THREE.Group();
-  const colliders: TankColliders = { capsules: [], spheres: [] };
+  const colliders: TankColliders = { capsules: [], spheres: [], plantCapsules: [] };
 
   const sandTex = createSandTexture();
 
@@ -143,6 +151,7 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     plantPearlPoints: [],
     stonePerches: [],
     plantPickables: [],
+    placedBoxes: [],
     colliders,
     habitat: {
       driftwoodCount: 0,

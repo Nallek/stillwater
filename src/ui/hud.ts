@@ -3,6 +3,7 @@ import { EcosystemEngine } from '../game/ecosystem';
 import { PlantSnapshot } from '../game/plants';
 import { MoodId } from '../scene/constants';
 import { CreatureSnapshot } from '../scene/creatures';
+import { WindowSceneId } from '../scene/environment';
 
 export interface HudCallbacks {
   onChooseStarter: (id: PlaceableItemId) => void;
@@ -16,6 +17,8 @@ export interface HudCallbacks {
   onUpgradeVessel: () => void;
   onCycleCamera: () => string;
   onMoodChange: (mood: MoodId) => void;
+  onWindowSceneChange: (scene: WindowSceneId) => void;
+  onCycleCatSpot: () => void;
   onToggleAging: (enabled: boolean) => void;
   onToggleHealthDeath: (enabled: boolean) => void;
   onNewTank: () => void;
@@ -153,7 +156,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
   });
 
   // Lighting moods
-  const moodBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.mood-btn'));
+  const moodBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.mood-btn[data-mood]'));
   moodBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       const mood = btn.dataset.mood as MoodId | undefined;
@@ -163,6 +166,19 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       cb.onMoodChange(mood);
     });
   });
+
+  // Switchable cozy outdoor window scenes
+  const winBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.window-btn[data-window]'));
+  winBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ws = btn.dataset.window as WindowSceneId | undefined;
+      if (!ws) return;
+      winBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      cb.onWindowSceneChange(ws);
+    });
+  });
+
+  document.getElementById('btn-cat-spot')?.addEventListener('click', () => cb.onCycleCatSpot());
 
   // Look-Dev sliders
   const bindSlider = (id: string, outId: string, fn: (v: number) => void) => {
