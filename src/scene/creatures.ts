@@ -2807,6 +2807,7 @@ export function createCreatures(
           const nudgeX = Math.sin(time * 0.55 + sh.phase) * 0.02;
           const nudgeZ = Math.cos(time * 0.48 + sh.phase) * 0.018;
           sh.pos.set(anchor.x + nudgeX, anchor.y, anchor.z + nudgeZ);
+          resolveHardscapeCollision(sh.pos, null, sh.radius * 0.42, colliders, true);
           sh.root.position.copy(sh.pos);
           sh.root.rotation.set(0, sh.yaw + Math.sin(time * 0.38 + sh.phase) * 0.28, 0);
 

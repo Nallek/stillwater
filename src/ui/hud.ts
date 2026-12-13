@@ -274,23 +274,103 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       (document.getElementById('hud-rate')!).textContent = `+${s.vitalityRate.toFixed(1)}/s`;
       (document.getElementById('hud-harmony')!).textContent = `${Math.round(s.harmony)}%`;
       (document.getElementById('hud-day')!).textContent = `Day ${Math.floor(s.dayCount)}`;
-      (document.getElementById('eco-bioload')!).textContent = `${s.bioload.toFixed(1)} / ${s.capacity.toFixed(1)} load`;
+      (document.getElementById('eco-bioload')!).textContent = `${s.bioload.toFixed(1)} / ${s.capacity.toFixed(1)} cap`;
       (document.getElementById('eco-generations')!).textContent = `${s.tankTier === 2 ? '30L Studio' : '18L Cube'} · ${s.birthsTotal} born · ${s.passingsTotal} passed`;
 
       toggleAging.checked = s.settings.agingEnabled;
       toggleHealthDeath.checked = s.settings.healthDeathEnabled;
 
-      const setBar = (barId: string, valId: string, v: number) => {
+      const setBar = (
+        barId: string,
+        valId: string,
+        tagId: string,
+        v: number,
+        status: { text: string; cls: '' | 'warn' | 'alert' }
+      ) => {
         const rounded = Math.round(v);
         const b = document.getElementById(barId);
         const o = document.getElementById(valId);
+        const t = document.getElementById(tagId);
         if (b) b.style.width = `${Math.min(100, Math.max(0, rounded))}%`;
         if (o) o.textContent = `${rounded}%`;
+        if (t) {
+          t.textContent = status.text;
+          t.className = `status-tag${status.cls ? ' ' + status.cls : ''}`;
+        }
       };
-      setBar('bar-o2', 'val-o2', s.oxygen);
-      setBar('bar-clarity', 'val-clarity', s.clarity);
-      setBar('bar-algae', 'val-algae', s.algae);
-      setBar('bar-nutrients', 'val-nutrients', s.nutrients);
+
+      setBar(
+        'bar-o2',
+        'val-o2',
+        'tag-o2',
+        s.oxygen,
+        s.oxygen >= 68
+          ? { text: 'Optimal', cls: '' }
+          : s.oxygen >= 50
+            ? { text: 'Fair', cls: 'warn' }
+            : { text: 'Low', cls: 'alert' }
+      );
+      setBar(
+        'bar-clarity',
+        'val-clarity',
+        'tag-clarity',
+        s.clarity,
+        s.clarity >= 74
+          ? { text: 'Crystal', cls: '' }
+          : s.clarity >= 52
+            ? { text: 'Hazy', cls: 'warn' }
+            : { text: 'Cloudy', cls: 'alert' }
+      );
+      setBar(
+        'bar-algae',
+        'val-algae',
+        'tag-algae',
+        s.algae,
+        s.algae >= 15 && s.algae <= 43
+          ? { text: 'Sweet Spot', cls: '' }
+          : s.algae < 15
+            ? { text: 'Sparse', cls: 'warn' }
+            : { text: 'Bloom', cls: 'alert' }
+      );
+      setBar(
+        'bar-nutrients',
+        'val-nutrients',
+        'tag-nutrients',
+        s.nutrients,
+        s.nutrients >= 25 && s.nutrients <= 67
+          ? { text: 'Balanced', cls: '' }
+          : s.nutrients < 25
+            ? { text: 'Low', cls: 'warn' }
+            : { text: 'Rich', cls: 'warn' }
+      );
+
+      // Clear plain-English Next Ecological Milestone guidance
+      const nextGoalEl = document.getElementById('eco-next-goal')!;
+      const totalPlants =
+        s.counts.mossCushion +
+        s.counts.vallisneria +
+        s.counts.javaFern +
+        s.counts.anubias +
+        s.counts.ludwigia +
+        s.counts.frogbit;
+      if (!s.hasStarted) {
+        nextGoalEl.textContent = 'Next: Choose your first living spark to start the ecosystem.';
+      } else if (s.counts.snail + s.counts.shrimp === 0) {
+        nextGoalEl.textContent = 'Next: Open ✿ Grow → Fauna to add a Snail or Cherry Shrimp to graze biofilm & start the nutrient cycle!';
+      } else if (s.counts.rasbora === 0) {
+        nextGoalEl.textContent =
+          s.oxygen < 60 || s.placedItems.length < 2
+            ? 'Next: Plant Vallisneria/Moss (2+ items) & Ripple water to reach 60% O₂ and unlock Ember Tetras!'
+            : 'Next: Ember Tetras are unlocked! Open ✿ Grow → Fauna to welcome your first fish.';
+      } else if (s.counts.blueShrimp === 0) {
+        nextGoalEl.textContent = 'Next: Keep Clarity ≥ 76% + place Java Moss to unlock rare Blue Velvet Shrimp!';
+      } else if (s.counts.danio === 0) {
+        nextGoalEl.textContent = 'Next: Reach 72% Harmony + 3 plants to unlock shimmering Pearl Danios!';
+      } else if (s.tankTier === 1) {
+        nextGoalEl.textContent = 'Next: Reach 76% Harmony & ✦ 120 Vitality to expand into the 30L Studio Vessel!';
+      } else {
+        nextGoalEl.textContent = 'Thriving Studio Ecosystem! Keep fauna happy & well-fed to breed new generations.';
+      }
 
       const upBox = document.getElementById('vessel-upgrade-box')!;
       const upBtn = document.getElementById('btn-upgrade-vessel') as HTMLButtonElement | null;

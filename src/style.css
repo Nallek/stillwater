@@ -139,11 +139,61 @@ body,
 
 /* Water Test Strip Popover */
 .eco-popover {
-  width: 264px;
+  width: 312px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
   padding: 14px 15px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 10px;
+}
+
+.eco-legend {
+  font-size: 10.6px;
+  line-height: 1.4;
+  color: var(--ink-soft);
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(255, 252, 245, 0.56);
+  border: 1px solid rgba(43, 33, 25, 0.08);
+}
+
+.meter-hint {
+  font-size: 9.8px;
+  line-height: 1.32;
+  color: var(--ink-soft);
+}
+
+.status-tag {
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  margin-left: 4px;
+  background: rgba(82, 126, 72, 0.14);
+  color: #365e2d;
+}
+
+.status-tag.warn {
+  background: rgba(201, 143, 50, 0.18);
+  color: #825915;
+}
+
+.status-tag.alert {
+  background: rgba(201, 98, 56, 0.18);
+  color: #9e3e1b;
+}
+
+.eco-next-goal {
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 600;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(82, 126, 72, 0.11);
+  color: #32542b;
 }
 
 .card-head {
@@ -197,14 +247,27 @@ body,
 }
 
 .meter-track {
+  position: relative;
   width: 100%;
-  height: 6px;
+  height: 7px;
   border-radius: 999px;
   background: rgba(43, 33, 25, 0.11);
   overflow: hidden;
 }
 
+.sweet-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(82, 126, 72, 0.19);
+  border-left: 1.5px dashed rgba(54, 94, 45, 0.42);
+  border-right: 1.5px dashed rgba(54, 94, 45, 0.42);
+  pointer-events: none;
+}
+
 .meter-fill {
+  position: relative;
+  z-index: 1;
   height: 100%;
   border-radius: 999px;
   transition: width 0.3s ease;

@@ -40,34 +40,70 @@
         <aside id="eco-popover" class="paper-card eco-popover hidden">
           <div class="card-head">
             <span class="card-title">Water Test Strip</span>
-            <span id="eco-bioload" class="badge-soft">0.0 / 10 load</span>
+            <span id="eco-bioload" class="badge-soft" title="Animal bioload vs. safe filtration capacity">0.0 / 10 cap</span>
+          </div>
+
+          <div class="eco-legend">
+            <span><strong>✦ Vitality</strong> lets you add life · <strong>❀ Harmony</strong> speeds it up &amp; unlocks species.</span>
           </div>
 
           <div class="meter-list">
             <div class="meter-row">
-              <div class="meter-label"><span>Oxygen (O₂)</span><output id="val-o2">52%</output></div>
-              <div class="meter-track"><div id="bar-o2" class="meter-fill o2"></div></div>
+              <div class="meter-label">
+                <span>Oxygen (O₂) <em id="tag-o2" class="status-tag">Low</em></span>
+                <output id="val-o2">52%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 60%; width: 40%" title="Target: 60–100%"></div>
+                <div id="bar-o2" class="meter-fill o2"></div>
+              </div>
+              <div class="meter-hint">Made by plants &amp; ripples · Needed by fish (60%+ unlocks Tetras)</div>
             </div>
+
             <div class="meter-row">
-              <div class="meter-label"><span>Water Clarity</span><output id="val-clarity">84%</output></div>
-              <div class="meter-track"><div id="bar-clarity" class="meter-fill clarity"></div></div>
+              <div class="meter-label">
+                <span>Water Clarity <em id="tag-clarity" class="status-tag">Good</em></span>
+                <output id="val-clarity">84%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 72%; width: 28%" title="Target: 72–100%"></div>
+                <div id="bar-clarity" class="meter-fill clarity"></div>
+              </div>
+              <div class="meter-hint">Boosted by Lava Rock, Frogbit &amp; Polish · Keeps fauna healthy</div>
             </div>
+
             <div class="meter-row">
-              <div class="meter-label"><span>Biofilm &amp; Algae</span><output id="val-algae">8%</output></div>
-              <div class="meter-track"><div id="bar-algae" class="meter-fill algae"></div></div>
+              <div class="meter-label">
+                <span>Biofilm &amp; Algae <em id="tag-algae" class="status-tag">Low</em></span>
+                <output id="val-algae">8%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 15%; width: 28%" title="Sweet spot: 15–43%"></div>
+                <div id="bar-algae" class="meter-fill algae"></div>
+              </div>
+              <div class="meter-hint">Sweet spot 15–43% · Feeds Snails &amp; Shrimp · Too high clouds water</div>
             </div>
+
             <div class="meter-row">
-              <div class="meter-label"><span>Plant Nutrients</span><output id="val-nutrients">14%</output></div>
-              <div class="meter-track"><div id="bar-nutrients" class="meter-fill nutrients"></div></div>
+              <div class="meter-label">
+                <span>Plant Nutrients <em id="tag-nutrients" class="status-tag">Low</em></span>
+                <output id="val-nutrients">14%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 25%; width: 42%" title="Sweet spot: 25–67%"></div>
+                <div id="bar-nutrients" class="meter-fill nutrients"></div>
+              </div>
+              <div class="meter-hint">Made by fauna &amp; feeding · Fuels lush plant growth &amp; O₂ pearling</div>
             </div>
           </div>
 
-          <div id="eco-generations" class="eco-gen-note">18L Cube · 0 births · 0 passings</div>
+          <div id="eco-next-goal" class="eco-next-goal"></div>
+          <div id="eco-generations" class="eco-gen-note">18L Cube · 0 born · 0 passed</div>
 
           <div id="vessel-upgrade-box" class="vessel-upgrade">
             <div class="upgrade-info">
               <strong>Expand to 30L Studio Vessel</strong>
-              <span>Needs 76% Harmony · ✦ 120 Vitality</span>
+              <span>Needs 76% Harmony · ✦ 120 Vitality · Doubles capacity</span>
             </div>
             <button id="btn-upgrade-vessel" class="mini-btn" disabled>Expand</button>
           </div>

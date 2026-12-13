@@ -1460,13 +1460,104 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   const woodTex = createDriftwoodTexture();
   const stoneTex = createStoneTexture();
 
+  // Sculpted organic tapered wood branch geometry with fluted bark furrows, flared roots,
+  // and rounded watertight weathered tips (zero flat open pipe cuts!)
+  function createTaperedWoodGeo(
+    curve: THREE.CatmullRomCurve3,
+    segs: number,
+    radSegs: number,
+    rStart: number,
+    rEnd: number,
+    ridgeAmp = 0.095,
+    twist = 4.2,
+    flareStart = 0.28,
+    flareEnd = 0.0
+  ): THREE.BufferGeometry {
+    const frames = curve.computeFrenetFrames(segs, false);
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const p = curve.getPointAt(t);
+      const N = frames.normals[i];
+      const B = frames.binormals[i];
+      let baseR = THREE.MathUtils.lerp(rStart, rEnd, Math.pow(t, 0.82));
+      if (flareStart > 0 && t < 0.22) {
+        baseR *= 1 + Math.pow(1 - t / 0.22, 2) * flareStart;
+      }
+      if (flareEnd > 0 && t > 0.78) {
+        baseR *= 1 + Math.pow((t - 0.78) / 0.22, 2) * flareEnd;
+      }
+
+      for (let j = 0; j <= radSegs; j++) {
+        const u = j / radSegs;
+        const theta = u * Math.PI * 2;
+        const furrow =
+          1.0 +
+          Math.sin(theta * 3.0 + t * twist) * ridgeAmp +
+          Math.cos(theta * 5.0 - t * twist * 1.4) * (ridgeAmp * 0.45);
+        const r = Math.max(0.006, baseR * furrow);
+        const c = Math.cos(theta);
+        const s = Math.sin(theta);
+        positions.push(
+          p.x + r * (c * N.x + s * B.x),
+          p.y + r * (c * N.y + s * B.y),
+          p.z + r * (c * N.z + s * B.z)
+        );
+        uvs.push(u * 1.5, t * 2.8);
+      }
+    }
+
+    const stride = radSegs + 1;
+    for (let i = 0; i < segs; i++) {
+      for (let j = 0; j < radSegs; j++) {
+        const a = i * stride + j;
+        const b = (i + 1) * stride + j;
+        const c = (i + 1) * stride + (j + 1);
+        const d = i * stride + (j + 1);
+        // Outward-facing winding so sunlit top faces & caustics illuminate cleanly!
+        indices.push(a, d, b);
+        indices.push(b, d, c);
+      }
+    }
+
+    // Rounded watertight weathered tip caps at start & end
+    const p0 = curve.getPointAt(0);
+    const t0 = curve.getTangentAt(0).normalize();
+    const startCap = positions.length / 3;
+    positions.push(p0.x - t0.x * rStart * 0.35, p0.y - t0.y * rStart * 0.35, p0.z - t0.z * rStart * 0.35);
+    uvs.push(0.5, 0);
+    for (let j = 0; j < radSegs; j++) {
+      indices.push(startCap, j, j + 1);
+    }
+
+    const p1 = curve.getPointAt(1);
+    const t1 = curve.getTangentAt(1).normalize();
+    const endCap = positions.length / 3;
+    const lastRow = segs * stride;
+    positions.push(p1.x + t1.x * rEnd * 0.55, p1.y + t1.y * rEnd * 0.55, p1.z + t1.z * rEnd * 0.55);
+    uvs.push(0.5, 1);
+    for (let j = 0; j < radSegs; j++) {
+      indices.push(endCap, lastRow + j + 1, lastRow + j);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   const driftwoodMat = new THREE.MeshStandardMaterial({
     map: woodTex,
-    color: '#ab7446',
-    roughness: 0.81,
+    color: '#c28856', // Warm sunlit chestnut bark!
+    roughness: 0.78,
     metalness: 0.02,
   });
-  enhanceUnderwaterMaterial(driftwoodMat, waterRig.causticUniforms, 0.78);
+  enhanceUnderwaterMaterial(driftwoodMat, waterRig.causticUniforms, 0.85);
 
   const riverStoneMat = new THREE.MeshStandardMaterial({
     map: stoneTex,
@@ -2047,56 +2138,73 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     const sy = sandHeightAt(x, z);
 
     if (id === 'driftwood') {
-      // Sculptural gnarled chestnut spiderwood arch with curved roots, rising sunlit spire,
-      // nestled 3-tone Java Moss cushions, rotated capsule colliders & shrimp perches!
+      // Sculptural gnarled chestnut spiderwood arch with fluted bark, tapered weathered tips,
+      // flared root bases, nestled 3-tone Java Moss cushions, rotated capsule colliders & shrimp perches!
       const woodGroup = new THREE.Group();
       woodGroup.position.set(x, sy - 0.02, z);
       woodGroup.rotation.y = rotY;
 
       const archCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-0.46, -0.02, 0.1),
-        new THREE.Vector3(-0.24, 0.34, 0.02),
+        new THREE.Vector3(-0.44, -0.02, 0.08),
+        new THREE.Vector3(-0.22, 0.34, 0.02),
         new THREE.Vector3(0.02, 0.44, -0.04),
-        new THREE.Vector3(0.28, 0.34, 0.04),
-        new THREE.Vector3(0.48, 0.02, 0.16),
+        new THREE.Vector3(0.26, 0.32, 0.04),
+        new THREE.Vector3(0.45, -0.01, 0.14),
       ]);
       const spireCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-0.22, 0.34, 0.01),
-        new THREE.Vector3(-0.32, 0.66, -0.1),
-        new THREE.Vector3(-0.26, 0.96, -0.15),
+        new THREE.Vector3(-0.2, 0.33, 0.01),
+        new THREE.Vector3(-0.31, 0.64, -0.09),
+        new THREE.Vector3(-0.33, 0.88, -0.14),
+        new THREE.Vector3(-0.26, 1.04, -0.15),
+      ]);
+      const spireForkCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.31, 0.68, -0.1),
+        new THREE.Vector3(-0.18, 0.84, -0.18),
+        new THREE.Vector3(-0.08, 0.94, -0.22),
       ]);
       const twigCurve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(0.14, 0.4, -0.02),
-        new THREE.Vector3(0.32, 0.56, -0.12),
-        new THREE.Vector3(0.46, 0.65, -0.16),
+        new THREE.Vector3(0.3, 0.56, -0.11),
+        new THREE.Vector3(0.42, 0.66, -0.15),
       ]);
       const rootCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-0.08, 0.41, -0.02),
-        new THREE.Vector3(-0.16, 0.22, 0.2),
-        new THREE.Vector3(-0.22, -0.02, 0.32),
+        new THREE.Vector3(-0.12, 0.38, 0.0),
+        new THREE.Vector3(-0.22, 0.2, 0.18),
+        new THREE.Vector3(-0.28, -0.02, 0.3),
+      ]);
+      const backRootCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.05, 0.42, -0.04),
+        new THREE.Vector3(0.08, 0.24, -0.22),
+        new THREE.Vector3(0.04, -0.02, -0.34),
       ]);
 
       const branches = [
-        { curve: archCurve, r: 0.095, segs: 26, steps: 6 },
-        { curve: spireCurve, r: 0.068, segs: 16, steps: 4 },
-        { curve: twigCurve, r: 0.042, segs: 12, steps: 3 },
-        { curve: rootCurve, r: 0.048, segs: 12, steps: 3 },
+        { curve: archCurve, r0: 0.115, r1: 0.056, segs: 28, steps: 6, flare0: 0.35, flare1: 0.28 },
+        { curve: spireCurve, r0: 0.088, r1: 0.016, segs: 20, steps: 4, flare0: 0.15, flare1: 0 },
+        { curve: spireForkCurve, r0: 0.036, r1: 0.008, segs: 12, steps: 2, flare0: 0.12, flare1: 0 },
+        { curve: twigCurve, r0: 0.052, r1: 0.011, segs: 14, steps: 3, flare0: 0.14, flare1: 0 },
+        { curve: rootCurve, r0: 0.054, r1: 0.022, segs: 14, steps: 3, flare0: 0.12, flare1: 0.3 },
+        { curve: backRootCurve, r0: 0.052, r1: 0.022, segs: 14, steps: 3, flare0: 0.12, flare1: 0.25 },
       ];
 
       for (const b of branches) {
-        const mesh = new THREE.Mesh(new THREE.TubeGeometry(b.curve, b.segs, b.r, 10, false), driftwoodMat);
+        const mesh = new THREE.Mesh(
+          createTaperedWoodGeo(b.curve, b.segs, 12, b.r0, b.r1, 0.1, 4.6, b.flare0, b.flare1),
+          driftwoodMat
+        );
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         woodGroup.add(mesh);
       }
 
-      // Lush 3-tone Java Moss cushions nestled along the sunlit upper arch & spire
+      // Lush 3-tone Java Moss cushions nestled strictly along open sunlit horizontal upper ridges
+      // (so shrimp perched on top ALWAYS have open water above them and never clip a vertical trunk!)
       const localMossSpots = [
-        { pt: archCurve.getPointAt(0.32), r: 0.072 },
-        { pt: archCurve.getPointAt(0.5), r: 0.082 },
-        { pt: archCurve.getPointAt(0.68), r: 0.068 },
-        { pt: spireCurve.getPointAt(0.55), r: 0.056 },
-        { pt: twigCurve.getPointAt(0.55), r: 0.045 },
+        { pt: archCurve.getPointAt(0.32), r: 0.078, branchR: 0.095 },
+        { pt: archCurve.getPointAt(0.48), r: 0.088, branchR: 0.085 },
+        { pt: archCurve.getPointAt(0.64), r: 0.074, branchR: 0.076 },
+        { pt: archCurve.getPointAt(0.76), r: 0.062, branchR: 0.068 },
+        { pt: twigCurve.getPointAt(0.68), r: 0.048, branchR: 0.028 },
       ];
 
       const rotMat = new THREE.Matrix4().makeRotationY(rotY);
@@ -2104,28 +2212,37 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       const toWorld = (localPt: THREE.Vector3) => localPt.clone().applyMatrix4(rotMat).add(offsetVec);
 
       localMossSpots.forEach((ms, mi) => {
-        const base = new THREE.Mesh(createMossPuffGeo(ms.r, index * 31 + mi), mossMat);
-        base.position.set(ms.pt.x, ms.pt.y + ms.r * 0.72, ms.pt.z);
+        const yBase = ms.pt.y + ms.branchR * 0.85;
+        const darkPad = new THREE.Mesh(createMossPuffGeo(ms.r * 1.05, index * 29 + mi), mossDarkMat);
+        darkPad.position.set(ms.pt.x, yBase, ms.pt.z);
+        darkPad.receiveShadow = true;
+        woodGroup.add(darkPad);
+
+        const base = new THREE.Mesh(createMossPuffGeo(ms.r * 0.85, index * 31 + mi + 2), mossMat);
+        base.position.set(ms.pt.x, yBase + ms.r * 0.28, ms.pt.z);
         base.receiveShadow = true;
         woodGroup.add(base);
 
-        const crown = new THREE.Mesh(createMossPuffGeo(ms.r * 0.62, index * 37 + mi + 4), mossBrightMat);
-        crown.position.set(ms.pt.x, ms.pt.y + ms.r * 1.05, ms.pt.z);
+        const crown = new THREE.Mesh(createMossPuffGeo(ms.r * 0.56, index * 37 + mi + 4), mossBrightMat);
+        crown.position.set(ms.pt.x, yBase + ms.r * 0.54, ms.pt.z);
         crown.userData.skipOutline = true;
         woodGroup.add(crown);
 
-        const wp = toWorld(new THREE.Vector3(ms.pt.x, ms.pt.y + ms.r * 1.28, ms.pt.z));
+        // Perch strictly above both branch radius AND moss cushion!
+        const wp = toWorld(new THREE.Vector3(ms.pt.x, yBase + ms.r * 0.72 + 0.014, ms.pt.z));
         aquascape.shrimpPerches.push(wp);
         if (mi % 2 === 0) aquascape.plantPearlPoints.push(wp.clone().add(new THREE.Vector3(0, 0.02, 0)));
         addAddedPlantHit('moss', wp.x, wp.y - 0.03, wp.z, 0.13);
       });
 
-      // Register exact world-space rotated capsule colliders so fish & shrimp respect every branch!
+      // Register exact world-space rotated capsule colliders matching tapered branch radii!
       for (const b of branches) {
         let prev = toWorld(b.curve.getPointAt(0));
         for (let step = 1; step <= b.steps; step++) {
-          const next = toWorld(b.curve.getPointAt(step / b.steps));
-          aquascape.colliders.capsules.push({ a: prev, b: next, radius: b.r + 0.028 });
+          const t = step / b.steps;
+          const next = toWorld(b.curve.getPointAt(t));
+          const rad = THREE.MathUtils.lerp(b.r0, b.r1, (step - 0.5) / b.steps) + 0.028;
+          aquascape.colliders.capsules.push({ a: prev, b: next, radius: rad });
           prev = next;
         }
       }
@@ -2544,22 +2661,41 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     let body: THREE.Object3D;
 
     if (id === 'driftwood') {
-      radius = 0.44;
+      radius = 0.5;
       const g = new THREE.Group();
       const arch = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-0.46, 0.02, 0.1),
-        new THREE.Vector3(-0.24, 0.34, 0.02),
+        new THREE.Vector3(-0.44, -0.02, 0.08),
+        new THREE.Vector3(-0.22, 0.34, 0.02),
         new THREE.Vector3(0.02, 0.44, -0.04),
-        new THREE.Vector3(0.28, 0.34, 0.04),
-        new THREE.Vector3(0.48, 0.02, 0.16),
+        new THREE.Vector3(0.26, 0.32, 0.04),
+        new THREE.Vector3(0.45, -0.01, 0.14),
       ]);
       const spire = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-0.22, 0.34, 0.01),
-        new THREE.Vector3(-0.32, 0.66, -0.1),
-        new THREE.Vector3(-0.26, 0.96, -0.15),
+        new THREE.Vector3(-0.2, 0.33, 0.01),
+        new THREE.Vector3(-0.31, 0.64, -0.09),
+        new THREE.Vector3(-0.33, 0.88, -0.14),
+        new THREE.Vector3(-0.26, 1.04, -0.15),
       ]);
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(arch, 16, 0.09, 8, false), ghostMat));
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(spire, 10, 0.062, 7, false), ghostMat));
+      const twig = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.14, 0.4, -0.02),
+        new THREE.Vector3(0.3, 0.56, -0.11),
+        new THREE.Vector3(0.42, 0.66, -0.15),
+      ]);
+      const root = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.12, 0.38, 0.0),
+        new THREE.Vector3(-0.22, 0.2, 0.18),
+        new THREE.Vector3(-0.28, -0.02, 0.3),
+      ]);
+      const backRoot = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.05, 0.42, -0.04),
+        new THREE.Vector3(0.08, 0.24, -0.22),
+        new THREE.Vector3(0.04, -0.02, -0.34),
+      ]);
+      g.add(new THREE.Mesh(createTaperedWoodGeo(arch, 18, 8, 0.115, 0.056, 0.06, 3.0, 0.35, 0.28), ghostMat));
+      g.add(new THREE.Mesh(createTaperedWoodGeo(spire, 12, 8, 0.088, 0.016, 0.06, 3.0, 0.15, 0), ghostMat));
+      g.add(new THREE.Mesh(createTaperedWoodGeo(twig, 10, 6, 0.052, 0.011, 0.05, 2.5, 0.1, 0), ghostMat));
+      g.add(new THREE.Mesh(createTaperedWoodGeo(root, 10, 6, 0.054, 0.022, 0.05, 2.5, 0.1, 0.3), ghostMat));
+      g.add(new THREE.Mesh(createTaperedWoodGeo(backRoot, 10, 6, 0.052, 0.022, 0.05, 2.5, 0.1, 0.25), ghostMat));
       body = g;
     } else if (id === 'terracottaHide') {
       radius = 0.22;
@@ -2637,6 +2773,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     body.traverse((obj) => {
       obj.userData.skipOutline = true;
     });
+    ghost.userData.bodyObj = body;
+    ghost.userData.ghostMat = ghostMat;
+    ghost.userData.ringMat = ringMat;
     ghost.add(body);
 
     // Crisp glowing ground footprint ring + forward orientation arrow

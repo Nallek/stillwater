@@ -145,22 +145,72 @@ interface ActivePlacement {
   rotY: number;
   footprint: number;
   surfaceOnly: boolean;
+  valid: boolean;
 }
 
 let activePlacement: ActivePlacement | null = null;
+const _ghostBox = new THREE.Box3();
+const SOLID_ORNAMENTS = new Set<string>(['driftwood', 'riverStone', 'lavaRock', 'terracottaHide', 'amphora']);
 
-function clampPlacementXZ(x: number, z: number, footprint: number): [number, number] {
-  const maxX = Math.max(0.1, INNER_HALF_W - footprint);
-  const maxZ = Math.max(0.1, INNER_HALF_D - footprint);
-  return [THREE.MathUtils.clamp(x, -maxX, maxX), THREE.MathUtils.clamp(z, -maxZ, maxZ)];
+function checkOverlapWithExisting(itemId: string, x: number, z: number, footprint: number): boolean {
+  if (!SOLID_ORNAMENTS.has(itemId)) return false;
+  for (const placed of eco.state.placedItems) {
+    if (!SOLID_ORNAMENTS.has(placed.id)) continue;
+    const otherMeta = getCatalogItem(placed.id);
+    const otherR = otherMeta?.footprintRadius ?? 0.2;
+    const minSep = (footprint + otherR) * 0.72;
+    if (Math.hypot(x - placed.x, z - placed.z) < minSep) {
+      return true;
+    }
+  }
+  return false;
 }
 
+/**
+ * Computes the EXACT rotated 3D world-space Box3 of the placement ghost's body mesh
+ * and clamps (x, z) strictly inside all 4 inner glass walls — ZERO clipping at ANY angle!
+ */
 function syncGhostTransform() {
   if (!activePlacement) return;
-  const { ghost, x, z, rotY, surfaceOnly } = activePlacement;
-  const y = surfaceOnly ? WATER_Y + 0.008 : sandHeightAt(x, z);
-  ghost.position.set(x, y, z);
-  ghost.rotation.y = rotY;
+  const ap = activePlacement;
+  const wallMargin = 0.045;
+  const minBoundX = -INNER_HALF_W + wallMargin;
+  const maxBoundX = INNER_HALF_W - wallMargin;
+  const minBoundZ = -INNER_HALF_D + wallMargin;
+  const maxBoundZ = INNER_HALF_D - wallMargin;
+
+  // Initial position + exact rotated bounding-box clamp pass
+  const y0 = ap.surfaceOnly ? WATER_Y + 0.008 : sandHeightAt(ap.x, ap.z);
+  ap.ghost.position.set(ap.x, y0, ap.z);
+  ap.ghost.rotation.y = ap.rotY;
+  ap.ghost.updateMatrixWorld(true);
+
+  const bodyObj = (ap.ghost.userData.bodyObj as THREE.Object3D | undefined) ?? ap.ghost;
+  _ghostBox.setFromObject(bodyObj);
+
+  if (_ghostBox.min.x < minBoundX) ap.x += minBoundX - _ghostBox.min.x;
+  if (_ghostBox.max.x > maxBoundX) ap.x -= _ghostBox.max.x - maxBoundX;
+  if (_ghostBox.min.z < minBoundZ) ap.z += minBoundZ - _ghostBox.min.z;
+  if (_ghostBox.max.z > maxBoundZ) ap.z -= _ghostBox.max.z - maxBoundZ;
+
+  // Final height & matrix update after clamping
+  const y1 = ap.surfaceOnly ? WATER_Y + 0.008 : sandHeightAt(ap.x, ap.z);
+  ap.ghost.position.set(ap.x, y1, ap.z);
+  ap.ghost.rotation.y = ap.rotY;
+  ap.ghost.updateMatrixWorld(true);
+
+  // Check solid ornament-to-ornament overlap and tint ghost red if colliding
+  const blocked = checkOverlapWithExisting(ap.item.id, ap.x, ap.z, ap.footprint);
+  ap.valid = !blocked;
+  const gMat = ap.ghost.userData.ghostMat as THREE.MeshStandardMaterial | undefined;
+  const rMat = ap.ghost.userData.ringMat as THREE.MeshBasicMaterial | undefined;
+  if (gMat) {
+    gMat.color.set(blocked ? '#f5b8ae' : '#e8f5d8');
+    gMat.emissive.set(blocked ? '#c93c28' : '#77b86a');
+  }
+  if (rMat) {
+    rMat.color.set(blocked ? '#ff8a7a' : '#fff4c4');
+  }
 }
 
 function beginPlacement(item: CatalogItem, isFreeStarter: boolean) {
@@ -179,6 +229,7 @@ function beginPlacement(item: CatalogItem, isFreeStarter: boolean) {
     rotY: 0,
     footprint,
     surfaceOnly,
+    valid: true,
   };
   syncGhostTransform();
   controls.enableZoom = false; // Scroll wheel rotates the placement ghost while placing!
@@ -206,6 +257,11 @@ function cancelPlacement(silent = false) {
 
 function confirmPlacement() {
   if (!activePlacement) return;
+  syncGhostTransform();
+  if (!activePlacement.valid) {
+    hud.showToast('Too close to another solid ornament — move slightly to clear space');
+    return;
+  }
   const { item, isFreeStarter, x, z, rotY } = activePlacement;
   scene.remove(activePlacement.ghost);
   activePlacement = null;
@@ -259,8 +315,24 @@ function tryLoadSavedGame(): boolean {
     eco.loadSaveData(parsed.eco);
     if (Array.isArray(parsed.eco.placedItems)) {
       for (const rec of parsed.eco.placedItems) {
-        decorRig.placeItemAt(rec.id, rec.x, rec.z, rec.rotY, false);
-        eco.recordPlacedItem(rec);
+        // Re-clamp saved placements strictly inside glass walls using their exact rotated Box3!
+        const tmpGhost = decorRig.createGhostPreview(rec.id);
+        const y0 = rec.id === 'frogbit' ? WATER_Y + 0.008 : sandHeightAt(rec.x, rec.z);
+        tmpGhost.position.set(rec.x, y0, rec.z);
+        tmpGhost.rotation.y = rec.rotY;
+        tmpGhost.updateMatrixWorld(true);
+        const bObj = (tmpGhost.userData.bodyObj as THREE.Object3D | undefined) ?? tmpGhost;
+        _ghostBox.setFromObject(bObj);
+        let cx = rec.x;
+        let cz = rec.z;
+        const wm = 0.045;
+        if (_ghostBox.min.x < -INNER_HALF_W + wm) cx += -INNER_HALF_W + wm - _ghostBox.min.x;
+        if (_ghostBox.max.x > INNER_HALF_W - wm) cx -= _ghostBox.max.x - (INNER_HALF_W - wm);
+        if (_ghostBox.min.z < -INNER_HALF_D + wm) cz += -INNER_HALF_D + wm - _ghostBox.min.z;
+        if (_ghostBox.max.z > INNER_HALF_D - wm) cz -= _ghostBox.max.z - (INNER_HALF_D - wm);
+        const cleanRec: PlacedItemRecord = { id: rec.id, x: cx, z: cz, rotY: rec.rotY };
+        decorRig.placeItemAt(cleanRec.id, cleanRec.x, cleanRec.z, cleanRec.rotY, false);
+        eco.recordPlacedItem(cleanRec);
       }
     }
     if (Array.isArray(parsed.creatures)) {
@@ -475,9 +547,8 @@ function updatePlacementFromPointer(clientX: number, clientY: number) {
   const hits = raycaster.intersectObject(targetMesh, false);
   if (hits.length > 0) {
     const pt = hits[0].point;
-    const [cx, cz] = clampPlacementXZ(pt.x, pt.z, activePlacement.footprint);
-    activePlacement.x = cx;
-    activePlacement.z = cz;
+    activePlacement.x = pt.x;
+    activePlacement.z = pt.z;
     syncGhostTransform();
   }
 }
