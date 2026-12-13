@@ -15,6 +15,10 @@ export interface InkParams {
   inkColor: string;
 }
 
+/**
+ * Custom Cozy Painted Diorama + Delicate Hand-Drawn Ink Outline Post-Processing Pipeline.
+ * Includes full NaN/Inf sanitization so grazing thin geometry or caustics never produce black blotches.
+ */
 export function createInkPipeline(
   renderer: THREE.WebGLRenderer,
   initialWidth: number,
@@ -45,7 +49,7 @@ export function createInkPipeline(
     depthBuffer: true,
   });
 
-  const normalMat = new THREE.MeshNormalMaterial();
+  const normalMat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
 
   const postScene = new THREE.Scene();
   const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -56,13 +60,13 @@ export function createInkPipeline(
     tNormal: { value: normalTarget.texture },
     uResolution: { value: new THREE.Vector2(pw, ph) },
     uCameraNear: { value: 0.1 },
-    uCameraFar: { value: 40.0 },
+    uCameraFar: { value: 45.0 },
     uTime: { value: 0 },
-    uInkStrength: { value: 0.48 },
-    uInkWobble: { value: 0.38 },
-    uPaperGrain: { value: 0.32 },
+    uInkStrength: { value: 0.45 },
+    uInkWobble: { value: 0.35 },
+    uPaperGrain: { value: 0.28 },
     uWarmth: { value: 0.18 },
-    uInkColor: { value: new THREE.Color('#2c2118') },
+    uInkColor: { value: new THREE.Color('#34261c') },
   };
 
   const compositeMat = new THREE.ShaderMaterial({
@@ -93,6 +97,21 @@ export function createInkPipeline(
       uniform vec3 uInkColor;
       varying vec2 vUv;
 
+      // WebGL1/GLSL-safe NaN & Inf sanitizer (NaN comparisons always return false)
+      vec3 safeColor(vec3 c) {
+        float r = (c.r >= 0.0 && c.r < 32.0) ? c.r : 0.0;
+        float g = (c.g >= 0.0 && c.g < 32.0) ? c.g : 0.0;
+        float b = (c.b >= 0.0 && c.b < 32.0) ? c.b : 0.0;
+        return vec3(r, g, b);
+      }
+
+      vec3 safeNormal(vec3 n) {
+        float r = (n.r >= 0.0 && n.r <= 1.0) ? n.r : 0.5;
+        float g = (n.g >= 0.0 && n.g <= 1.0) ? n.g : 0.5;
+        float b = (n.b >= 0.0 && n.b <= 1.0) ? n.b : 1.0;
+        return vec3(r, g, b);
+      }
+
       float hash21(vec2 p) {
         p = fract(p * vec2(123.34, 456.21));
         p += dot(p, p + 45.32);
@@ -113,7 +132,7 @@ export function createInkPipeline(
       float linearDepth(vec2 uv) {
         float fragCoordZ = texture2D(tDepth, uv).x;
         float viewZ = perspectiveDepthToViewZ(fragCoordZ, uCameraNear, uCameraFar);
-        return -viewZ;
+        return clamp(-viewZ, uCameraNear, uCameraFar);
       }
 
       vec3 ACESFilm(vec3 x) {
@@ -127,69 +146,82 @@ export function createInkPipeline(
 
       void main() {
         vec2 texel = 1.0 / uResolution;
-        vec3 baseCol = texture2D(tColor, vUv).rgb;
+        vec3 baseCol = safeColor(texture2D(tColor, vUv).rgb);
 
+        // Soft warm sunlit bloom-halation (fully sanitized)
         vec3 blur = (
-          texture2D(tColor, vUv + texel * vec2(2.5, 1.5)).rgb +
-          texture2D(tColor, vUv + texel * vec2(-2.5, 1.5)).rgb +
-          texture2D(tColor, vUv + texel * vec2(1.5, -2.5)).rgb +
-          texture2D(tColor, vUv + texel * vec2(-1.5, -2.5)).rgb
+          safeColor(texture2D(tColor, vUv + texel * vec2(2.2, 1.4)).rgb) +
+          safeColor(texture2D(tColor, vUv + texel * vec2(-2.2, 1.4)).rgb) +
+          safeColor(texture2D(tColor, vUv + texel * vec2(1.4, -2.2)).rgb) +
+          safeColor(texture2D(tColor, vUv + texel * vec2(-1.4, -2.2)).rgb)
         ) * 0.25;
-        float bright = max(0.0, dot(blur, vec3(0.299, 0.587, 0.114)) - 0.85);
-        baseCol += blur * bright * 0.22;
+        float bright = max(0.0, dot(blur, vec3(0.299, 0.587, 0.114)) - 0.88);
+        baseCol += blur * bright * 0.24;
 
+        // Delicate hand-drawn nib UV wobble
         vec2 wobbleNoise = vec2(
-          valueNoise(vUv * 85.0 + vec2(1.7, 3.1)) - 0.5,
-          valueNoise(vUv * 85.0 + vec2(8.3, 2.4)) - 0.5
+          valueNoise(vUv * 92.0 + vec2(1.7, 3.1)) - 0.5,
+          valueNoise(vUv * 92.0 + vec2(8.3, 2.4)) - 0.5
         );
-        vec2 sampleUv = vUv + wobbleNoise * texel * 2.4 * uInkWobble;
+        vec2 sampleUv = clamp(vUv + wobbleNoise * texel * 1.55 * uInkWobble, texel, 1.0 - texel);
 
-        float radius = mix(1.05, 1.65, uInkStrength);
+        // Fine pen-nib sampling radius (keeps lines crisp & refined, never chunky)
+        float radius = mix(0.85, 1.28, uInkStrength);
         vec2 off = texel * radius;
 
+        // Roberts Cross on Depth (clean silhouettes)
         float dTL = linearDepth(sampleUv + vec2(-off.x,  off.y));
         float dTR = linearDepth(sampleUv + vec2( off.x,  off.y));
         float dBL = linearDepth(sampleUv + vec2(-off.x, -off.y));
         float dBR = linearDepth(sampleUv + vec2( off.x, -off.y));
         float dCenter = (dTL + dTR + dBL + dBR) * 0.25;
 
-        float depthDiff = sqrt(pow(dTL - dBR, 2.0) + pow(dTR - dBL, 2.0)) / max(0.35, dCenter);
-        float depthEdge = smoothstep(0.028, 0.085, depthDiff);
+        float depthDiff = sqrt(pow(dTL - dBR, 2.0) + pow(dTR - dBL, 2.0)) / max(0.45, dCenter);
+        float depthEdge = smoothstep(0.036, 0.105, depthDiff);
 
-        vec3 nTL = texture2D(tNormal, sampleUv + vec2(-off.x,  off.y)).rgb;
-        vec3 nTR = texture2D(tNormal, sampleUv + vec2( off.x,  off.y)).rgb;
-        vec3 nBL = texture2D(tNormal, sampleUv + vec2(-off.x, -off.y)).rgb;
-        vec3 nBR = texture2D(tNormal, sampleUv + vec2( off.x, -off.y)).rgb;
+        // Roberts Cross on View-Space Normals (subtle interior form accents, ignoring smooth facets)
+        vec3 nTL = safeNormal(texture2D(tNormal, sampleUv + vec2(-off.x,  off.y)).rgb);
+        vec3 nTR = safeNormal(texture2D(tNormal, sampleUv + vec2( off.x,  off.y)).rgb);
+        vec3 nBL = safeNormal(texture2D(tNormal, sampleUv + vec2(-off.x, -off.y)).rgb);
+        vec3 nBR = safeNormal(texture2D(tNormal, sampleUv + vec2( off.x, -off.y)).rgb);
 
         vec3 nDiff1 = nTL - nBR;
         vec3 nDiff2 = nTR - nBL;
         float normalDiff = sqrt(dot(nDiff1, nDiff1) + dot(nDiff2, nDiff2));
-        float normalEdge = smoothstep(0.24, 0.62, normalDiff);
+        float normalEdge = smoothstep(0.42, 0.85, normalDiff);
 
-        float distFade = 1.0 - smoothstep(6.2, 13.0, dCenter);
-        float nibBreak = mix(1.0, 0.62 + 0.38 * valueNoise(vUv * 130.0), uInkWobble);
+        float distFade = 1.0 - smoothstep(6.0, 12.5, dCenter);
+        float nibBreak = mix(1.0, 0.72 + 0.28 * valueNoise(vUv * 135.0), uInkWobble);
 
-        float edge = max(depthEdge, normalEdge * 0.72) * distFade * nibBreak;
-        float inkMask = clamp(edge * uInkStrength * 1.15, 0.0, 0.88);
+        float edge = max(depthEdge, normalEdge * 0.52) * distFade * nibBreak;
+        float inkMask = clamp(edge * uInkStrength * 0.92, 0.0, 0.78);
 
-        vec3 graded = ACESFilm(baseCol);
+        // Warm filmic color grading (vibrant sunlit diorama feel)
+        vec3 graded = ACESFilm(baseCol * 1.04);
         graded = pow(graded, vec3(1.0 / 2.2));
 
-        graded.r += uWarmth * 0.035;
-        graded.g += uWarmth * 0.015;
-        graded.b -= uWarmth * 0.02;
+        // Gentle saturation lift so moss, amber fish, ruby shrimp & warm oak glow richly
+        float luma = dot(graded, vec3(0.299, 0.587, 0.114));
+        graded = mix(vec3(luma), graded, 1.12);
 
-        float grainFine = valueNoise(gl_FragCoord.xy * 0.38);
-        float grainCoarse = valueNoise(gl_FragCoord.xy * 0.085 + vec2(12.4, 5.2));
-        float paper = ((grainFine * 0.6 + grainCoarse * 0.4) - 0.5) * 0.085 * uPaperGrain;
+        graded.r += uWarmth * 0.03;
+        graded.g += uWarmth * 0.012;
+        graded.b -= uWarmth * 0.018;
+
+        // Subtle tactile cotton-paper watercolor grain
+        float grainFine = valueNoise(gl_FragCoord.xy * 0.36);
+        float grainCoarse = valueNoise(gl_FragCoord.xy * 0.08 + vec2(12.4, 5.2));
+        float paper = ((grainFine * 0.6 + grainCoarse * 0.4) - 0.5) * 0.07 * uPaperGrain;
         graded += paper;
 
-        vec3 inkTone = mix(uInkColor, graded * 0.35, 0.22);
+        // Blend warm espresso-sepia ink outlines gracefully
+        vec3 inkTone = mix(uInkColor, graded * 0.32, 0.26);
         vec3 finalCol = mix(graded, inkTone, inkMask);
 
+        // Soft warm vignette framing the diorama
         vec2 vigUv = (vUv - 0.5) * 2.0;
-        float vig = 1.0 - dot(vigUv, vigUv) * 0.13;
-        finalCol *= clamp(vig, 0.78, 1.0);
+        float vig = 1.0 - dot(vigUv, vigUv) * 0.11;
+        finalCol *= clamp(vig, 0.82, 1.0);
 
         gl_FragColor = vec4(clamp(finalCol, 0.0, 1.0), 1.0);
       }
@@ -207,10 +239,12 @@ export function createInkPipeline(
       uniforms.uCameraNear.value = camera.near;
       uniforms.uCameraFar.value = camera.far;
 
+      // Pass 1: Color + Depth
       renderer.setRenderTarget(colorTarget);
       renderer.clear();
       renderer.render(scene, camera);
 
+      // Pass 2: Solid Geometry Normals (excluding transparent glass/water/sunbeams)
       hiddenList.length = 0;
       scene.traverse((obj) => {
         if (obj.visible && obj.userData.skipOutline) {
@@ -235,6 +269,7 @@ export function createInkPipeline(
         obj.visible = true;
       }
 
+      // Pass 3: Composite to screen
       renderer.setRenderTarget(null);
       renderer.render(postScene, postCamera);
     },

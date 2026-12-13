@@ -123,18 +123,12 @@ export function createEnvironment(): EnvironmentRig {
       varying vec2 vUv;
 
       float causticPattern(vec2 p, float t) {
-        vec2 i = p;
-        float c = 0.0;
-        for (int n = 0; n < 3; n++) {
-          float fn = float(n + 1);
-          i = p + vec2(
-            cos(t * 0.65 * fn - i.x * 1.4) + sin(t * 0.45 + i.y * 1.6),
-            sin(t * 0.55 * fn - i.y * 1.5) + cos(t * 0.5 + i.x * 1.3)
-          );
-          c += 1.0 / length(vec2(p.x / (sin(i.x + t * 0.4) * 0.9 + 1.25), p.y / (cos(i.y + t * 0.35) * 0.9 + 1.25)));
-        }
-        c /= 3.0;
-        return pow(clamp(c * 0.28, 0.0, 1.0), 3.2);
+        vec2 uv = p + vec2(2.3, 4.1);
+        float v1 = sin(uv.x * 2.5 + t * 0.85 + cos(uv.y * 2.2 - t * 0.65));
+        float v2 = sin(uv.y * 2.8 - t * 0.75 + cos(uv.x * 2.4 + t * 0.55));
+        float r1 = 1.0 - abs(v1);
+        float r2 = 1.0 - abs(v2);
+        return pow(clamp(r1 * r2, 0.0, 1.0), 2.2);
       }
 
       void main() {

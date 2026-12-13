@@ -59,8 +59,8 @@ export function createTankGlass(): TankGlassRig {
         float streak2 = smoothstep(0.014, 0.0, abs(diag - 0.86)) * smoothstep(0.35, 0.92, vUv.y) * 0.65;
         float streak = (streak1 + streak2) * 0.34;
 
-        vec3 col = mix(uGlassColor, uHighlightColor, clamp(fresnel * 0.75 + streak * 1.4, 0.0, 1.0));
-        float alpha = clamp(0.045 + fresnel * 0.24 + border * 0.22 + streak, 0.0, 0.55);
+        vec3 col = mix(uGlassColor, uHighlightColor, clamp(fresnel * 0.8 + streak * 1.35, 0.0, 1.0));
+        float alpha = clamp(0.014 + fresnel * 0.16 + border * 0.19 + streak * 0.72, 0.0, 0.42);
 
         gl_FragColor = vec4(col, alpha);
       }

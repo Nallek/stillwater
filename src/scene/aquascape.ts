@@ -8,21 +8,82 @@ import {
 } from './textures';
 import { WaterRig, enhanceUnderwaterMaterial, waterWaveOffset } from './water';
 
+export interface CapsuleCollider {
+  a: THREE.Vector3;
+  b: THREE.Vector3;
+  radius: number;
+}
+
+export interface SphereCollider {
+  center: THREE.Vector3;
+  radius: number;
+}
+
+export interface TankColliders {
+  capsules: CapsuleCollider[];
+  spheres: SphereCollider[];
+}
+
+export interface TankHabitatSummary {
+  driftwoodCount: number;
+  mossPatchCount: number;
+  plantClusterCount: number;
+  stoneCount: number;
+  openWaterLiters: number;
+}
+
 export interface AquascapeRig {
   group: THREE.Group;
   shrimpPerches: THREE.Vector3[];
   plantPearlPoints: THREE.Vector3[];
   stonePerches: THREE.Vector3[];
+  colliders: TankColliders;
+  habitat: TankHabitatSummary;
   update: (time: number) => void;
 }
 
+interface SwayItem {
+  obj: THREE.Object3D;
+  baseRotX: number;
+  baseRotZ: number;
+  ampX: number;
+  ampZ: number;
+  speed: number;
+  phase: number;
+}
+
+/**
+ * Samples a curved driftwood branch into accurate 3D capsule segments for solid collisions.
+ */
+function addCurveCapsules(
+  target: CapsuleCollider[],
+  curve: THREE.CatmullRomCurve3,
+  steps: number,
+  radiusStart: number,
+  radiusEnd: number,
+  extraPadding = 0.015
+): void {
+  let prev = curve.getPointAt(0);
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const next = curve.getPointAt(t);
+    const tMid = (i - 0.5) / steps;
+    const r = THREE.MathUtils.lerp(radiusStart, radiusEnd, Math.pow(tMid, 0.85)) + extraPadding;
+    target.push({ a: prev.clone(), b: next.clone(), radius: r });
+    prev = next;
+  }
+}
+
+/**
+ * Smooth tapered organic branch tube along a 3D Catmull-Rom curve.
+ */
 function createTaperedBranchGeometry(
   curve: THREE.CatmullRomCurve3,
   segments: number,
   radialSegments: number,
   radiusStart: number,
   radiusEnd: number,
-  ridgeAmp = 0.08
+  ridgeAmp = 0.07
 ): THREE.BufferGeometry {
   const frames = curve.computeFrenetFrames(segments, false);
   const positions: number[] = [];
@@ -42,16 +103,16 @@ function createTaperedBranchGeometry(
       const ridge =
         1.0 +
         Math.sin(theta * 3.0 + t * 5.0) * ridgeAmp +
-        Math.cos(theta * 5.0 - t * 8.0) * (ridgeAmp * 0.45);
-      const r = Math.max(0.006, baseR * ridge);
+        Math.cos(theta * 5.0 - t * 8.0) * (ridgeAmp * 0.4);
+      const r = Math.max(0.012, baseR * ridge);
 
       const sin = Math.sin(theta);
       const cos = Math.cos(theta);
-      const vx = p.x + r * (cos * N.x + sin * B.x);
-      const vy = p.y + r * (cos * N.y + sin * B.y);
-      const vz = p.z + r * (cos * N.z + sin * B.z);
-
-      positions.push(vx, vy, vz);
+      positions.push(
+        p.x + r * (cos * N.x + sin * B.x),
+        p.y + r * (cos * N.y + sin * B.y),
+        p.z + r * (cos * N.z + sin * B.z)
+      );
       uvs.push(u, t * 2.5);
     }
   }
@@ -76,8 +137,11 @@ function createTaperedBranchGeometry(
   return geo;
 }
 
+/**
+ * Smooth sculpted river stone (high smoothness so ink outlines hug the silhouette cleanly).
+ */
 function createRiverStoneGeometry(rx: number, ry: number, rz: number, seed: number): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(1, 3);
+  const geo = new THREE.IcosahedronGeometry(1, 4);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
@@ -85,9 +149,9 @@ function createRiverStoneGeometry(rx: number, ry: number, rz: number, seed: numb
     let z = pos.getZ(i);
 
     const n =
-      Math.sin(x * 2.4 + seed) * 0.11 +
-      Math.cos(y * 3.1 - seed * 1.4) * 0.08 +
-      Math.sin(z * 2.7 + seed * 2.1) * 0.09;
+      Math.sin(x * 2.1 + seed) * 0.08 +
+      Math.cos(y * 2.6 - seed * 1.3) * 0.06 +
+      Math.sin(z * 2.2 + seed * 1.9) * 0.07;
 
     const scale = 1.0 + n;
     x *= rx * scale;
@@ -95,7 +159,7 @@ function createRiverStoneGeometry(rx: number, ry: number, rz: number, seed: numb
     z *= rz * scale;
 
     if (y < -ry * 0.35) {
-      y = -ry * 0.35 + (y + ry * 0.35) * 0.3;
+      y = -ry * 0.35 + (y + ry * 0.35) * 0.32;
     }
 
     pos.setXYZ(i, x, y, z);
@@ -104,6 +168,9 @@ function createRiverStoneGeometry(rx: number, ry: number, rz: number, seed: numb
   return geo;
 }
 
+/**
+ * Graceful botanical ribbon blade with a smooth tapered leaf tip (non-degenerate, zero NaN normals!).
+ */
 function createRibbonBladeGeometry(height: number, width: number, curveAmount: number): THREE.BufferGeometry {
   const segsY = 14;
   const geo = new THREE.PlaneGeometry(width, height, 2, segsY);
@@ -113,12 +180,16 @@ function createRibbonBladeGeometry(height: number, width: number, curveAmount: n
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
-    const t = y / height;
+    const t = THREE.MathUtils.clamp(y / height, 0, 1);
 
-    const taper = Math.sin(Math.min(1, t * 0.92 + 0.08) * Math.PI * 0.85);
-    const nx = x * (0.28 + taper * 0.82);
-    const archZ = Math.pow(t, 1.8) * curveAmount;
-    const twist = Math.sin(t * Math.PI * 1.4) * width * 0.25;
+    // Smooth botanical blade profile: sturdy base -> full middle -> delicate pointed tip (never zero-width!)
+    const baseExpand = THREE.MathUtils.smoothstep(t, 0.0, 0.14) * 0.45 + 0.55;
+    const tipTaper = Math.pow(1.0 - t, 0.58);
+    const widthFactor = Math.max(0.08, baseExpand * tipTaper * 1.15);
+    const nx = x * widthFactor;
+
+    const archZ = Math.pow(t, 1.75) * curveAmount;
+    const twist = Math.sin(t * Math.PI * 1.2) * width * 0.18;
 
     pos.setXYZ(i, nx + twist, y, archZ);
   }
@@ -126,68 +197,22 @@ function createRibbonBladeGeometry(height: number, width: number, curveAmount: n
   return geo;
 }
 
-function enhanceSwayingPlantMaterial(
-  mat: THREE.MeshStandardMaterial,
-  timeUniform: { value: number },
-  causticUniforms: WaterRig['causticUniforms'],
-  swayAmp = 0.055
-): void {
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uPlantTime = timeUniform;
-    shader.uniforms.uSwayAmp = { value: swayAmp };
-    shader.uniforms.uCausticIntensity = causticUniforms.uCausticIntensity;
-    shader.uniforms.uCausticColor = causticUniforms.uCausticColor;
-
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform float uPlantTime;
-        uniform float uSwayAmp;
-        varying float vLeafHeight;`
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-        vLeafHeight = clamp(position.y, 0.0, 1.8);
-        vec4 wBase = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        float phase = wBase.x * 2.7 + wBase.z * 3.1;
-        float bend = pow(clamp(position.y / 1.15, 0.0, 1.35), 1.6);
-        transformed.x += sin(uPlantTime * 1.35 + phase + position.y * 2.2) * uSwayAmp * bend;
-        transformed.z += cos(uPlantTime * 1.05 + phase * 1.3 + position.y * 1.8) * (uSwayAmp * 0.7) * bend;`
-      );
-
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform float uCausticIntensity;
-        uniform vec3 uCausticColor;
-        varying float vLeafHeight;`
-      )
-      .replace(
-        '#include <dithering_fragment>',
-        `
-        float tipGlow = smoothstep(0.15, 1.25, vLeafHeight) * 0.16 * uCausticIntensity;
-        gl_FragColor.rgb += vec3(0.45, 0.62, 0.18) * tipGlow + uCausticColor * tipGlow * 0.25;
-        #include <dithering_fragment>
-        `
-      );
-  };
-}
-
 export function createAquascape(waterRig: WaterRig): AquascapeRig {
   const group = new THREE.Group();
-  const plantTimeUniform = { value: 0 };
+  const swayItems: SwayItem[] = [];
+  const colliders: TankColliders = { capsules: [], spheres: [] };
 
   const sandTex = createSandTexture();
   const woodTex = createDriftwoodTexture();
   const stoneTex = createStoneTexture();
   const mossTex = createMossTexture();
 
+  // ---------------------------------------------------------------------------
+  // 1. Undulating Sandbed + Side Glass Strata Skirt
+  // ---------------------------------------------------------------------------
   const sandMat = new THREE.MeshStandardMaterial({
     map: sandTex,
-    color: '#efe0c0',
+    color: '#f2e2c2',
     roughness: 0.9,
     metalness: 0.0,
   });
@@ -208,7 +233,7 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
 
   const skirtMat = new THREE.MeshStandardMaterial({
     map: sandTex,
-    color: '#c9b086',
+    color: '#cfb68b',
     roughness: 0.94,
     side: THREE.DoubleSide,
   });
@@ -269,17 +294,20 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
   buildSandSkirt('left');
   buildSandSkirt('right');
 
+  // ---------------------------------------------------------------------------
+  // 2. Smooth River Stones (with solid sphere colliders!)
+  // ---------------------------------------------------------------------------
   const stonePerches: THREE.Vector3[] = [];
   const stoneSpecs = [
-    { x: -0.68, z: 0.42, rx: 0.24, ry: 0.16, rz: 0.2, rot: 0.4, tint: '#9f998c', seed: 1.1 },
-    { x: -0.4, z: 0.62, rx: 0.17, ry: 0.12, rz: 0.15, rot: -0.6, tint: '#8b877d', seed: 2.3 },
-    { x: 0.34, z: 0.48, rx: 0.23, ry: 0.15, rz: 0.19, rot: 1.1, tint: '#a69e8e', seed: 3.7 },
-    { x: 0.68, z: 0.28, rx: 0.26, ry: 0.18, rz: 0.22, rot: -0.25, tint: '#8d8980', seed: 4.5 },
-    { x: 0.52, z: -0.35, rx: 0.22, ry: 0.16, rz: 0.18, rot: 0.85, tint: '#999286', seed: 5.9 },
-    { x: -0.78, z: -0.22, rx: 0.21, ry: 0.15, rz: 0.18, rot: -1.2, tint: '#878379', seed: 6.4 },
-    { x: -0.1, z: 0.68, rx: 0.1, ry: 0.065, rz: 0.085, rot: 0.2, tint: '#b0a695', seed: 7.2 },
-    { x: 0.15, z: 0.72, rx: 0.08, ry: 0.055, rz: 0.07, rot: 1.4, tint: '#9c9586', seed: 8.6 },
-    { x: -0.82, z: 0.72, rx: 0.11, ry: 0.075, rz: 0.095, rot: -0.7, tint: '#a59c8c', seed: 9.1 },
+    { x: -0.68, z: 0.42, rx: 0.24, ry: 0.16, rz: 0.2, rot: 0.4, tint: '#a69f90', seed: 1.1 },
+    { x: -0.38, z: 0.62, rx: 0.17, ry: 0.12, rz: 0.15, rot: -0.6, tint: '#948e82', seed: 2.3 },
+    { x: 0.34, z: 0.48, rx: 0.23, ry: 0.15, rz: 0.19, rot: 1.1, tint: '#ada493', seed: 3.7 },
+    { x: 0.68, z: 0.28, rx: 0.26, ry: 0.18, rz: 0.22, rot: -0.25, tint: '#969086', seed: 4.5 },
+    { x: 0.52, z: -0.35, rx: 0.22, ry: 0.16, rz: 0.18, rot: 0.85, tint: '#a29b8e', seed: 5.9 },
+    { x: -0.78, z: -0.22, rx: 0.21, ry: 0.15, rz: 0.18, rot: -1.2, tint: '#918c81', seed: 6.4 },
+    { x: -0.1, z: 0.68, rx: 0.1, ry: 0.065, rz: 0.085, rot: 0.2, tint: '#b5ab99', seed: 7.2 },
+    { x: 0.15, z: 0.72, rx: 0.08, ry: 0.055, rz: 0.07, rot: 1.4, tint: '#a29a8a', seed: 8.6 },
+    { x: -0.82, z: 0.72, rx: 0.11, ry: 0.075, rz: 0.095, rot: -0.7, tint: '#aaa190', seed: 9.1 },
   ];
 
   for (const s of stoneSpecs) {
@@ -293,21 +321,30 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     const geo = createRiverStoneGeometry(s.rx, s.ry, s.rz, s.seed);
     const mesh = new THREE.Mesh(geo, mat);
     const sy = sandHeightAt(s.x, s.z);
-    mesh.position.set(s.x, sy + s.ry * 0.28, s.z);
+    const cy = sy + s.ry * 0.28;
+    mesh.position.set(s.x, cy, s.z);
     mesh.rotation.y = s.rot;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
 
+    colliders.spheres.push({
+      center: new THREE.Vector3(s.x, cy, s.z),
+      radius: Math.max(s.rx, s.ry, s.rz) * 0.95,
+    });
+
     if (s.rx >= 0.2) {
-      stonePerches.push(new THREE.Vector3(s.x, sy + s.ry * 1.15, s.z));
+      stonePerches.push(new THREE.Vector3(s.x, cy + s.ry * 0.92, s.z));
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // 3. Sculptural Warm Chestnut Driftwood Arch + Plush Velvety Moss Carpet
+  // ---------------------------------------------------------------------------
   const woodMat = new THREE.MeshStandardMaterial({
     map: woodTex,
-    color: '#8c613e',
-    roughness: 0.84,
+    color: '#ab7446', // Warm sunlit chestnut so wood stays rich and inviting!
+    roughness: 0.82,
     metalness: 0.02,
   });
   enhanceUnderwaterMaterial(woodMat, waterRig.causticUniforms, 0.75);
@@ -321,12 +358,13 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     new THREE.Vector3(0.84, sandHeightAt(0.84, 0.36) - 0.02, 0.36),
   ]);
   const mainTrunk = new THREE.Mesh(
-    createTaperedBranchGeometry(mainTrunkCurve, 34, 14, 0.155, 0.052, 0.11),
+    createTaperedBranchGeometry(mainTrunkCurve, 36, 16, 0.155, 0.055, 0.08),
     woodMat
   );
   mainTrunk.castShadow = true;
   mainTrunk.receiveShadow = true;
   group.add(mainTrunk);
+  addCurveCapsules(colliders.capsules, mainTrunkCurve, 8, 0.16, 0.06, 0.03);
 
   const spireCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-0.42, 0.64, 0.01),
@@ -335,12 +373,13 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     new THREE.Vector3(-0.54, 1.56, -0.24),
   ]);
   const spire = new THREE.Mesh(
-    createTaperedBranchGeometry(spireCurve, 22, 12, 0.125, 0.038, 0.12),
+    createTaperedBranchGeometry(spireCurve, 24, 14, 0.125, 0.04, 0.09),
     woodMat
   );
   spire.castShadow = true;
   spire.receiveShadow = true;
   group.add(spire);
+  addCurveCapsules(colliders.capsules, spireCurve, 6, 0.13, 0.045, 0.03);
 
   const twigCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0.24, 0.78, -0.04),
@@ -348,40 +387,47 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     new THREE.Vector3(0.72, 1.06, -0.26),
   ]);
   const twig = new THREE.Mesh(
-    createTaperedBranchGeometry(twigCurve, 16, 10, 0.068, 0.018, 0.1),
+    createTaperedBranchGeometry(twigCurve, 18, 12, 0.068, 0.02, 0.07),
     woodMat
   );
   twig.castShadow = true;
   group.add(twig);
+  addCurveCapsules(colliders.capsules, twigCurve, 4, 0.072, 0.025, 0.02);
 
+  // Graceful sweeping curved root hugging the left-center stone (replaces awkward vertical post!)
   const rootCurve1 = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.18, 0.78, -0.04),
-    new THREE.Vector3(-0.1, 0.54, 0.16),
-    new THREE.Vector3(-0.02, sandHeightAt(-0.02, 0.32) - 0.03, 0.32),
+    new THREE.Vector3(-0.34, 0.69, -0.02),
+    new THREE.Vector3(-0.44, 0.56, 0.18),
+    new THREE.Vector3(-0.52, 0.41, 0.34),
+    new THREE.Vector3(-0.48, sandHeightAt(-0.48, 0.48) - 0.03, 0.48),
   ]);
   const root1 = new THREE.Mesh(
-    createTaperedBranchGeometry(rootCurve1, 14, 9, 0.068, 0.022, 0.09),
+    createTaperedBranchGeometry(rootCurve1, 16, 10, 0.072, 0.024, 0.07),
     woodMat
   );
   root1.castShadow = true;
   group.add(root1);
+  addCurveCapsules(colliders.capsules, rootCurve1, 4, 0.075, 0.03, 0.02);
 
+  // Back stabilizing sweeping root
   const rootCurve2 = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0.06, 0.8, -0.07),
-    new THREE.Vector3(0.04, 0.56, -0.34),
-    new THREE.Vector3(-0.04, sandHeightAt(-0.04, -0.58) - 0.03, -0.58),
+    new THREE.Vector3(0.08, 0.62, -0.32),
+    new THREE.Vector3(0.02, sandHeightAt(0.02, -0.56) - 0.03, -0.56),
   ]);
   const root2 = new THREE.Mesh(
-    createTaperedBranchGeometry(rootCurve2, 14, 9, 0.074, 0.026, 0.09),
+    createTaperedBranchGeometry(rootCurve2, 16, 10, 0.074, 0.028, 0.07),
     woodMat
   );
   root2.castShadow = true;
   group.add(root2);
+  addCurveCapsules(colliders.capsules, rootCurve2, 4, 0.076, 0.032, 0.02);
 
+  // Plush Velvety Moss Carpet nestled smoothly into the sunlit wood ridges
   const mossMat = new THREE.MeshStandardMaterial({
     map: mossTex,
-    color: '#73a644',
-    roughness: 0.92,
+    color: '#7eb546',
+    roughness: 0.9,
     metalness: 0.0,
   });
   enhanceUnderwaterMaterial(mossMat, waterRig.causticUniforms, 0.85);
@@ -390,58 +436,61 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
   const plantPearlPoints: THREE.Vector3[] = [];
 
   const mossPatches: Array<{ curve: THREE.CatmullRomCurve3; t: number; scale: number; yOff: number }> = [
-    { curve: mainTrunkCurve, t: 0.24, scale: 0.11, yOff: 0.095 },
-    { curve: mainTrunkCurve, t: 0.33, scale: 0.125, yOff: 0.105 },
-    { curve: mainTrunkCurve, t: 0.44, scale: 0.13, yOff: 0.105 },
-    { curve: mainTrunkCurve, t: 0.55, scale: 0.115, yOff: 0.095 },
-    { curve: mainTrunkCurve, t: 0.66, scale: 0.1, yOff: 0.085 },
-    { curve: mainTrunkCurve, t: 0.76, scale: 0.085, yOff: 0.072 },
-    { curve: spireCurve, t: 0.38, scale: 0.095, yOff: 0.065 },
-    { curve: spireCurve, t: 0.58, scale: 0.08, yOff: 0.055 },
-    { curve: twigCurve, t: 0.45, scale: 0.068, yOff: 0.048 },
+    { curve: mainTrunkCurve, t: 0.24, scale: 0.105, yOff: 0.075 },
+    { curve: mainTrunkCurve, t: 0.34, scale: 0.115, yOff: 0.082 },
+    { curve: mainTrunkCurve, t: 0.45, scale: 0.12, yOff: 0.084 },
+    { curve: mainTrunkCurve, t: 0.56, scale: 0.11, yOff: 0.078 },
+    { curve: mainTrunkCurve, t: 0.67, scale: 0.095, yOff: 0.068 },
+    { curve: mainTrunkCurve, t: 0.77, scale: 0.082, yOff: 0.058 },
+    { curve: spireCurve, t: 0.38, scale: 0.088, yOff: 0.052 },
+    { curve: spireCurve, t: 0.58, scale: 0.074, yOff: 0.044 },
+    { curve: twigCurve, t: 0.45, scale: 0.064, yOff: 0.038 },
   ];
 
   mossPatches.forEach((mp, idx) => {
     const pt = mp.curve.getPointAt(mp.t);
-    for (let k = 0; k < 3; k++) {
-      const ang = (k / 3) * Math.PI * 2 + idx * 1.3;
-      const puffGeo = new THREE.IcosahedronGeometry(mp.scale * (0.76 + (k % 2) * 0.2), 2);
+    for (let k = 0; k < 4; k++) {
+      const ang = (k / 4) * Math.PI * 2 + idx * 1.1;
+      const puffGeo = new THREE.IcosahedronGeometry(mp.scale * (0.72 + (k % 2) * 0.16), 3);
       const pAttr = puffGeo.attributes.position;
       for (let v = 0; v < pAttr.count; v++) {
         const vx = pAttr.getX(v);
         const vy = pAttr.getY(v);
         const vz = pAttr.getZ(v);
-        const bump = 1.0 + Math.sin(vx * 24 + idx) * 0.14 + Math.cos(vz * 24 - k) * 0.14;
-        pAttr.setXYZ(v, vx * bump * 1.15, vy * bump * 0.62, vz * bump * 1.05);
+        const bump = 1.0 + Math.sin(vx * 22 + idx) * 0.09 + Math.cos(vz * 22 - k) * 0.09;
+        pAttr.setXYZ(v, vx * bump * 1.28, vy * bump * 0.48, vz * bump * 1.15);
       }
       puffGeo.computeVertexNormals();
       const puff = new THREE.Mesh(puffGeo, mossMat);
       puff.position.set(
-        pt.x + Math.cos(ang) * mp.scale * 0.38,
-        pt.y + mp.yOff + (k === 0 ? 0.012 : -0.006),
-        pt.z + Math.sin(ang) * mp.scale * 0.35
+        pt.x + Math.cos(ang) * mp.scale * 0.34,
+        pt.y + mp.yOff + (k === 0 ? 0.008 : -0.005),
+        pt.z + Math.sin(ang) * mp.scale * 0.32
       );
       puff.castShadow = true;
       puff.receiveShadow = true;
       group.add(puff);
     }
 
-    shrimpPerches.push(new THREE.Vector3(pt.x, pt.y + mp.yOff + mp.scale * 0.58, pt.z));
+    shrimpPerches.push(new THREE.Vector3(pt.x, pt.y + mp.yOff + mp.scale * 0.44, pt.z));
     if (idx % 2 === 0) {
-      plantPearlPoints.push(new THREE.Vector3(pt.x, pt.y + mp.yOff + mp.scale * 0.65, pt.z));
+      plantPearlPoints.push(new THREE.Vector3(pt.x, pt.y + mp.yOff + mp.scale * 0.5, pt.z));
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // 4. Swaying Aquatic Flora (Animated via real 3D mesh transforms — ZERO outline ghosting!)
+  // ---------------------------------------------------------------------------
   const vallisMat = new THREE.MeshStandardMaterial({
-    color: '#5c9c4a',
-    roughness: 0.58,
+    color: '#63a64e',
+    roughness: 0.56,
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  enhanceSwayingPlantMaterial(vallisMat, plantTimeUniform, waterRig.causticUniforms, 0.085);
+  enhanceUnderwaterMaterial(vallisMat, waterRig.causticUniforms, 0.55);
 
   const vallisClusters = [
-    { x: -0.92, z: 0.18, count: 7, minH: 1.0, maxH: 1.58 },
+    { x: -0.92, z: 0.18, count: 7, minH: 1.0, maxH: 1.56 },
     { x: -0.78, z: -0.72, count: 6, minH: 1.15, maxH: 1.62 },
     { x: 0.86, z: -0.68, count: 6, minH: 0.95, maxH: 1.48 },
     { x: 0.94, z: 0.05, count: 5, minH: 0.72, maxH: 1.18 },
@@ -453,8 +502,8 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
       const ox = cluster.x + Math.cos(ang) * 0.11;
       const oz = cluster.z + Math.sin(ang) * 0.11;
       const h = THREE.MathUtils.lerp(cluster.minH, cluster.maxH, ((i * 37 + ci * 13) % 10) / 10);
-      const w = 0.085 + (i % 3) * 0.018;
-      const bladeGeo = createRibbonBladeGeometry(h, w, 0.12 + (i % 3) * 0.05);
+      const w = 0.08 + (i % 3) * 0.016;
+      const bladeGeo = createRibbonBladeGeometry(h, w, 0.16 + (i % 3) * 0.05);
       const blade = new THREE.Mesh(bladeGeo, vallisMat);
       const sy = sandHeightAt(ox, oz) - 0.02;
       blade.position.set(ox, sy, oz);
@@ -462,18 +511,29 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
       blade.castShadow = true;
       group.add(blade);
 
+      swayItems.push({
+        obj: blade,
+        baseRotX: 0,
+        baseRotZ: 0,
+        ampX: 0.045,
+        ampZ: 0.055,
+        speed: 1.05 + (i % 3) * 0.18,
+        phase: ox * 2.5 + oz * 3.1 + i * 0.7,
+      });
+
       if (i === 0 || i === 3) {
-        plantPearlPoints.push(new THREE.Vector3(ox, Math.min(WATER_Y - 0.18, sy + h * 0.82), oz));
+        plantPearlPoints.push(new THREE.Vector3(ox, Math.min(WATER_Y - 0.18, sy + h * 0.8), oz));
       }
     }
   });
 
+  // Java Fern / Pinnate Fronds
   const fernMat = new THREE.MeshStandardMaterial({
-    color: '#4f8c46',
-    roughness: 0.62,
+    color: '#539448',
+    roughness: 0.6,
     side: THREE.DoubleSide,
   });
-  enhanceSwayingPlantMaterial(fernMat, plantTimeUniform, waterRig.causticUniforms, 0.055);
+  enhanceUnderwaterMaterial(fernMat, waterRig.causticUniforms, 0.5);
 
   const fernSpots = [
     { x: -0.58, z: -0.34, rot: 0.4, scale: 1.05 },
@@ -489,35 +549,50 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     fernGroup.rotation.y = fs.rot;
 
     for (let f = 0; f < 5; f++) {
+      const frondPivot = new THREE.Group();
       const fAng = (f - 2) * 0.45;
+      const baseZ = (f - 2) * 0.12;
+      frondPivot.rotation.y = fAng;
+      frondPivot.rotation.z = baseZ;
+
       const frondH = (0.72 + (f % 3) * 0.18) * fs.scale;
       const stem = new THREE.Mesh(createRibbonBladeGeometry(frondH, 0.024, 0.14), fernMat);
-      stem.rotation.y = fAng;
-      stem.rotation.z = (f - 2) * 0.12;
-      fernGroup.add(stem);
+      frondPivot.add(stem);
 
       for (let pair = 1; pair <= 5; pair++) {
         const pt = pair / 6;
-        const leafLen = (0.19 - Math.abs(pt - 0.45) * 0.14) * fs.scale;
+        const leafLen = (0.19 - Math.abs(pt - 0.45) * 0.13) * fs.scale;
         for (const side of [-1, 1]) {
-          const leaflet = new THREE.Mesh(createRibbonBladeGeometry(leafLen, 0.052, 0.03), fernMat);
-          leaflet.position.set(0, frondH * pt, Math.pow(pt, 1.8) * 0.14);
-          leaflet.rotation.y = fAng + side * 0.2;
-          leaflet.rotation.z = side * 0.92 + (f - 2) * 0.12;
-          fernGroup.add(leaflet);
+          const leaflet = new THREE.Mesh(createRibbonBladeGeometry(leafLen, 0.054, 0.03), fernMat);
+          leaflet.position.set(0, frondH * pt, Math.pow(pt, 1.75) * 0.14);
+          leaflet.rotation.y = side * 0.22;
+          leaflet.rotation.z = side * 0.92;
+          frondPivot.add(leaflet);
         }
       }
+
+      fernGroup.add(frondPivot);
+      swayItems.push({
+        obj: frondPivot,
+        baseRotX: 0,
+        baseRotZ: baseZ,
+        ampX: 0.04,
+        ampZ: 0.042,
+        speed: 0.95 + f * 0.12,
+        phase: fs.x * 3.0 + f * 1.1,
+      });
     }
     group.add(fernGroup);
     plantPearlPoints.push(new THREE.Vector3(fs.x, sy + 0.68 * fs.scale, fs.z));
   }
 
+  // Cozy broad-leaf Anubias tufts
   const anubiasMat = new THREE.MeshStandardMaterial({
-    color: '#3f7842',
+    color: '#468247',
     roughness: 0.52,
     side: THREE.DoubleSide,
   });
-  enhanceSwayingPlantMaterial(anubiasMat, plantTimeUniform, waterRig.causticUniforms, 0.03);
+  enhanceUnderwaterMaterial(anubiasMat, waterRig.causticUniforms, 0.55);
 
   const anubiasSpots = [
     { x: -0.45, z: 0.42 },
@@ -526,19 +601,31 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
   ];
   for (const as of anubiasSpots) {
     const sy = sandHeightAt(as.x, as.z) - 0.01;
+    const tuftGroup = new THREE.Group();
+    tuftGroup.position.set(as.x, sy, as.z);
     for (let l = 0; l < 6; l++) {
       const ang = (l / 6) * Math.PI * 2 + 0.4;
-      const leafGeo = new THREE.SphereGeometry(0.11, 10, 8);
-      leafGeo.scale(0.85, 1.25, 0.14);
-      leafGeo.translate(0, 0.16, 0);
+      const leafGeo = new THREE.SphereGeometry(0.105, 10, 8);
+      leafGeo.scale(0.85, 1.25, 0.15);
+      leafGeo.translate(0, 0.15, 0);
       const leaf = new THREE.Mesh(leafGeo, anubiasMat);
-      leaf.position.set(as.x, sy, as.z);
-      leaf.rotation.set(Math.sin(ang) * 0.58, ang, Math.cos(ang) * 0.58);
+      leaf.rotation.set(Math.sin(ang) * 0.56, ang, Math.cos(ang) * 0.56);
       leaf.castShadow = true;
-      group.add(leaf);
+      tuftGroup.add(leaf);
     }
+    group.add(tuftGroup);
+    swayItems.push({
+      obj: tuftGroup,
+      baseRotX: 0,
+      baseRotZ: 0,
+      ampX: 0.025,
+      ampZ: 0.025,
+      speed: 0.85,
+      phase: as.x * 4.0 + as.z,
+    });
   }
 
+  // Floating Frogbit Pads
   const floatingPads: Array<{ group: THREE.Group; bx: number; bz: number; phase: number }> = [];
   const padMat = new THREE.MeshStandardMaterial({
     color: '#6da84e',
@@ -587,8 +674,19 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     shrimpPerches,
     plantPearlPoints,
     stonePerches,
+    colliders,
+    habitat: {
+      driftwoodCount: 1,
+      mossPatchCount: mossPatches.length,
+      plantClusterCount: vallisClusters.length + fernSpots.length + anubiasSpots.length,
+      stoneCount: stoneSpecs.length,
+      openWaterLiters: 18,
+    },
     update(time: number) {
-      plantTimeUniform.value = time;
+      for (const sw of swayItems) {
+        sw.obj.rotation.x = sw.baseRotX + Math.sin(time * sw.speed + sw.phase) * sw.ampX;
+        sw.obj.rotation.z = sw.baseRotZ + Math.cos(time * sw.speed * 0.85 + sw.phase) * sw.ampZ;
+      }
       for (const fp of floatingPads) {
         const driftX = fp.bx + Math.sin(time * 0.32 + fp.phase) * 0.045;
         const driftZ = fp.bz + Math.cos(time * 0.28 + fp.phase * 1.3) * 0.045;

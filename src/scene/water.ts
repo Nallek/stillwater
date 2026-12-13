@@ -25,6 +25,10 @@ export function waterWaveOffset(x: number, z: number, t: number): number {
   );
 }
 
+/**
+ * Injects shimmering underwater caustics (NaN-safe!) + subtle liquid depth harmonization
+ * into any MeshStandardMaterial placed inside the aquarium.
+ */
 export function enhanceUnderwaterMaterial(
   mat: THREE.MeshStandardMaterial,
   causticUniforms: WaterRig['causticUniforms'],
@@ -61,22 +65,17 @@ export function enhanceUnderwaterMaterial(
         varying vec3 vUwWorldPos;
         varying vec3 vUwWorldNormal;
 
+        // Smooth, singularity-free underwater caustic web (zero division-by-zero!)
         float uwCaustic(vec2 p, float t) {
-          vec2 i = p;
-          float c = 0.0;
-          for (int n = 0; n < 3; n++) {
-            float fn = float(n + 1);
-            i = p + vec2(
-              cos(t * 0.72 * fn - i.x * 1.45) + sin(t * 0.52 + i.y * 1.55),
-              sin(t * 0.62 * fn - i.y * 1.5) + cos(t * 0.48 + i.x * 1.35)
-            );
-            c += 1.0 / length(vec2(
-              p.x / (sin(i.x + t * 0.42) * 0.88 + 1.24),
-              p.y / (cos(i.y + t * 0.36) * 0.88 + 1.24)
-            ));
-          }
-          c /= 3.0;
-          return pow(clamp(c * 0.27, 0.0, 1.0), 3.0);
+          vec2 uv = p + vec2(3.7, 5.1);
+          float v1 = sin(uv.x * 2.4 + t * 0.9 + cos(uv.y * 2.1 - t * 0.7));
+          float v2 = sin(uv.y * 2.7 - t * 0.8 + cos(uv.x * 2.3 + t * 0.6));
+          float v3 = sin((uv.x + uv.y) * 2.0 + t * 0.75 + sin((uv.x - uv.y) * 1.9 - t * 0.65));
+          float ridge1 = 1.0 - abs(v1);
+          float ridge2 = 1.0 - abs(v2);
+          float ridge3 = 1.0 - abs(v3);
+          float web = pow(clamp(ridge1 * ridge2 * 0.65 + ridge2 * ridge3 * 0.55, 0.0, 1.0), 2.4);
+          return clamp(web, 0.0, 1.0);
         }`
       )
       .replace(
@@ -84,13 +83,14 @@ export function enhanceUnderwaterMaterial(
         `
         float belowWater = smoothstep(${(WATER_Y + 0.05).toFixed(2)}, ${(WATER_Y - 0.12).toFixed(2)}, vUwWorldPos.y);
         float upFacing = smoothstep(0.05, 0.78, vUwWorldNormal.y);
-        vec2 cUv = vUwWorldPos.xz * 2.15 + vec2(vUwWorldPos.y * 0.28, -vUwWorldPos.y * 0.16);
+        vec2 cUv = vUwWorldPos.xz * 2.3 + vec2(vUwWorldPos.y * 0.24, -vUwWorldPos.y * 0.14);
         float cVal = uwCaustic(cUv, uTime);
-        float depthFade = mix(0.65, 1.0, clamp((vUwWorldPos.y - 0.15) / 1.75, 0.0, 1.0));
-        gl_FragColor.rgb += uCausticColor * cVal * upFacing * belowWater * depthFade * uCausticIntensity * uCausticAmount * 0.52;
+        float depthFade = mix(0.7, 1.0, clamp((vUwWorldPos.y - 0.15) / 1.75, 0.0, 1.0));
+        gl_FragColor.rgb += uCausticColor * cVal * upFacing * belowWater * depthFade * uCausticIntensity * uCausticAmount * 0.44;
 
+        // Very subtle aqua depth tint (keeps wood, moss, shrimp & fish warm and vibrant)
         float waterDepth = clamp((${WATER_Y.toFixed(2)} - vUwWorldPos.y) / 1.9, 0.0, 1.0);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * vec3(0.87, 0.98, 0.99), waterDepth * 0.22 * belowWater);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * vec3(0.93, 0.99, 1.0), waterDepth * 0.14 * belowWater);
 
         #include <dithering_fragment>
         `
@@ -114,6 +114,7 @@ export function createWaterSystem(): WaterRig {
     uCausticColor: { value: new THREE.Color('#fff5d8') },
   };
 
+  // 1. Animated Interactive Water Surface
   const surfaceUniforms = {
     uTime: { value: 0 },
     uTint: { value: new THREE.Color('#79bcc0') },
@@ -214,9 +215,9 @@ export function createWaterSystem(): WaterRig {
         float meniscus = 1.0 - smoothstep(0.0, 0.032, min(edge.x, edge.y));
 
         vec3 baseCol = mix(uDeep, uTint, 0.55 + fresnel * 0.45);
-        vec3 col = mix(baseCol, uSunColor, clamp(band * 0.38 * uSunStrength + rippleWhite * 0.78 + meniscus * 0.7, 0.0, 1.0));
+        vec3 col = mix(baseCol, uSunColor, clamp(band * 0.38 * uSunStrength + rippleWhite * 0.78 + meniscus * 0.72, 0.0, 1.0));
 
-        float alpha = clamp(0.28 + fresnel * 0.34 + band * 0.14 + rippleWhite * 0.38 + meniscus * 0.42, 0.0, 0.85);
+        float alpha = clamp(0.24 + fresnel * 0.34 + band * 0.14 + rippleWhite * 0.38 + meniscus * 0.45, 0.0, 0.84);
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -228,6 +229,7 @@ export function createWaterSystem(): WaterRig {
   surfaceMesh.userData.skipOutline = true;
   group.add(surfaceMesh);
 
+  // 2. Crystal-clear subtle water-edge tint (light enough that wood/moss/fish stay super crisp!)
   const volUniforms = {
     uTint: { value: new THREE.Color('#79bcc0') },
     uDeep: { value: new THREE.Color('#3d7982') },
@@ -257,11 +259,13 @@ export function createWaterSystem(): WaterRig {
 
       void main() {
         vec3 col = mix(uDeep, uTint, vUv.y);
-        float wave = sin(vWorldPos.x * 4.0 + vWorldPos.z * 4.0 + uTime * 1.8) * 0.008;
-        float topLine = smoothstep(0.965 + wave, 0.995 + wave, vUv.y);
-        col = mix(col, vec3(0.95, 0.99, 0.98), topLine * 0.65);
+        float wave = sin(vWorldPos.x * 4.0 + vWorldPos.z * 4.0 + uTime * 1.8) * 0.007;
+        float topLine = smoothstep(0.97 + wave, 0.996 + wave, vUv.y);
+        col = mix(col, vec3(0.96, 0.99, 0.98), topLine * 0.72);
 
-        float alpha = mix(0.16, 0.09, vUv.y) + topLine * 0.24;
+        // Keep center ultra-clear (0.04–0.07) while retaining a bright crisp meniscus!
+        float edgeGlow = 1.0 - smoothstep(0.0, 0.08, min(vUv.x, 1.0 - vUv.x));
+        float alpha = mix(0.075, 0.035, vUv.y) + edgeGlow * 0.06 + topLine * 0.28;
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -276,6 +280,7 @@ export function createWaterSystem(): WaterRig {
   volMesh.userData.skipOutline = true;
   group.add(volMesh);
 
+  // 3. Parallel Painterly Diagonal Sunbeams (all aligned harmoniously with the window sun — zero crossing X!)
   const beamUniforms = {
     uTime: { value: 0 },
     uColor: { value: new THREE.Color('#fff0c8') },
@@ -301,27 +306,28 @@ export function createWaterSystem(): WaterRig {
       varying vec2 vUv;
 
       void main() {
-        float horiz = smoothstep(0.0, 0.35, vUv.x) * smoothstep(1.0, 0.65, vUv.x);
-        float vert = smoothstep(0.0, 0.42, vUv.y) * smoothstep(1.0, 0.78, vUv.y);
-        float ray1 = 0.5 + 0.5 * sin(vUv.x * 16.0 + uTime * 0.75);
-        float ray2 = 0.5 + 0.5 * sin(vUv.x * 9.0 - uTime * 0.52 + 1.4);
-        float shimmer = mix(0.45, 1.0, ray1 * 0.6 + ray2 * 0.4);
-        float alpha = horiz * vert * shimmer * 0.145 * uStrength;
+        // Soft feathery Gaussian-like envelope across beam width and length
+        float horiz = pow(sin(clamp(vUv.x, 0.0, 1.0) * 3.14159), 2.2);
+        float vert = smoothstep(0.0, 0.45, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
+        float ray1 = 0.5 + 0.5 * sin(vUv.x * 14.0 + uTime * 0.65);
+        float ray2 = 0.5 + 0.5 * sin(vUv.x * 7.5 - uTime * 0.42 + 1.2);
+        float shimmer = mix(0.55, 1.0, ray1 * 0.55 + ray2 * 0.45);
+        float alpha = horiz * vert * shimmer * 0.105 * uStrength;
         gl_FragColor = vec4(uColor, alpha);
       }
     `,
   });
 
+  // All 3 sunbeams share the exact same diagonal sun tilt & yaw so they stream parallel like real sunshafts
   const beamConfigs = [
-    { x: 0.25, z: 0.1, w: 0.95, h: 1.75, rotY: 0.32, tiltZ: 0.32 },
-    { x: -0.15, z: -0.18, w: 0.8, h: 1.65, rotY: -0.22, tiltZ: 0.28 },
-    { x: 0.42, z: -0.25, w: 0.65, h: 1.55, rotY: 0.55, tiltZ: 0.34 },
-    { x: -0.35, z: 0.22, w: 0.7, h: 1.5, rotY: 0.12, tiltZ: 0.26 },
+    { x: 0.28, z: -0.05, w: 1.05, h: 1.72 },
+    { x: -0.18, z: -0.16, w: 0.85, h: 1.62 },
+    { x: 0.06, z: 0.24, w: 0.75, h: 1.52 },
   ];
   for (const cfg of beamConfigs) {
     const beam = new THREE.Mesh(new THREE.PlaneGeometry(cfg.w, cfg.h), beamMat);
-    beam.position.set(cfg.x, 1.16, cfg.z);
-    beam.rotation.set(0.08, cfg.rotY, cfg.tiltZ);
+    beam.position.set(cfg.x, 1.18, cfg.z);
+    beam.rotation.set(0.05, 0.26, -0.34); // Parallel streaming from upper-right sunlight!
     beam.renderOrder = 6;
     beam.userData.skipOutline = true;
     group.add(beam);
