@@ -1,22 +1,30 @@
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { DecorItemId, FaunaItemId, PlantItemId } from './game/catalog';
-import { createEcosystemEngine } from './game/ecosystem';
+import { CatalogItem, FaunaItemId, PlaceableItemId, getCatalogItem } from './game/catalog';
+import { EcosystemState, PlacedItemRecord, createEcosystemEngine } from './game/ecosystem';
 import { PlantSpeciesId, buildPlantSnapshot } from './game/plants';
 import { createInkPipeline } from './post/inkPipeline';
 import { createAquascape } from './scene/aquascape';
-import { CAMERA_PRESETS, MOODS, MoodId } from './scene/constants';
-import { createCreatures } from './scene/creatures';
+import { CAMERA_PRESETS, INNER_HALF_D, INNER_HALF_W, MOODS, MoodId, WATER_Y, sandHeightAt } from './scene/constants';
+import { SavedCreatureRecord, createCreatures } from './scene/creatures';
 import { createDecorSystem } from './scene/decor';
 import { createEnvironment } from './scene/environment';
 import { createTankGlass } from './scene/tank';
 import { createWaterSystem } from './scene/water';
 import { createHud } from './ui/hud';
 
+const SAVE_KEY = 'stillwater_save_v1';
+
+interface StillwaterSave {
+  eco: Partial<EcosystemState>;
+  creatures: SavedCreatureRecord[];
+  mood?: MoodId;
+}
+
 const canvas = document.getElementById('scene-canvas') as HTMLCanvasElement;
 
-// Renderer
+// Renderer (optimized DPR cap + 1024 soft shadows updated every 2nd frame for smooth 60 FPS)
 const renderer = new THREE.WebGLRenderer({
   canvas,
   antialias: true,
@@ -76,7 +84,7 @@ const fillLight = new THREE.DirectionalLight(MOODS.afternoon.fillColor, MOODS.af
 fillLight.position.set(-4.5, 2.8, 3.2);
 scene.add(fillLight);
 
-// Ecosystem Simulation + 3D World Layers
+// World & Ecosystem
 const eco = createEcosystemEngine();
 
 const envRig = createEnvironment();
@@ -91,16 +99,188 @@ scene.add(aquascapeRig.group);
 const decorRig = createDecorSystem(aquascapeRig, waterRig);
 scene.add(decorRig.group);
 
-const creaturesRig = createCreatures(aquascapeRig, waterRig);
+let currentMood: MoodId = 'afternoon';
+let selectedCreatureId: string | null = null;
+let selectedPlantId: PlantSpeciesId | null = null;
+let followSelected = false;
+const followPos = new THREE.Vector3();
+
+// Placeholder reference for toast notifications inside lifecycle callbacks
+let notifyToast: (msg: string) => void = () => {};
+let clearCardIfSelected: (id: string) => void = () => {};
+
+const creaturesRig = createCreatures(aquascapeRig, waterRig, {
+  onBirth(evt) {
+    eco.onCreatureBirth(evt.speciesId);
+    notifyToast(`✿ ${evt.parentName} welcomed ${evt.babyName} (${evt.speciesName}, Gen ${evt.generation})!`);
+    saveGameNow();
+  },
+  onPassed(evt) {
+    eco.onCreaturePassed(evt.speciesId, evt.reason);
+    clearCardIfSelected(evt.id);
+    if (evt.reason === 'age') {
+      notifyToast(`${evt.name} passed peacefully of old age (Gen ${evt.generation}, ${evt.ageDays}d)`);
+    } else {
+      notifyToast(`${evt.name} passed from poor tank health — check your Water Test Strip`);
+    }
+    saveGameNow();
+  },
+});
 scene.add(creaturesRig.group);
 
 const tankRig = createTankGlass();
 scene.add(tankRig.group);
 
-// Hand-drawn Ink + Cozy Painted Diorama Pipeline
 const inkPipeline = createInkPipeline(renderer, window.innerWidth, window.innerHeight, dpr);
 
-// Camera Presets & Individual Follow Mode
+// ---------------------------------------------------------------------------
+// Interactive Free 3D Placement & Orientation State
+// ---------------------------------------------------------------------------
+interface ActivePlacement {
+  item: CatalogItem;
+  isFreeStarter: boolean;
+  ghost: THREE.Group;
+  x: number;
+  z: number;
+  rotY: number;
+  footprint: number;
+  surfaceOnly: boolean;
+}
+
+let activePlacement: ActivePlacement | null = null;
+
+function clampPlacementXZ(x: number, z: number, footprint: number): [number, number] {
+  const maxX = Math.max(0.1, INNER_HALF_W - footprint);
+  const maxZ = Math.max(0.1, INNER_HALF_D - footprint);
+  return [THREE.MathUtils.clamp(x, -maxX, maxX), THREE.MathUtils.clamp(z, -maxZ, maxZ)];
+}
+
+function syncGhostTransform() {
+  if (!activePlacement) return;
+  const { ghost, x, z, rotY, surfaceOnly } = activePlacement;
+  const y = surfaceOnly ? WATER_Y + 0.008 : sandHeightAt(x, z);
+  ghost.position.set(x, y, z);
+  ghost.rotation.y = rotY;
+}
+
+function beginPlacement(item: CatalogItem, isFreeStarter: boolean) {
+  cancelPlacement(true);
+  const ghost = decorRig.createGhostPreview(item.id as PlaceableItemId);
+  scene.add(ghost);
+
+  const footprint = item.footprintRadius ?? 0.2;
+  const surfaceOnly = Boolean(item.surfaceOnly);
+  activePlacement = {
+    item,
+    isFreeStarter,
+    ghost,
+    x: 0,
+    z: 0,
+    rotY: 0,
+    footprint,
+    surfaceOnly,
+  };
+  syncGhostTransform();
+  controls.enableZoom = false; // Scroll wheel rotates the placement ghost while placing!
+  hud.setPlacementMode(true, item.name);
+  hud.showToast(`Move over the tank to position · Q/E or Scroll to rotate · Click to place`);
+}
+
+function cancelPlacement(silent = false) {
+  if (!activePlacement) return;
+  scene.remove(activePlacement.ghost);
+  if (!activePlacement.isFreeStarter) {
+    eco.refundPlacement(activePlacement.item);
+  }
+  const wasStarter = activePlacement.isFreeStarter;
+  activePlacement = null;
+  controls.enableZoom = true;
+  hud.setPlacementMode(false);
+  if (wasStarter && !eco.state.hasStarted) {
+    hud.setStarterVisible(true);
+  } else if (!silent) {
+    hud.showToast('Placement cancelled');
+  }
+  hud.refreshEcosystem(eco);
+}
+
+function confirmPlacement() {
+  if (!activePlacement) return;
+  const { item, isFreeStarter, x, z, rotY } = activePlacement;
+  scene.remove(activePlacement.ghost);
+  activePlacement = null;
+  controls.enableZoom = true;
+
+  const pos = decorRig.placeItemAt(item.id as PlaceableItemId, x, z, rotY, true);
+  const record: PlacedItemRecord = { id: item.id as PlaceableItemId, x, z, rotY };
+
+  if (isFreeStarter) {
+    eco.markStarterPlaced(record);
+    hud.setStarterVisible(false);
+    hud.showToast(`Placed ${item.name}! Biofilm & Vitality are beginning to grow.`);
+  } else {
+    eco.recordPlacedItem(record);
+    hud.showToast(`Placed ${item.name}!`);
+  }
+
+  if (pos) {
+    creaturesRig.spawnBubbleBurst(pos.x, Math.min(1.75, pos.y + 0.25), pos.z, 7);
+    waterRig.triggerRipple(pos.x, pos.z, 0.8);
+  }
+  renderer.shadowMap.needsUpdate = true;
+  hud.setPlacementMode(false);
+  hud.refreshEcosystem(eco);
+  saveGameNow();
+}
+
+// ---------------------------------------------------------------------------
+// Save & Restore Persistence
+// ---------------------------------------------------------------------------
+function saveGameNow() {
+  try {
+    const payload: StillwaterSave = {
+      eco: eco.toSaveData(),
+      creatures: creaturesRig.exportCreatures(),
+      mood: currentMood,
+    };
+    window.localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota / private-mode issues
+  }
+}
+
+function tryLoadSavedGame(): boolean {
+  try {
+    const raw = window.localStorage.getItem(SAVE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as StillwaterSave;
+    if (!parsed || !parsed.eco || !parsed.eco.hasStarted) return false;
+
+    eco.loadSaveData(parsed.eco);
+    if (Array.isArray(parsed.eco.placedItems)) {
+      for (const rec of parsed.eco.placedItems) {
+        decorRig.placeItemAt(rec.id, rec.x, rec.z, rec.rotY, false);
+        eco.recordPlacedItem(rec);
+      }
+    }
+    if (Array.isArray(parsed.creatures)) {
+      for (const cr of parsed.creatures) {
+        creaturesRig.addCreature(cr.speciesId, cr);
+      }
+      eco.syncFaunaCounts(creaturesRig.getFaunaCounts());
+    }
+    if (parsed.mood && MOODS[parsed.mood]) {
+      applyMood(parsed.mood);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Camera Presets & Moods
+// ---------------------------------------------------------------------------
 const CAM_CYCLE: Array<{ key: string; label: string }> = [
   { key: 'diorama', label: 'Diorama' },
   { key: 'shrimp', label: 'Close-Up' },
@@ -111,12 +291,6 @@ let camCycleIndex = 0;
 let cameraLerpActive = false;
 const targetCamPos = new THREE.Vector3().copy(CAMERA_PRESETS.diorama.position);
 const targetOrbit = new THREE.Vector3().copy(CAMERA_PRESETS.diorama.target);
-
-let currentMood: MoodId = 'afternoon';
-let selectedCreatureId: string | null = null;
-let selectedPlantId: PlantSpeciesId | null = null;
-let followSelected = false;
-const followPos = new THREE.Vector3();
 
 function applyMood(moodId: MoodId) {
   currentMood = moodId;
@@ -139,10 +313,18 @@ function applyMood(moodId: MoodId) {
 
   eco.setMoodLight(moodId);
   inkPipeline.setParams({ warmth: m.warmth, inkColor: m.inkColor });
+  renderer.shadowMap.needsUpdate = true;
 }
 
-// Wire Minimalistic Sketchbook HUD
+// ---------------------------------------------------------------------------
+// Minimalistic HUD Binding
+// ---------------------------------------------------------------------------
 const hud = createHud(eco, {
+  onChooseStarter(id) {
+    const item = getCatalogItem(id);
+    if (!item) return;
+    beginPlacement(item, true);
+  },
   onFeed() {
     creaturesRig.dropFood((Math.random() - 0.5) * 0.65, (Math.random() - 0.5) * 0.65, 5);
     eco.onActiveFeed();
@@ -161,25 +343,9 @@ const hud = createHud(eco, {
     creaturesRig.spawnBubbleBurst(0, 1.25, 0.4, 8);
     hud.showToast(`Polished the glass · Clarity boosted (+✦${res.vitalityGain})`);
   },
-  onBuyItem(item) {
-    const prevCount = eco.state.counts[item.id];
-    if (!eco.purchaseItem(item)) return;
-
-    if (item.category === 'plants') {
-      const pos = decorRig.placePlant(item.id as PlantItemId, prevCount);
-      if (pos) {
-        creaturesRig.spawnBubbleBurst(pos.x, Math.min(1.7, pos.y + 0.25), pos.z, 6);
-        waterRig.triggerRipple(pos.x, pos.z, 0.65);
-      }
-      hud.showToast(`Planted ${item.name}!`);
-    } else if (item.category === 'decor') {
-      const pos = decorRig.placeDecor(item.id as DecorItemId, prevCount);
-      if (pos) {
-        creaturesRig.spawnBubbleBurst(pos.x, pos.y + 0.18, pos.z, 6);
-        waterRig.triggerRipple(pos.x, pos.z, 0.8);
-      }
-      hud.showToast(`Placed ${item.name} in the tank!`);
-    } else {
+  onSelectCatalogItem(item) {
+    if (item.category === 'fauna') {
+      if (!eco.purchaseFauna(item)) return;
       const welcomed = creaturesRig.addCreature(item.id as FaunaItemId);
       selectedPlantId = null;
       selectedCreatureId = welcomed.id;
@@ -187,8 +353,24 @@ const hud = createHud(eco, {
       creaturesRig.setSelectedCreature(welcomed.id);
       hud.renderCreatureCard(creaturesRig.getCreatureSnapshot(welcomed.id, eco.state), false);
       hud.showToast(`Welcomed ${welcomed.name} (${item.name})!`);
+      hud.refreshEcosystem(eco);
+      saveGameNow();
+    } else {
+      // Plants & Ornaments enter interactive free 3D placement + rotation!
+      if (!eco.spendForPlacement(item)) return;
+      beginPlacement(item, false);
     }
-    hud.refreshEcosystem(eco);
+  },
+  onRotatePlacement(deltaRad) {
+    if (!activePlacement) return;
+    activePlacement.rotY += deltaRad;
+    syncGhostTransform();
+  },
+  onConfirmPlacement() {
+    confirmPlacement();
+  },
+  onCancelPlacement() {
+    cancelPlacement();
   },
   onUpgradeVessel() {
     if (!eco.upgradeTank()) return;
@@ -196,6 +378,7 @@ const hud = createHud(eco, {
     creaturesRig.spawnBubbleBurst(0, 1.1, 0, 12);
     hud.showToast('Expanded to the 30L Studio Vessel · Higher bioload & happy swimmers!');
     hud.refreshEcosystem(eco);
+    saveGameNow();
   },
   onCycleCamera() {
     followSelected = false;
@@ -209,6 +392,21 @@ const hud = createHud(eco, {
   },
   onMoodChange(mood) {
     applyMood(mood);
+    saveGameNow();
+  },
+  onToggleAging(enabled) {
+    eco.state.settings.agingEnabled = enabled;
+    hud.showToast(enabled ? 'Natural Aging enabled' : 'Natural Aging paused (immortal elders)');
+    saveGameNow();
+  },
+  onToggleHealthDeath(enabled) {
+    eco.state.settings.healthDeathEnabled = enabled;
+    hud.showToast(enabled ? 'Health Mortality enabled' : 'Relaxed mode: creatures will not pass from poor health');
+    saveGameNow();
+  },
+  onNewTank() {
+    window.localStorage.removeItem(SAVE_KEY);
+    window.location.reload();
   },
   onInkStrength(val) {
     inkPipeline.setParams({ inkStrength: val });
@@ -240,15 +438,28 @@ const hud = createHud(eco, {
   },
 });
 
+notifyToast = (msg: string) => hud.showToast(msg);
+clearCardIfSelected = (id: string) => {
+  if (selectedCreatureId === id) {
+    selectedCreatureId = null;
+    followSelected = false;
+    creaturesRig.setSelectedCreature(null);
+    hud.renderCreatureCard(null, false);
+  }
+};
+
 controls.addEventListener('start', () => {
   cameraLerpActive = false;
 });
 
-// Raycasting: Click ANY creature to inspect its Field Card; click water surface to ripple!
+// ---------------------------------------------------------------------------
+// Pointer & Keyboard Controls (Placement Ghost, Creature/Plant Inspection, Ripples)
+// ---------------------------------------------------------------------------
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
 let downX = 0;
 let downY = 0;
+const keysDown = new Set<string>();
 
 function setPointerRay(clientX: number, clientY: number) {
   const rect = canvas.getBoundingClientRect();
@@ -256,6 +467,38 @@ function setPointerRay(clientX: number, clientY: number) {
   pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointerNdc, camera);
 }
+
+function updatePlacementFromPointer(clientX: number, clientY: number) {
+  if (!activePlacement) return;
+  setPointerRay(clientX, clientY);
+  const targetMesh = activePlacement.surfaceOnly ? waterRig.surfaceMesh : aquascapeRig.sandMesh;
+  const hits = raycaster.intersectObject(targetMesh, false);
+  if (hits.length > 0) {
+    const pt = hits[0].point;
+    const [cx, cz] = clampPlacementXZ(pt.x, pt.z, activePlacement.footprint);
+    activePlacement.x = cx;
+    activePlacement.z = cz;
+    syncGhostTransform();
+  }
+}
+
+canvas.addEventListener('pointermove', (e) => {
+  if (activePlacement) {
+    updatePlacementFromPointer(e.clientX, e.clientY);
+  }
+});
+
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    if (activePlacement) {
+      e.preventDefault();
+      activePlacement.rotY += (e.deltaY > 0 ? 1 : -1) * 0.22;
+      syncGhostTransform();
+    }
+  },
+  { passive: false }
+);
 
 canvas.addEventListener('pointerdown', (e) => {
   downX = e.clientX;
@@ -266,9 +509,16 @@ canvas.addEventListener('pointerup', (e) => {
   const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
   if (moved > 6) return;
 
+  // If currently placing a plant or ornament, clicking on the tank places it right there!
+  if (activePlacement) {
+    updatePlacementFromPointer(e.clientX, e.clientY);
+    confirmPlacement();
+    return;
+  }
+
   setPointerRay(e.clientX, e.clientY);
 
-  // 1. Check creatures first (generous hit-spheres make even moving fish easy to click!)
+  // 1. Check creatures first
   const creatureHits = raycaster.intersectObjects(creaturesRig.getPickables(), false);
   if (creatureHits.length > 0) {
     const cid = creatureHits[0].object.userData.creatureId as string | undefined;
@@ -282,7 +532,7 @@ canvas.addEventListener('pointerup', (e) => {
     }
   }
 
-  // 2. Check aquatic plants for clickable Botanical Field Cards!
+  // 2. Check aquatic plants for Botanical Field Cards
   const plantHits = raycaster.intersectObjects(aquascapeRig.plantPickables, false);
   if (plantHits.length > 0) {
     const pid = plantHits[0].object.userData.plantId as PlantSpeciesId | undefined;
@@ -296,7 +546,7 @@ canvas.addEventListener('pointerup', (e) => {
     }
   }
 
-  // 3. Otherwise check water surface for tactile ripples + aeration!
+  // 3. Otherwise ripple water surface
   const waterHits = raycaster.intersectObject(waterRig.surfaceMesh, false);
   if (waterHits.length > 0) {
     const pt = waterHits[0].point;
@@ -307,7 +557,7 @@ canvas.addEventListener('pointerup', (e) => {
     return;
   }
 
-  // 4. Clicking empty desk gently dismisses any open Field Card
+  // 4. Clicking empty desk dismisses any open Field Card
   if (selectedCreatureId || selectedPlantId) {
     selectedCreatureId = null;
     selectedPlantId = null;
@@ -318,6 +568,7 @@ canvas.addEventListener('pointerup', (e) => {
 });
 
 canvas.addEventListener('dblclick', (e) => {
+  if (activePlacement || !eco.state.hasStarted) return;
   setPointerRay(e.clientX, e.clientY);
   const waterHits = raycaster.intersectObject(waterRig.surfaceMesh, false);
   if (waterHits.length > 0) {
@@ -330,13 +581,30 @@ canvas.addEventListener('dblclick', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && (selectedCreatureId || selectedPlantId)) {
+  const k = e.key.toLowerCase();
+  keysDown.add(k);
+  if (activePlacement) {
+    if (k === 'r') {
+      activePlacement.rotY += Math.PI / 4;
+      syncGhostTransform();
+    } else if (k === 'enter') {
+      confirmPlacement();
+    } else if (k === 'escape') {
+      cancelPlacement();
+    }
+    return;
+  }
+  if (k === 'escape' && (selectedCreatureId || selectedPlantId)) {
     selectedCreatureId = null;
     selectedPlantId = null;
     followSelected = false;
     creaturesRig.setSelectedCreature(null);
     hud.renderCreatureCard(null, false);
   }
+});
+
+window.addEventListener('keyup', (e) => {
+  keysDown.delete(e.key.toLowerCase());
 });
 
 window.addEventListener('resize', () => {
@@ -350,17 +618,24 @@ window.addEventListener('resize', () => {
   inkPipeline.resize(w, h, dpr);
 });
 
-// Initialize default mood & subtle welcome whisper
+// Initialize Mood & Load Save or Fresh Empty Tank!
 applyMood('afternoon');
+const loaded = tryLoadSavedGame();
+hud.setStarterVisible(!loaded);
+hud.refreshEcosystem(eco);
+
 setTimeout(() => {
   waterRig.triggerRipple(0.12, -0.05, 0.85);
-  hud.showToast('Click any creature or plant to inspect its field card');
-}, 400);
+  if (loaded) {
+    hud.showToast(`Welcome back · Day ${Math.floor(eco.state.dayCount)} of your Stillwater tank`);
+  }
+}, 380);
 
 // Animation & Ecosystem Loop
 const clock = new THREE.Clock();
 let elapsed = 0;
 let hudTickAccum = 0;
+let saveAccum = 0;
 let frameIndex = 0;
 
 function animate() {
@@ -368,16 +643,26 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
   frameIndex += 1;
-  // Refresh soft shadow map every 2nd frame (halves shadow-pass GPU cost with silky smooth shadows!)
+
   if (frameIndex % 2 === 0) {
     renderer.shadowMap.needsUpdate = true;
   }
 
-  // Step coupled ecosystem simulation
+  // Smooth continuous Q/E rotation while placing an ornament or plant
+  if (activePlacement) {
+    if (keysDown.has('q')) {
+      activePlacement.rotY -= dt * 2.2;
+      syncGhostTransform();
+    }
+    if (keysDown.has('e')) {
+      activePlacement.rotY += dt * 2.2;
+      syncGhostTransform();
+    }
+  }
+
   eco.setAvgHappiness(creaturesRig.getAverageHappiness());
   eco.update(dt);
 
-  // Camera smooth preset or individual follow
   if (followSelected && selectedCreatureId && creaturesRig.getCreaturePosition(selectedCreatureId, followPos)) {
     const t = 1 - Math.exp(-dt * 4.2);
     controls.target.lerp(followPos, t);
@@ -401,7 +686,6 @@ function animate() {
   decorRig.update(elapsed);
   creaturesRig.update(elapsed, dt, eco.state);
 
-  // Refresh HUD & open Creature Field Card ~4x/sec (lightweight DOM updates!)
   hudTickAccum += dt;
   if (hudTickAccum >= 0.25) {
     hudTickAccum = 0;
@@ -414,6 +698,13 @@ function animate() {
     } else if (selectedPlantId) {
       hud.renderPlantCard(buildPlantSnapshot(selectedPlantId, eco.state, currentMood));
     }
+  }
+
+  // Periodic background auto-save every 10 seconds once started
+  saveAccum += dt;
+  if (saveAccum >= 10 && eco.state.hasStarted) {
+    saveAccum = 0;
+    saveGameNow();
   }
 
   inkPipeline.render(scene, camera, elapsed);

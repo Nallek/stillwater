@@ -1,17 +1,24 @@
-import { CATALOG, CatalogCategory, CatalogItem } from '../game/catalog';
+import { CATALOG, CatalogCategory, CatalogItem, PlaceableItemId, STARTER_CHOICES } from '../game/catalog';
 import { EcosystemEngine } from '../game/ecosystem';
 import { PlantSnapshot } from '../game/plants';
 import { MoodId } from '../scene/constants';
 import { CreatureSnapshot } from '../scene/creatures';
 
 export interface HudCallbacks {
+  onChooseStarter: (id: PlaceableItemId) => void;
   onFeed: () => void;
   onRipple: () => void;
   onPolish: () => void;
-  onBuyItem: (item: CatalogItem) => void;
+  onSelectCatalogItem: (item: CatalogItem) => void;
+  onRotatePlacement: (deltaRad: number) => void;
+  onConfirmPlacement: () => void;
+  onCancelPlacement: () => void;
   onUpgradeVessel: () => void;
   onCycleCamera: () => string;
   onMoodChange: (mood: MoodId) => void;
+  onToggleAging: (enabled: boolean) => void;
+  onToggleHealthDeath: (enabled: boolean) => void;
+  onNewTank: () => void;
   onInkStrength: (val: number) => void;
   onInkWobble: (val: number) => void;
   onPaperGrain: (val: number) => void;
@@ -24,6 +31,9 @@ export interface HudController {
   refreshEcosystem: (eco: EcosystemEngine) => void;
   renderCreatureCard: (snap: CreatureSnapshot | null, isFollowing: boolean) => void;
   renderPlantCard: (snap: PlantSnapshot | null) => void;
+  setStarterVisible: (visible: boolean) => void;
+  setPlacementMode: (active: boolean, itemName?: string) => void;
+  closeGrowDrawer: () => void;
   showToast: (msg: string) => void;
   setCameraLabel: (label: string) => void;
 }
@@ -39,10 +49,41 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
   const growBtn = document.getElementById('btn-grow')!;
   const growDrawer = document.getElementById('grow-drawer')!;
   const growList = document.getElementById('grow-list')!;
+  const actionDock = document.getElementById('action-dock')!;
+  const starterCard = document.getElementById('starter-card')!;
+  const starterOptions = document.getElementById('starter-options')!;
+  const placementBar = document.getElementById('placement-bar')!;
+  const placementName = document.getElementById('placement-name')!;
   const creatureCard = document.getElementById('creature-card')!;
   const followBtn = document.getElementById('btn-follow-creature')!;
   const toastEl = document.getElementById('toast-whisper')!;
   const camLabel = document.getElementById('cam-label')!;
+  const toggleAging = document.getElementById('toggle-aging') as HTMLInputElement;
+  const toggleHealthDeath = document.getElementById('toggle-health-death') as HTMLInputElement;
+
+  // Populate Empty-Tank Starter Choice Cards
+  starterOptions.innerHTML = '';
+  for (const ch of STARTER_CHOICES) {
+    const btn = document.createElement('button');
+    btn.className = 'starter-option';
+    btn.innerHTML = `
+      <div class="starter-opt-head">
+        <span class="grow-swatch" style="background:${ch.color}"></span>
+        <span>${ch.title}</span>
+      </div>
+      <span class="starter-latin">${ch.latin}</span>
+      <span class="starter-blurb">${ch.blurb}</span>
+      <span class="starter-badge">${ch.badge}</span>
+    `;
+    btn.addEventListener('click', () => cb.onChooseStarter(ch.id));
+    starterOptions.append(btn);
+  }
+
+  // Placement controls
+  document.getElementById('btn-rot-left')?.addEventListener('click', () => cb.onRotatePlacement(-Math.PI / 6));
+  document.getElementById('btn-rot-right')?.addEventListener('click', () => cb.onRotatePlacement(Math.PI / 6));
+  document.getElementById('btn-place-confirm')?.addEventListener('click', () => cb.onConfirmPlacement());
+  document.getElementById('btn-place-cancel')?.addEventListener('click', () => cb.onCancelPlacement());
 
   // Popover toggles
   ecoPill.addEventListener('click', () => {
@@ -60,9 +101,23 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
     if (!hidden) renderGrowList();
   });
 
-  document.getElementById('btn-close-grow')?.addEventListener('click', () => {
+  function closeGrowDrawer() {
     growDrawer.classList.add('hidden');
     growBtn.classList.remove('active');
+  }
+
+  document.getElementById('btn-close-grow')?.addEventListener('click', closeGrowDrawer);
+
+  // Lifecycle rule toggles
+  toggleAging.checked = eco.state.settings.agingEnabled;
+  toggleHealthDeath.checked = eco.state.settings.healthDeathEnabled;
+  toggleAging.addEventListener('change', () => cb.onToggleAging(toggleAging.checked));
+  toggleHealthDeath.addEventListener('change', () => cb.onToggleHealthDeath(toggleHealthDeath.checked));
+
+  document.getElementById('btn-new-tank')?.addEventListener('click', () => {
+    if (window.confirm('Start a fresh empty Stillwater tank? Your current tank will be cleared.')) {
+      cb.onNewTank();
+    }
   });
 
   // Grow category tabs
@@ -170,10 +225,10 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
         btn.textContent = 'Locked';
         btn.disabled = true;
       } else {
-        btn.textContent = `✦ ${item.cost}`;
+        btn.textContent = item.category === 'fauna' ? `✦ ${item.cost}` : `Place · ✦ ${item.cost}`;
         btn.disabled = !affordable;
         btn.addEventListener('click', () => {
-          cb.onBuyItem(item);
+          cb.onSelectCatalogItem(item);
           renderGrowList();
         });
       }
@@ -189,23 +244,41 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
     if (toastTimer !== null) window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => {
       toastEl.classList.add('hidden');
-    }, 3200);
+    }, 3400);
   }
 
   let lastGrowRefresh = 0;
 
   return {
     showToast,
+    closeGrowDrawer,
     setCameraLabel(label: string) {
       camLabel.textContent = label;
+    },
+    setStarterVisible(visible: boolean) {
+      starterCard.classList.toggle('hidden', !visible);
+      actionDock.classList.toggle('hidden', visible);
+    },
+    setPlacementMode(active: boolean, itemName?: string) {
+      placementBar.classList.toggle('hidden', !active);
+      actionDock.classList.toggle('hidden', active || !eco.state.hasStarted);
+      if (active) {
+        starterCard.classList.add('hidden');
+        closeGrowDrawer();
+        placementName.textContent = `Placing ${itemName ?? 'Item'}`;
+      }
     },
     refreshEcosystem(engine: EcosystemEngine) {
       const s = engine.state;
       (document.getElementById('hud-vitality')!).textContent = `${Math.floor(s.vitality)}`;
       (document.getElementById('hud-rate')!).textContent = `+${s.vitalityRate.toFixed(1)}/s`;
       (document.getElementById('hud-harmony')!).textContent = `${Math.round(s.harmony)}%`;
-      (document.getElementById('hud-vessel')!).textContent = s.tankTier === 2 ? '30L Studio' : '18L Cube';
+      (document.getElementById('hud-day')!).textContent = `Day ${Math.floor(s.dayCount)}`;
       (document.getElementById('eco-bioload')!).textContent = `${s.bioload.toFixed(1)} / ${s.capacity.toFixed(1)} load`;
+      (document.getElementById('eco-generations')!).textContent = `${s.tankTier === 2 ? '30L Studio' : '18L Cube'} · ${s.birthsTotal} born · ${s.passingsTotal} passed`;
+
+      toggleAging.checked = s.settings.agingEnabled;
+      toggleHealthDeath.checked = s.settings.healthDeathEnabled;
 
       const setBar = (barId: string, valId: string, v: number) => {
         const rounded = Math.round(v);
@@ -220,15 +293,14 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       setBar('bar-nutrients', 'val-nutrients', s.nutrients);
 
       const upBox = document.getElementById('vessel-upgrade-box')!;
-      const upBtn = document.getElementById('btn-upgrade-vessel') as HTMLButtonElement;
+      const upBtn = document.getElementById('btn-upgrade-vessel') as HTMLButtonElement | null;
       if (s.tankTier === 2) {
         upBox.innerHTML = `<div class="upgrade-info"><strong>30L Studio Vessel Active</strong><span>Expanded filtration &amp; swimming comfort!</span></div>`;
-      } else {
+      } else if (upBtn) {
         upBtn.disabled = !engine.canUpgradeTank();
         upBtn.classList.toggle('buy', engine.canUpgradeTank());
       }
 
-      // Refresh open Grow drawer affordability smoothly twice a second
       const now = performance.now();
       if (!growDrawer.classList.contains('hidden') && now - lastGrowRefresh > 450) {
         lastGrowRefresh = now;
@@ -251,6 +323,21 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       (document.getElementById('cc-personality')!).textContent = snap.personality;
       (document.getElementById('cc-species')!).textContent = snap.speciesName;
       (document.getElementById('cc-latin')!).textContent = snap.latinName;
+
+      const stageLabel =
+        snap.stage === 'fry'
+          ? snap.speciesId === 'shrimp' || snap.speciesId === 'blueShrimp'
+            ? 'Shrimplet'
+            : snap.speciesId === 'snail'
+              ? 'Baby Snail'
+              : 'Fry'
+          : snap.stage.charAt(0).toUpperCase() + snap.stage.slice(1);
+      const breedTxt =
+        snap.stage === 'adult' && snap.breedReadiness > 5
+          ? ` · Breeding ${snap.breedReadiness}%`
+          : '';
+      (document.getElementById('cc-lifecycle')!).textContent = `Gen ${snap.generation} · ${stageLabel} · Age ${snap.ageDays}/${snap.maxLifespanDays}d${breedTxt}`;
+
       (document.getElementById('cc-note')!).textContent = snap.speciesNote;
       (document.getElementById('cc-activity')!).textContent = `Currently: ${snap.activity}`;
 
@@ -296,6 +383,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       (document.getElementById('cc-personality')!).textContent = snap.role;
       (document.getElementById('cc-species')!).textContent = 'Aquatic Flora';
       (document.getElementById('cc-latin')!).textContent = snap.latinName;
+      (document.getElementById('cc-lifecycle')!).textContent = '';
       (document.getElementById('cc-note')!).textContent = snap.botanicalNote;
       (document.getElementById('cc-activity')!).textContent = `Status: ${snap.activity}`;
 

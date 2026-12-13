@@ -756,6 +756,190 @@ body,
   color: #fbf5ea;
 }
 
+.action-dock.hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 10px);
+}
+
+/* Lifecycle toggle switches & footer inside Style/Rules panel */
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.toggle-row input[type='checkbox'] {
+  accent-color: var(--moss);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.panel-footer {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(43, 33, 25, 0.16);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.mini-btn.danger {
+  color: #963922;
+  border-color: rgba(150, 57, 34, 0.28);
+}
+
+.mini-btn.danger:hover {
+  background: #963922;
+  color: #fffaf0;
+}
+
+.eco-gen-note {
+  font-size: 10.5px;
+  color: var(--ink-soft);
+}
+
+.creature-lifecycle {
+  margin-top: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--moss);
+}
+
+/* Empty Tank Onboarding Card */
+.starter-card {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 560px;
+  max-width: calc(100vw - 24px);
+  padding: 16px 18px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.starter-card.hidden {
+  transform: translate(-50%, 14px) scale(0.98);
+}
+
+.starter-head h2 {
+  margin: 0;
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.starter-head p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.starter-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 9px;
+}
+
+.starter-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 5px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  border: 1.5px solid rgba(43, 33, 25, 0.16);
+  background: rgba(255, 252, 246, 0.78);
+  color: var(--ink);
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.starter-option:hover {
+  transform: translateY(-2px);
+  border-color: var(--ink);
+  background: var(--paper-strong);
+}
+
+.starter-opt-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.starter-latin {
+  font-family: 'Fraunces', Georgia, serif;
+  font-style: italic;
+  font-size: 10.5px;
+  color: var(--ink-soft);
+}
+
+.starter-blurb {
+  font-size: 10.5px;
+  line-height: 1.38;
+  color: var(--ink-soft);
+}
+
+.starter-badge {
+  margin-top: auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 9.8px;
+  font-weight: 600;
+  background: rgba(82, 126, 72, 0.14);
+  color: #35542f;
+}
+
+/* Interactive 3D Placement Bar */
+.placement-bar {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(43, 33, 25, 0.25);
+  background: var(--paper-strong);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--shadow);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.placement-bar.hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 10px);
+}
+
+.placement-title {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .starter-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 body.mood-lamp .brand-badge h1 {
   color: #f6ead6;
   text-shadow: 0 2px 14px rgba(15, 11, 8, 0.85);

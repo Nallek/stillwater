@@ -1,14 +1,20 @@
 import * as THREE from 'three';
-import { DecorItemId, PlantItemId } from '../game/catalog';
+import { DecorItemId, PlaceableItemId, PlantItemId } from '../game/catalog';
 import { AquascapeRig } from './aquascape';
 import { WATER_Y, sandHeightAt } from './constants';
-import { createMossTexture } from './textures';
+import { createDriftwoodTexture, createMossTexture, createStoneTexture } from './textures';
 import { WaterRig, enhanceUnderwaterMaterial, waterWaveOffset } from './water';
 
 export interface DecorRig {
   group: THREE.Group;
-  placePlant: (id: PlantItemId, index: number) => THREE.Vector3 | null;
-  placeDecor: (id: DecorItemId, index: number) => THREE.Vector3 | null;
+  placeItemAt: (
+    id: PlaceableItemId,
+    x: number,
+    z: number,
+    rotY: number,
+    animatePopIn?: boolean
+  ) => THREE.Vector3 | null;
+  createGhostPreview: (id: PlaceableItemId) => THREE.Group;
   update: (time: number) => void;
 }
 
@@ -1451,67 +1457,39 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   });
   enhanceUnderwaterMaterial(quartzRiverMat, waterRig.causticUniforms, 0.86);
 
+  const woodTex = createDriftwoodTexture();
+  const stoneTex = createStoneTexture();
+
+  const driftwoodMat = new THREE.MeshStandardMaterial({
+    map: woodTex,
+    color: '#ab7446',
+    roughness: 0.81,
+    metalness: 0.02,
+  });
+  enhanceUnderwaterMaterial(driftwoodMat, waterRig.causticUniforms, 0.78);
+
+  const riverStoneMat = new THREE.MeshStandardMaterial({
+    map: stoneTex,
+    color: '#a29b8e',
+    roughness: 0.74,
+    metalness: 0.02,
+  });
+  enhanceUnderwaterMaterial(riverStoneMat, waterRig.causticUniforms, 0.9);
+
+  const anubiasMat = new THREE.MeshStandardMaterial({
+    color: '#346e38',
+    roughness: 0.36,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+  enhanceUnderwaterMaterial(anubiasMat, waterRig.causticUniforms, 0.58);
+
   // Shared reusable thick terracotta & amphora geometries
   const thickTerracottaGeo = createThickTerracottaTunnelGeo(0.172, 0.032, 0.34);
   const thickAmphoraGeo = createThickAmphoraGeo();
   const tinySprigGeo = createOvateLeafGeo(0.026, 0.011, 0.004, 0.002);
 
-  // Curated natural placement slots so every addition composes like a master aquascape!
-  const PLANT_SLOTS: Record<PlantItemId, Array<[number, number]>> = {
-    mossCushion: [
-      [-0.28, 0.04],
-      [0.14, -0.02],
-      [0.48, 0.08],
-      [-0.56, -0.14],
-    ],
-    vallisneria: [
-      [-0.42, -0.86],
-      [0.36, -0.84],
-      [0.92, -0.35],
-      [-0.92, -0.38],
-    ],
-    javaFern: [
-      [-0.18, -0.72],
-      [0.54, -0.58],
-      [-0.74, 0.02],
-      [0.74, -0.02],
-    ],
-    ludwigia: [
-      [-0.64, -0.62],
-      [0.64, -0.66],
-      [-0.22, -0.82],
-      [0.26, -0.78],
-    ],
-    frogbit: [
-      [-0.24, -0.42],
-      [0.32, -0.45],
-      [0.02, -0.68],
-    ],
-  };
-
-  const DECOR_SLOTS: Record<DecorItemId, Array<[number, number, number]>> = {
-    // [x, z, rotY]
-    terracottaHide: [
-      [0.52, 0.66, -0.55],
-      [-0.56, 0.74, 0.65],
-    ],
-    lavaRock: [
-      [-0.82, -0.52, 0.4],
-      [0.82, -0.42, -0.7],
-      [0.08, -0.46, 1.2],
-    ],
-    almondLeaf: [
-      [-0.08, 0.56, 0.35],
-      [0.42, 0.14, -0.8],
-      [-0.36, 0.24, 1.15],
-    ],
-    amphora: [[0.14, 0.54, -0.45]],
-    quartzPebbles: [
-      [0.02, 0.84, 0.2],
-      [-0.62, 0.82, -0.5],
-      [0.78, 0.64, 0.9],
-    ],
-  };
+  let placementSerial = 0;
 
   const plantHitMat = new THREE.MeshBasicMaterial({ visible: false });
   function addAddedPlantHit(plantSpeciesId: string, x: number, y: number, z: number, radius: number) {
@@ -1523,22 +1501,30 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     aquascape.plantPickables.push(hit);
   }
 
-  function registerPopIn(obj: THREE.Object3D, targetScale = 1.0) {
+  function registerPopIn(obj: THREE.Object3D, targetScale = 1.0, animate = true) {
+    if (!animate) {
+      obj.scale.setScalar(targetScale);
+      return;
+    }
     obj.scale.setScalar(0.01);
     popIns.push({ obj, targetScale, progress: 0 });
   }
 
-  function placePlant(id: PlantItemId, index: number): THREE.Vector3 | null {
-    const slots = PLANT_SLOTS[id];
-    if (!slots || slots.length === 0) return null;
-    const [x, z] = slots[index % slots.length];
+  function placePlant(
+    id: PlantItemId,
+    x: number,
+    z: number,
+    rotY: number,
+    index: number,
+    animatePopIn = true
+  ): THREE.Vector3 | null {
     const sy = sandHeightAt(x, z);
 
     if (id === 'mossCushion') {
-      // Multi-tiered velvety moss mound (deep shaded base + plush mid + sunlit lime crown + sprigs)
       const container = new THREE.Group();
-      const py = sy + 0.08;
+      const py = sy + 0.035;
       container.position.set(x, py, z);
+      container.rotation.y = rotY;
 
       // Deep shaded anchor cushions
       for (let k = 0; k < 3; k++) {
@@ -1593,8 +1579,8 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       }
 
       group.add(container);
-      registerPopIn(container, 1);
-      aquascape.shrimpPerches.push(new THREE.Vector3(x, py + 0.06, z));
+      registerPopIn(container, 1, animatePopIn);
+      aquascape.shrimpPerches.push(new THREE.Vector3(x, py + 0.052, z));
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, py + 0.09, z));
       aquascape.habitat.mossPatchCount += 1;
       addAddedPlantHit('moss', x, py + 0.03, z, 0.16);
@@ -1605,6 +1591,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       // Veined Vallisneria ribbon cluster with basal rosette crown & creeping stolon runner
       const cluster = new THREE.Group();
       cluster.position.set(x, sy - 0.02, z);
+      cluster.rotation.y = rotY;
 
       // Compact basal crown sheath nestled in sand
       const crown = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), crownMat);
@@ -1682,7 +1669,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       }
 
       group.add(cluster);
-      registerPopIn(cluster, 1);
+      registerPopIn(cluster, 1, animatePopIn);
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, Math.min(WATER_Y - 0.2, sy + 1.05), z));
       aquascape.habitat.plantClusterCount += 1;
       addAddedPlantHit('vallisneria', x, sy + 0.62, z, 0.24);
@@ -1693,7 +1680,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       // Sculpted Java Fern with creeping knotty basal rhizome, holdfast rootlets & veined ruffled fronds
       const fern = new THREE.Group();
       fern.position.set(x, sy - 0.01, z);
-      fern.rotation.y = index * 1.1;
+      fern.rotation.y = rotY;
 
       // Creeping horizontal basal rhizome
       const rhizomeCurve = new THREE.CatmullRomCurve3([
@@ -1781,11 +1768,63 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       }
 
       group.add(fern);
-      registerPopIn(fern, 1);
+      registerPopIn(fern, 1, animatePopIn);
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, sy + 0.65, z));
       aquascape.habitat.plantClusterCount += 1;
       addAddedPlantHit('javaFern', x, sy + 0.36, z, 0.24);
       return fern.position.clone();
+    }
+
+    if (id === 'anubias') {
+      // Sculpted Anubias barteri var. nana: dark creeping rhizome + curved petioles + glossy heart leaves!
+      const tuft = new THREE.Group();
+      tuft.position.set(x, sy, z);
+      tuft.rotation.y = rotY;
+
+      const rzCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.08, 0.022, 0.014),
+        new THREE.Vector3(0.0, 0.03, -0.008),
+        new THREE.Vector3(0.075, 0.024, 0.01),
+      ]);
+      const rzMesh = new THREE.Mesh(new THREE.TubeGeometry(rzCurve, 10, 0.018, 7, false), rhizomeMat);
+      rzMesh.receiveShadow = true;
+      tuft.add(rzMesh);
+
+      const leafGeo = createOvateLeafGeo(0.155, 0.118, 0.028, -0.014);
+      for (let l = 0; l < 7; l++) {
+        const ang = (l / 7) * Math.PI * 2 + 0.3;
+        const isYoung = l >= 5;
+        const anchor = rzCurve.getPointAt(0.15 + (l / 6) * 0.7);
+        const pivot = new THREE.Group();
+        pivot.position.copy(anchor);
+        pivot.rotation.y = ang;
+
+        const sh = isYoung ? 0.11 : 0.145 + (l % 2) * 0.025;
+        const so = isYoung ? 0.04 : 0.078;
+        const pCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(0, sh * 0.6, so * 0.4),
+          new THREE.Vector3(0, sh, so),
+        ]);
+        pivot.add(new THREE.Mesh(new THREE.TubeGeometry(pCurve, 6, 0.0065, 5, false), petioleMat));
+
+        const lf = new THREE.Mesh(leafGeo, anubiasMat);
+        lf.scale.setScalar(isYoung ? 0.8 : 1.0);
+        lf.position.set(0, sh, so);
+        lf.rotation.x = 1.08;
+        lf.castShadow = true;
+        pivot.add(lf);
+
+        tuft.add(pivot);
+        sways.push({ obj: pivot, baseX: 0, baseZ: 0, amp: 0.022, speed: 0.85 + l * 0.08, phase: x * 4 + l });
+      }
+
+      group.add(tuft);
+      registerPopIn(tuft, 1, animatePopIn);
+      aquascape.plantPearlPoints.push(new THREE.Vector3(x, sy + 0.24, z));
+      aquascape.habitat.plantClusterCount += 1;
+      addAddedPlantHit('anubias', x, sy + 0.16, z, 0.2);
+      return tuft.position.clone();
     }
 
     if (id === 'ludwigia') {
@@ -1793,6 +1832,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       // transitioning smoothly from olive-bronze lower foliage to glowing sunlit rosy-crimson crowns!
       const stemGroup = new THREE.Group();
       stemGroup.position.set(x, sy - 0.02, z);
+      stemGroup.rotation.y = rotY;
 
       const stemSpecs = [
         { ox: 0.0, oz: -0.015, h: 1.14, leanX: 0.04, leanZ: 0.025, tiers: 8 },
@@ -1890,7 +1930,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       });
 
       group.add(stemGroup);
-      registerPopIn(stemGroup, 1);
+      registerPopIn(stemGroup, 1, animatePopIn);
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, sy + 0.95, z));
       aquascape.habitat.plantClusterCount += 1;
       addAddedPlantHit('ludwigia', x, sy + 0.52, z, 0.25);
@@ -1898,10 +1938,14 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     }
 
     if (id === 'frogbit') {
-      // Sculpted veined Frogbit floating rosettes with cupped heart-notched pads & feathery trailing roots
+      // Sculpted veined Frogbit floating rosettes rotated smoothly around (x, z) by rotY!
+      const cosR = Math.cos(rotY);
+      const sinR = Math.sin(rotY);
       for (let k = 0; k < 3; k++) {
-        const ox = (k - 1) * 0.145;
-        const oz = (k % 2 - 0.5) * 0.125;
+        const lx = (k - 1) * 0.145;
+        const lz = (k % 2 - 0.5) * 0.125;
+        const ox = lx * cosR - lz * sinR;
+        const oz = lx * sinR + lz * cosR;
         const pg = new THREE.Group();
         const padScale = 1.0 - k * 0.13;
 
@@ -1981,7 +2025,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
         pg.position.set(x + ox, WATER_Y + 0.007, z + oz);
         group.add(pg);
-        registerPopIn(pg, 1);
+        registerPopIn(pg, 1, animatePopIn);
         floats.push({ obj: pg, bx: x + ox, bz: z + oz, phase: index * 2.1 + k * 1.3 });
       }
       aquascape.habitat.plantClusterCount += 1;
@@ -1992,11 +2036,140 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     return null;
   }
 
-  function placeDecor(id: DecorItemId, index: number): THREE.Vector3 | null {
-    const slots = DECOR_SLOTS[id];
-    if (!slots || slots.length === 0) return null;
-    const [x, z, rotY] = slots[index % slots.length];
+  function placeDecor(
+    id: DecorItemId,
+    x: number,
+    z: number,
+    rotY: number,
+    index: number,
+    animatePopIn = true
+  ): THREE.Vector3 | null {
     const sy = sandHeightAt(x, z);
+
+    if (id === 'driftwood') {
+      // Sculptural gnarled chestnut spiderwood arch with curved roots, rising sunlit spire,
+      // nestled 3-tone Java Moss cushions, rotated capsule colliders & shrimp perches!
+      const woodGroup = new THREE.Group();
+      woodGroup.position.set(x, sy - 0.02, z);
+      woodGroup.rotation.y = rotY;
+
+      const archCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.46, -0.02, 0.1),
+        new THREE.Vector3(-0.24, 0.34, 0.02),
+        new THREE.Vector3(0.02, 0.44, -0.04),
+        new THREE.Vector3(0.28, 0.34, 0.04),
+        new THREE.Vector3(0.48, 0.02, 0.16),
+      ]);
+      const spireCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.22, 0.34, 0.01),
+        new THREE.Vector3(-0.32, 0.66, -0.1),
+        new THREE.Vector3(-0.26, 0.96, -0.15),
+      ]);
+      const twigCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.14, 0.4, -0.02),
+        new THREE.Vector3(0.32, 0.56, -0.12),
+        new THREE.Vector3(0.46, 0.65, -0.16),
+      ]);
+      const rootCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.08, 0.41, -0.02),
+        new THREE.Vector3(-0.16, 0.22, 0.2),
+        new THREE.Vector3(-0.22, -0.02, 0.32),
+      ]);
+
+      const branches = [
+        { curve: archCurve, r: 0.095, segs: 26, steps: 6 },
+        { curve: spireCurve, r: 0.068, segs: 16, steps: 4 },
+        { curve: twigCurve, r: 0.042, segs: 12, steps: 3 },
+        { curve: rootCurve, r: 0.048, segs: 12, steps: 3 },
+      ];
+
+      for (const b of branches) {
+        const mesh = new THREE.Mesh(new THREE.TubeGeometry(b.curve, b.segs, b.r, 10, false), driftwoodMat);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        woodGroup.add(mesh);
+      }
+
+      // Lush 3-tone Java Moss cushions nestled along the sunlit upper arch & spire
+      const localMossSpots = [
+        { pt: archCurve.getPointAt(0.32), r: 0.072 },
+        { pt: archCurve.getPointAt(0.5), r: 0.082 },
+        { pt: archCurve.getPointAt(0.68), r: 0.068 },
+        { pt: spireCurve.getPointAt(0.55), r: 0.056 },
+        { pt: twigCurve.getPointAt(0.55), r: 0.045 },
+      ];
+
+      const rotMat = new THREE.Matrix4().makeRotationY(rotY);
+      const offsetVec = new THREE.Vector3(x, sy - 0.02, z);
+      const toWorld = (localPt: THREE.Vector3) => localPt.clone().applyMatrix4(rotMat).add(offsetVec);
+
+      localMossSpots.forEach((ms, mi) => {
+        const base = new THREE.Mesh(createMossPuffGeo(ms.r, index * 31 + mi), mossMat);
+        base.position.set(ms.pt.x, ms.pt.y + ms.r * 0.72, ms.pt.z);
+        base.receiveShadow = true;
+        woodGroup.add(base);
+
+        const crown = new THREE.Mesh(createMossPuffGeo(ms.r * 0.62, index * 37 + mi + 4), mossBrightMat);
+        crown.position.set(ms.pt.x, ms.pt.y + ms.r * 1.05, ms.pt.z);
+        crown.userData.skipOutline = true;
+        woodGroup.add(crown);
+
+        const wp = toWorld(new THREE.Vector3(ms.pt.x, ms.pt.y + ms.r * 1.28, ms.pt.z));
+        aquascape.shrimpPerches.push(wp);
+        if (mi % 2 === 0) aquascape.plantPearlPoints.push(wp.clone().add(new THREE.Vector3(0, 0.02, 0)));
+        addAddedPlantHit('moss', wp.x, wp.y - 0.03, wp.z, 0.13);
+      });
+
+      // Register exact world-space rotated capsule colliders so fish & shrimp respect every branch!
+      for (const b of branches) {
+        let prev = toWorld(b.curve.getPointAt(0));
+        for (let step = 1; step <= b.steps; step++) {
+          const next = toWorld(b.curve.getPointAt(step / b.steps));
+          aquascape.colliders.capsules.push({ a: prev, b: next, radius: b.r + 0.028 });
+          prev = next;
+        }
+      }
+
+      group.add(woodGroup);
+      registerPopIn(woodGroup, 1, animatePopIn);
+      aquascape.habitat.driftwoodCount += 1;
+      aquascape.habitat.mossPatchCount += 2;
+      return woodGroup.position.clone();
+    }
+
+    if (id === 'riverStone') {
+      const stoneGroup = new THREE.Group();
+      stoneGroup.position.set(x, sy + 0.04, z);
+      stoneGroup.rotation.y = rotY;
+
+      const mainStone = new THREE.Mesh(createQuartzPebbleGeo(0.21, 0.145, 0.175, index * 23 + 4), riverStoneMat);
+      mainStone.castShadow = true;
+      mainStone.receiveShadow = true;
+      stoneGroup.add(mainStone);
+
+      // Pair of nestled companion river pebbles around its base
+      const p1 = new THREE.Mesh(createQuartzPebbleGeo(0.085, 0.055, 0.072, index * 17 + 9), riverStoneMat);
+      p1.position.set(0.17, -0.025, 0.09);
+      p1.receiveShadow = true;
+      stoneGroup.add(p1);
+
+      const p2 = new THREE.Mesh(createQuartzPebbleGeo(0.062, 0.04, 0.055, index * 19 + 13), riverStoneMat);
+      p2.position.set(-0.15, -0.03, -0.08);
+      p2.receiveShadow = true;
+      stoneGroup.add(p2);
+
+      group.add(stoneGroup);
+      registerPopIn(stoneGroup, 1, animatePopIn);
+
+      aquascape.colliders.spheres.push({
+        center: new THREE.Vector3(x, sy + 0.05, z),
+        radius: 0.21,
+      });
+      aquascape.stonePerches.push(new THREE.Vector3(x, sy + 0.17, z));
+      aquascape.shrimpPerches.push(new THREE.Vector3(x, sy + 0.18, z));
+      aquascape.habitat.stoneCount += 1;
+      return stoneGroup.position.clone();
+    }
 
     if (id === 'terracottaHide') {
       // True thick-walled hollow curved clay tunnel with beveled rims, dark cozy interior shadow,
@@ -2306,7 +2479,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       cluster.add(pebbleMoss);
 
       group.add(cluster);
-      registerPopIn(cluster, 1);
+      registerPopIn(cluster, 1, animatePopIn);
       aquascape.colliders.spheres.push({
         center: new THREE.Vector3(x, sy + 0.05, z),
         radius: 0.13,
@@ -2318,10 +2491,180 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     return null;
   }
 
+  const PLANT_IDS = new Set<string>([
+    'mossCushion',
+    'vallisneria',
+    'javaFern',
+    'anubias',
+    'ludwigia',
+    'frogbit',
+  ]);
+
+  function placeItemAt(
+    id: PlaceableItemId,
+    x: number,
+    z: number,
+    rotY: number,
+    animatePopIn = true
+  ): THREE.Vector3 | null {
+    const idx = placementSerial++;
+    if (PLANT_IDS.has(id)) {
+      return placePlant(id as PlantItemId, x, z, rotY, idx, animatePopIn);
+    }
+    return placeDecor(id as DecorItemId, x, z, rotY, idx, animatePopIn);
+  }
+
+  /**
+   * Builds a crisp glowing translucent 3D Placement Ghost with a ground footprint ring
+   * and a clear forward facing arrow so rotating & positioning feels effortless!
+   */
+  function createGhostPreview(id: PlaceableItemId): THREE.Group {
+    const ghost = new THREE.Group();
+
+    const ghostMat = new THREE.MeshStandardMaterial({
+      color: '#e8f5d8',
+      emissive: new THREE.Color('#77b86a'),
+      emissiveIntensity: 0.42,
+      roughness: 0.4,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#fff4c4',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    let radius = 0.2;
+    let body: THREE.Object3D;
+
+    if (id === 'driftwood') {
+      radius = 0.44;
+      const g = new THREE.Group();
+      const arch = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.46, 0.02, 0.1),
+        new THREE.Vector3(-0.24, 0.34, 0.02),
+        new THREE.Vector3(0.02, 0.44, -0.04),
+        new THREE.Vector3(0.28, 0.34, 0.04),
+        new THREE.Vector3(0.48, 0.02, 0.16),
+      ]);
+      const spire = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.22, 0.34, 0.01),
+        new THREE.Vector3(-0.32, 0.66, -0.1),
+        new THREE.Vector3(-0.26, 0.96, -0.15),
+      ]);
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(arch, 16, 0.09, 8, false), ghostMat));
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(spire, 10, 0.062, 7, false), ghostMat));
+      body = g;
+    } else if (id === 'terracottaHide') {
+      radius = 0.22;
+      body = new THREE.Mesh(thickTerracottaGeo, ghostMat);
+    } else if (id === 'amphora') {
+      radius = 0.2;
+      const jar = new THREE.Mesh(thickAmphoraGeo, ghostMat);
+      jar.position.y = 0.1;
+      jar.rotation.set(0.18, 0, Math.PI * 0.44);
+      body = jar;
+    } else if (id === 'lavaRock') {
+      radius = 0.24;
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 1), ghostMat);
+      rock.scale.set(1.0, 1.35, 0.95);
+      rock.position.y = 0.18;
+      body = rock;
+    } else if (id === 'riverStone' || id === 'quartzPebbles') {
+      radius = 0.2;
+      const st = new THREE.Mesh(new THREE.IcosahedronGeometry(0.18, 2), ghostMat);
+      st.scale.set(1.15, 0.68, 0.95);
+      st.position.y = 0.08;
+      body = st;
+    } else if (id === 'almondLeaf') {
+      radius = 0.22;
+      const lf = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.42), ghostMat);
+      lf.rotation.x = -Math.PI * 0.5;
+      lf.position.y = 0.03;
+      body = lf;
+    } else if (id === 'vallisneria' || id === 'ludwigia') {
+      radius = 0.18;
+      const g = new THREE.Group();
+      for (let i = 0; i < 4; i++) {
+        const blade = new THREE.Mesh(createVallisneriaBladeGeo(0.95, 0.085, 0.15, 0.3), ghostMat);
+        blade.rotation.y = (i / 4) * Math.PI * 2;
+        g.add(blade);
+      }
+      body = g;
+    } else if (id === 'javaFern') {
+      radius = 0.2;
+      const g = new THREE.Group();
+      for (let i = 0; i < 4; i++) {
+        const frond = new THREE.Mesh(createJavaFernBladeGeo(0.66, 0.12, 0.14, i), ghostMat);
+        frond.rotation.y = (i / 4) * Math.PI * 2;
+        g.add(frond);
+      }
+      body = g;
+    } else if (id === 'anubias') {
+      radius = 0.18;
+      const g = new THREE.Group();
+      for (let i = 0; i < 5; i++) {
+        const lf = new THREE.Mesh(createOvateLeafGeo(0.16, 0.11, 0.03), ghostMat);
+        lf.position.y = 0.14;
+        lf.rotation.set(1.05, (i / 5) * Math.PI * 2, 0);
+        g.add(lf);
+      }
+      body = g;
+    } else if (id === 'frogbit') {
+      radius = 0.22;
+      const g = new THREE.Group();
+      for (let k = 0; k < 3; k++) {
+        const pad = new THREE.Mesh(createFrogbitPadGeo(0.1), ghostMat);
+        pad.position.set((k - 1) * 0.14, 0.01, (k % 2 - 0.5) * 0.11);
+        g.add(pad);
+      }
+      body = g;
+    } else {
+      // mossCushion
+      radius = 0.16;
+      const mound = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), ghostMat);
+      mound.scale.set(1.25, 0.55, 1.15);
+      mound.position.y = 0.05;
+      body = mound;
+    }
+
+    body.traverse((obj) => {
+      obj.userData.skipOutline = true;
+    });
+    ghost.add(body);
+
+    // Crisp glowing ground footprint ring + forward orientation arrow
+    const ring = new THREE.Mesh(new THREE.RingGeometry(radius - 0.018, radius, 32), ringMat);
+    ring.rotation.x = -Math.PI * 0.5;
+    ring.position.y = 0.016;
+    ring.userData.skipOutline = true;
+    ghost.add(ring);
+
+    const arrowShape = new THREE.Shape();
+    arrowShape.moveTo(0, radius + 0.09);
+    arrowShape.lineTo(-0.042, radius + 0.015);
+    arrowShape.lineTo(0.042, radius + 0.015);
+    arrowShape.closePath();
+    const arrowGeo = new THREE.ShapeGeometry(arrowShape);
+    arrowGeo.rotateX(-Math.PI * 0.5);
+    const arrow = new THREE.Mesh(arrowGeo, ringMat);
+    arrow.position.y = 0.018;
+    arrow.userData.skipOutline = true;
+    ghost.add(arrow);
+
+    return ghost;
+  }
+
   return {
     group,
-    placePlant,
-    placeDecor,
+    placeItemAt,
+    createGhostPreview,
     update(time: number) {
       for (const sw of sways) {
         sw.obj.rotation.x = sw.baseX + Math.sin(time * sw.speed + sw.phase) * sw.amp;

@@ -1,12 +1,47 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FaunaItemId } from '../game/catalog';
-import { EcosystemState } from '../game/ecosystem';
+import { EcosystemState, SECONDS_PER_TANK_DAY } from '../game/ecosystem';
 import { AquascapeRig, TankColliders } from './aquascape';
 import { INNER_HALF_D, INNER_HALF_W, WATER_Y, sandHeightAt } from './constants';
 import { WaterRig, waterWaveOffset } from './water';
 
 export type SpeciesId = FaunaItemId;
+export type LifeStage = 'fry' | 'juvenile' | 'adult' | 'elder';
+
+export interface SavedCreatureRecord {
+  speciesId: SpeciesId;
+  name: string;
+  personality: string;
+  favoriteThing: string;
+  generation: number;
+  ageDays: number;
+  maxLifespanDays: number;
+  health: number;
+  happiness: number;
+  satiety: number;
+  breedReadiness: number;
+}
+
+export interface LifecycleCallbacks {
+  onBirth?: (evt: {
+    parentName: string;
+    babyId: string;
+    babyName: string;
+    speciesId: SpeciesId;
+    speciesName: string;
+    generation: number;
+  }) => void;
+  onPassed?: (evt: {
+    id: string;
+    name: string;
+    speciesId: SpeciesId;
+    speciesName: string;
+    generation: number;
+    ageDays: number;
+    reason: 'age' | 'health';
+  }) => void;
+}
 
 export interface PreferenceCheck {
   label: string;
@@ -25,6 +60,11 @@ export interface CreatureSnapshot {
   personality: string;
   favoriteThing: string;
   activity: string;
+  stage: LifeStage;
+  generation: number;
+  ageDays: number;
+  maxLifespanDays: number;
+  breedReadiness: number;
   health: number;
   happiness: number;
   satiety: number;
@@ -33,7 +73,12 @@ export interface CreatureSnapshot {
 
 export interface CreaturesRig {
   group: THREE.Group;
-  addCreature: (species: FaunaItemId) => { id: string; name: string };
+  addCreature: (
+    species: FaunaItemId,
+    opts?: Partial<SavedCreatureRecord> & { spawnNear?: THREE.Vector3 }
+  ) => { id: string; name: string };
+  exportCreatures: () => SavedCreatureRecord[];
+  getFaunaCounts: () => Record<FaunaItemId, number>;
   dropFood: (x?: number, z?: number, count?: number) => void;
   spawnBubbleBurst: (x: number, y: number, z: number, count?: number) => void;
   notifyWaterAeration: () => void;
@@ -141,11 +186,39 @@ interface IndividualMeta {
   speciesId: SpeciesId;
   personality: string;
   favoriteThing: string;
+  generation: number;
+  ageDays: number;
+  maxLifespanDays: number;
+  breedReadiness: number;
+  baseScale: number;
   health: number;
   happiness: number;
   satiety: number;
   activity: string;
   hitMesh: THREE.Mesh;
+}
+
+function getLifeStage(ageDays: number, maxLifespan: number): LifeStage {
+  if (ageDays < 4) return 'fry';
+  if (ageDays < 10) return 'juvenile';
+  if (ageDays >= maxLifespan * 0.78) return 'elder';
+  return 'adult';
+}
+
+function getGrowthScale(ageDays: number, baseScale: number): number {
+  if (ageDays < 4) {
+    return baseScale * THREE.MathUtils.lerp(0.52, 0.72, ageDays / 4);
+  }
+  if (ageDays < 10) {
+    return baseScale * THREE.MathUtils.lerp(0.72, 1.0, (ageDays - 4) / 6);
+  }
+  return baseScale;
+}
+
+function randomLifespanDays(species: SpeciesId): number {
+  if (species === 'shrimp' || species === 'blueShrimp') return 32 + Math.random() * 12;
+  if (species === 'snail') return 36 + Math.random() * 14;
+  return 56 + Math.random() * 18;
 }
 
 interface FishAgent extends IndividualMeta {
@@ -1789,7 +1862,11 @@ function buildSnailMesh(scale: number, creatureId: string) {
 // ---------------------------------------------------------------------------
 // Main Dynamic Creature Manager
 // ---------------------------------------------------------------------------
-export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): CreaturesRig {
+export function createCreatures(
+  aquascape: AquascapeRig,
+  waterRig: WaterRig,
+  lifecycleCb: LifecycleCallbacks = {}
+): CreaturesRig {
   const group = new THREE.Group();
   const colliders = aquascape.colliders;
   const pickables: THREE.Object3D[] = [];
@@ -1805,6 +1882,20 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
     blueShrimp: 0,
     snail: 0,
   };
+
+  function removePickable(hitMesh: THREE.Mesh) {
+    const idx = pickables.indexOf(hitMesh);
+    if (idx !== -1) pickables.splice(idx, 1);
+  }
+
+  // Fallback sandbed perches when a shrimp enters a tank that has no driftwood/moss yet
+  function fallbackSandPerch(idx: number): THREE.Vector3 {
+    const ang = idx * 1.9 + 0.4;
+    const rad = 0.25 + (idx % 3) * 0.22;
+    const sx = Math.cos(ang) * rad;
+    const sz = Math.sin(ang) * rad;
+    return new THREE.Vector3(sx, sandHeightAt(sx, sz) + 0.014, sz);
+  }
 
   // Selection halo ring
   const selectionRing = new THREE.Mesh(
@@ -1837,39 +1928,64 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
     };
   }
 
-  function addCreature(species: FaunaItemId): { id: string; name: string } {
+  function addCreature(
+    species: FaunaItemId,
+    opts?: Partial<SavedCreatureRecord> & { spawnNear?: THREE.Vector3 }
+  ): { id: string; name: string } {
     const identity = nextIdentity(species);
+    const name = opts?.name ?? identity.name;
+    const personality = opts?.personality ?? identity.personality;
+    const favoriteThing = opts?.favoriteThing ?? identity.favoriteThing;
+    const generation = opts?.generation ?? 1;
+    const ageDays = opts?.ageDays ?? 11; // Adopted individuals arrive as young adults; bred babies start at 0!
+    const maxLifespanDays = opts?.maxLifespanDays ?? randomLifespanDays(species);
+    const health = opts?.health ?? 94;
+    const happiness = opts?.happiness ?? 84;
+    const satiety = opts?.satiety ?? 74;
+    const breedReadiness = opts?.breedReadiness ?? 0;
 
     if (species === 'rasbora' || species === 'danio') {
       const idx = fishes.length;
       const hueShift = ((idx % 5) - 2) * 0.012;
-      const sizeScale = (species === 'danio' ? 0.94 : 0.9) + (idx % 3) * 0.07;
-      const built = buildFishMesh(species, hueShift, sizeScale, identity.id);
+      const baseScale = (species === 'danio' ? 0.94 : 0.9) + (idx % 3) * 0.07;
+      const built = buildFishMesh(species, hueShift, getGrowthScale(ageDays, baseScale), identity.id);
       pickables.push(built.hitMesh);
 
-      const startPos = new THREE.Vector3(
-        (Math.random() - 0.5) * 0.9,
-        species === 'danio' ? 1.54 : 1.24 + (idx % 3) * 0.12,
-        (Math.random() - 0.5) * 0.85
-      );
+      const startPos = opts?.spawnNear
+        ? opts.spawnNear.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.16, 0.06, (Math.random() - 0.5) * 0.16))
+        : new THREE.Vector3(
+            (Math.random() - 0.5) * 0.9,
+            species === 'danio' ? 1.54 : 1.24 + (idx % 3) * 0.12,
+            (Math.random() - 0.5) * 0.85
+          );
       resolveHardscapeCollision(startPos, null, 0.115, colliders, true);
       built.root.position.copy(startPos);
       group.add(built.root);
 
       fishes.push({
         id: identity.id,
-        name: identity.name,
+        name,
         speciesId: species,
-        personality: identity.personality,
-        favoriteThing: identity.favoriteThing,
-        health: 94,
-        happiness: 84,
-        satiety: 72,
-        activity: species === 'danio' ? 'Gliding beneath the sunlit surface' : 'Schooling calmly in mid-water',
+        personality,
+        favoriteThing,
+        generation,
+        ageDays,
+        maxLifespanDays,
+        breedReadiness,
+        baseScale,
+        health,
+        happiness,
+        satiety,
+        activity:
+          ageDays < 4
+            ? 'Exploring the tank as tiny fry!'
+            : species === 'danio'
+              ? 'Gliding beneath the sunlit surface'
+              : 'Schooling calmly in mid-water',
         ...built,
         pos: startPos,
         vel: new THREE.Vector3(Math.cos(idx * 2.1) * 0.2, 0, Math.sin(idx * 2.1) * 0.2),
-        radius: 0.11 * sizeScale,
+        radius: 0.11 * baseScale,
         phase: idx * 1.43,
         swimPhase: idx * 1.9,
         speedScale: (species === 'danio' ? 0.96 : 0.84) + (idx % 4) * 0.06,
@@ -1877,43 +1993,55 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
         nearbyFriends: fishes.length,
       });
       spawnBubbleBurst(startPos.x, startPos.y, startPos.z, 4);
-      return { id: identity.id, name: identity.name };
+      return { id: identity.id, name };
     }
 
     if (species === 'shrimp' || species === 'blueShrimp') {
       const idx = shrimps.length;
       const perches = aquascape.shrimpPerches;
-      const occupied = new Set(shrimps.map((s) => s.currentPerch));
-      let perchIdx = idx % Math.max(1, perches.length);
-      for (let p = 0; p < perches.length; p++) {
-        if (!occupied.has(p)) {
-          perchIdx = p;
-          break;
-        }
-      }
-      const scale = 0.94 + (idx % 2) * 0.12;
-      const built = buildShrimpMesh(species, scale, identity.id);
-      pickables.push(built.hitMesh);
+      let perchIdx = 0;
+      let p: THREE.Vector3;
 
-      const p = perches[perchIdx].clone();
+      if (perches.length > 0) {
+        const occupied = new Set(shrimps.map((s) => s.currentPerch));
+        perchIdx = idx % perches.length;
+        for (let k = 0; k < perches.length; k++) {
+          if (!occupied.has(k)) {
+            perchIdx = k;
+            break;
+          }
+        }
+        p = opts?.spawnNear ? opts.spawnNear.clone() : perches[perchIdx].clone();
+      } else {
+        p = opts?.spawnNear ? opts.spawnNear.clone() : fallbackSandPerch(idx);
+      }
+
+      const baseScale = 0.94 + (idx % 2) * 0.12;
+      const built = buildShrimpMesh(species, getGrowthScale(ageDays, baseScale), identity.id);
+      pickables.push(built.hitMesh);
       built.root.position.copy(p);
       group.add(built.root);
 
       shrimps.push({
         id: identity.id,
-        name: identity.name,
+        name,
         speciesId: species,
-        personality: identity.personality,
-        favoriteThing: identity.favoriteThing,
-        health: 95,
-        happiness: 88,
-        satiety: 78,
-        activity: 'Grazing velvet driftwood moss',
+        personality,
+        favoriteThing,
+        generation,
+        ageDays,
+        maxLifespanDays,
+        breedReadiness,
+        baseScale,
+        health,
+        happiness,
+        satiety,
+        activity: ageDays < 4 ? 'Tiny shrimplet grazing biofilm!' : 'Grazing velvet moss & biofilm',
         ...built,
         pos: p,
         radius: 0.085,
         currentPerch: perchIdx,
-        targetPerch: (perchIdx + 2) % perches.length,
+        targetPerch: perches.length > 0 ? (perchIdx + 1) % perches.length : 0,
         mode: 'graze',
         timer: 3.2 + idx * 1.6,
         hopProgress: 0,
@@ -1924,27 +2052,33 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
         legPhase: idx * 1.3,
       });
       spawnBubbleBurst(p.x, p.y + 0.08, p.z, 3);
-      return { id: identity.id, name: identity.name };
+      return { id: identity.id, name };
     }
 
     // Snail
     const idx = snails.length;
-    const isGlass = idx % 2 === 1;
-    const built = buildSnailMesh(isGlass ? 0.88 : 1.0, identity.id);
+    const useStone = idx % 2 === 0 && aquascape.stonePerches.length > 0;
+    const baseScale = useStone ? 1.0 : 0.88;
+    const built = buildSnailMesh(getGrowthScale(ageDays, baseScale), identity.id);
     pickables.push(built.hitMesh);
     group.add(built.root);
 
-    if (!isGlass && aquascape.stonePerches.length > 0) {
+    if (useStone) {
       const stoneCenter = aquascape.stonePerches[Math.floor(idx / 2) % aquascape.stonePerches.length].clone();
       snails.push({
         id: identity.id,
-        name: identity.name,
+        name,
         speciesId: 'snail',
-        personality: identity.personality,
-        favoriteThing: identity.favoriteThing,
-        health: 96,
-        happiness: 90,
-        satiety: 84,
+        personality,
+        favoriteThing,
+        generation,
+        ageDays,
+        maxLifespanDays,
+        breedReadiness,
+        baseScale,
+        health,
+        happiness,
+        satiety,
         activity: 'Polishing a sunlit river stone',
         ...built,
         pos: stoneCenter.clone(),
@@ -1958,22 +2092,27 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
       });
     } else {
       const glassZ = INNER_HALF_D - 0.008;
-      const offsetX = idx <= 1 ? 0.42 : -0.35;
-      const initPos = new THREE.Vector3(offsetX, 0.72, glassZ);
+      const offsetX = (idx % 3 - 1) * 0.36 + 0.15;
+      const initPos = new THREE.Vector3(offsetX, 0.72 + (idx % 2) * 0.18, glassZ);
       snails.push({
         id: identity.id,
-        name: identity.name,
+        name,
         speciesId: 'snail',
-        personality: identity.personality,
-        favoriteThing: identity.favoriteThing,
-        health: 95,
-        happiness: 89,
-        satiety: 80,
+        personality,
+        favoriteThing,
+        generation,
+        ageDays,
+        maxLifespanDays,
+        breedReadiness,
+        baseScale,
+        health,
+        happiness,
+        satiety,
         activity: 'Gliding across the inside of the glass',
         ...built,
         pos: initPos,
         radius: 0.07,
-        center: new THREE.Vector3(offsetX, 0.72, glassZ),
+        center: initPos.clone(),
         stoneRadius: 0.16,
         angle: idx * 1.7 + 0.2,
         speed: 0.08,
@@ -1981,10 +2120,10 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
         glassZ,
       });
     }
-    return { id: identity.id, name: identity.name };
+    return { id: identity.id, name };
   }
 
-  // Bubbles, micro-fauna motes, food pellets
+  // Bubbles, micro-fauna motes, food pellets (empty-tank safe!)
   const bubbles: BubbleParticle[] = [];
   const bubbleGeo = new THREE.SphereGeometry(0.02, 10, 8);
   const bubbleMat = new THREE.MeshPhysicalMaterial({
@@ -2001,16 +2140,11 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
   for (let i = 0; i < 38; i++) {
     const mesh = new THREE.Mesh(bubbleGeo, bubbleMat);
     mesh.userData.skipOutline = true;
-    const src = pearlPoints[i % pearlPoints.length];
-    const startY = THREE.MathUtils.lerp(src.y, WATER_Y - 0.06, Math.random());
-    const pos = new THREE.Vector3(
-      src.x + (Math.random() - 0.5) * 0.08,
-      startY,
-      src.z + (Math.random() - 0.5) * 0.08
-    );
+    const pos = new THREE.Vector3(0, 0.8, 0);
     const sc = 0.45 + Math.random() * 0.8;
     mesh.scale.setScalar(sc);
     mesh.position.copy(pos);
+    mesh.visible = false;
     group.add(mesh);
 
     bubbles.push({
@@ -2020,9 +2154,8 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
       wobblePhase: Math.random() * Math.PI * 2,
       wobbleAmp: 0.015 + Math.random() * 0.022,
       scale: sc,
-      active: i < 20,
+      active: false,
     });
-    mesh.visible = i < 20;
   }
 
   const moteCount = 42;
@@ -2121,10 +2254,7 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
     }
   }
 
-  // Spawn cozy starter population (4 Rasboras, 3 Cherry Shrimp, 2 Honey Snails)
-  for (let i = 0; i < 4; i++) addCreature('rasbora');
-  for (let i = 0; i < 3; i++) addCreature('shrimp');
-  for (let i = 0; i < 2; i++) addCreature('snail');
+  // Starts empty on a fresh tank! (Saved creatures are restored by main.ts)
 
   function getIndividualPosition(id: string, out: THREE.Vector3): boolean {
     const f = fishes.find((x) => x.id === id);
@@ -2255,6 +2385,11 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
         personality: fish.personality,
         favoriteThing: fish.favoriteThing,
         activity: fish.activity,
+        stage: getLifeStage(fish.ageDays, fish.maxLifespanDays),
+        generation: fish.generation,
+        ageDays: Math.floor(fish.ageDays),
+        maxLifespanDays: Math.round(fish.maxLifespanDays),
+        breedReadiness: Math.round(fish.breedReadiness),
         health: Math.round(fish.health),
         happiness: Math.round(fish.happiness),
         satiety: Math.round(fish.satiety),
@@ -2267,9 +2402,12 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
       const prof = SPECIES_PROFILES[sh.speciesId];
       const prefs: PreferenceCheck[] = [
         {
-          label: 'Plush Driftwood Moss',
-          status: eco.counts.mossCushion > 0 ? 'thriving' : 'neutral',
-          detail: eco.counts.mossCushion > 0 ? 'Abundant velvet moss pastures!' : 'Add extra Driftwood Moss for grazing',
+          label: 'Java Moss & Driftwood',
+          status: eco.counts.mossCushion + eco.counts.driftwood > 0 ? 'thriving' : 'wants',
+          detail:
+            eco.counts.mossCushion + eco.counts.driftwood > 0
+              ? 'Abundant velvet moss & biofilm pastures!'
+              : 'Place Java Moss or Driftwood for grazing & breeding',
         },
         {
           label: 'Indian Almond Leaf',
@@ -2290,6 +2428,11 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
         personality: sh.personality,
         favoriteThing: sh.favoriteThing,
         activity: sh.activity,
+        stage: getLifeStage(sh.ageDays, sh.maxLifespanDays),
+        generation: sh.generation,
+        ageDays: Math.floor(sh.ageDays),
+        maxLifespanDays: Math.round(sh.maxLifespanDays),
+        breedReadiness: Math.round(sh.breedReadiness),
         health: Math.round(sh.health),
         happiness: Math.round(sh.happiness),
         satiety: Math.round(sh.satiety),
@@ -2303,8 +2446,11 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
       const prefs: PreferenceCheck[] = [
         {
           label: 'Smooth Quartz & River Stones',
-          status: eco.counts.quartzPebbles > 0 ? 'thriving' : 'neutral',
-          detail: eco.counts.quartzPebbles > 0 ? 'Loves polishing the sunlit quartz!' : 'Add Quartz Pebbles for extra grazing',
+          status: eco.counts.quartzPebbles + eco.counts.riverStone > 0 ? 'thriving' : 'neutral',
+          detail:
+            eco.counts.quartzPebbles + eco.counts.riverStone > 0
+              ? 'Loves polishing the sunlit stones!'
+              : 'Place River Cobbles or Quartz Pebbles for extra grazing',
         },
         {
           label: 'Healthy Biofilm Grazing',
@@ -2325,6 +2471,11 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
         personality: sn.personality,
         favoriteThing: sn.favoriteThing,
         activity: sn.activity,
+        stage: getLifeStage(sn.ageDays, sn.maxLifespanDays),
+        generation: sn.generation,
+        ageDays: Math.floor(sn.ageDays),
+        maxLifespanDays: Math.round(sn.maxLifespanDays),
+        breedReadiness: Math.round(sn.breedReadiness),
         health: Math.round(sn.health),
         happiness: Math.round(sn.happiness),
         satiety: Math.round(sn.satiety),
@@ -2344,9 +2495,42 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
   const basisMat = new THREE.Matrix4();
   const selPos = new THREE.Vector3();
 
+  function exportCreatures(): SavedCreatureRecord[] {
+    const pack = (m: IndividualMeta): SavedCreatureRecord => ({
+      speciesId: m.speciesId,
+      name: m.name,
+      personality: m.personality,
+      favoriteThing: m.favoriteThing,
+      generation: m.generation,
+      ageDays: m.ageDays,
+      maxLifespanDays: m.maxLifespanDays,
+      health: m.health,
+      happiness: m.happiness,
+      satiety: m.satiety,
+      breedReadiness: m.breedReadiness,
+    });
+    return [...fishes.map(pack), ...shrimps.map(pack), ...snails.map(pack)];
+  }
+
+  function getFaunaCounts(): Record<FaunaItemId, number> {
+    const counts: Record<FaunaItemId, number> = {
+      rasbora: 0,
+      danio: 0,
+      shrimp: 0,
+      blueShrimp: 0,
+      snail: 0,
+    };
+    for (const f of fishes) counts[f.speciesId] += 1;
+    for (const sh of shrimps) counts[sh.speciesId] += 1;
+    for (const sn of snails) counts[sn.speciesId] += 1;
+    return counts;
+  }
+
   return {
     group,
     addCreature,
+    exportCreatures,
+    getFaunaCounts,
     dropFood,
     spawnBubbleBurst,
     notifyWaterAeration() {
@@ -2591,7 +2775,7 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
         fish.rightFin.rotation.z = -Math.sin(fish.swimPhase * 0.68) * 0.18;
       }
 
-      // 3. Update Shrimp (Solid Perches + Obstacle-Clearing Hops)
+      // 3. Update Shrimp (Solid Perches + Sandbed Fallback + Obstacle-Clearing Hops)
       const perches = aquascape.shrimpPerches;
       for (let i = 0; i < shrimps.length; i++) {
         const sh = shrimps[i];
@@ -2599,10 +2783,22 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
         sh.antR.rotation.y = -Math.sin(time * 2.0 + sh.phase + 0.8) * 0.15;
 
         sh.happiness = THREE.MathUtils.lerp(sh.happiness, evaluateShrimpTargetHappiness(sh, eco), clampedDt * 0.4);
-        sh.satiety = THREE.MathUtils.lerp(sh.satiety, Math.min(98, 62 + eco.algae * 0.9), clampedDt * 0.25);
+        sh.satiety = THREE.MathUtils.lerp(sh.satiety, Math.min(98, 52 + eco.algae * 1.15), clampedDt * 0.25);
 
-        if (sh.mode === 'graze') {
-          sh.activity = 'Grazing velvet moss & biofilm';
+        if (perches.length === 0) {
+          // Graceful sandbed foraging when no driftwood/moss perches exist yet!
+          sh.activity = 'Foraging biofilm across the sand';
+          sh.legPhase += clampedDt * 11.0;
+          sh.legsGroup.position.y = Math.sin(sh.legPhase) * 0.0025;
+          const base = fallbackSandPerch(i);
+          const nx = base.x + Math.sin(time * 0.35 + sh.phase) * 0.08;
+          const nz = base.z + Math.cos(time * 0.31 + sh.phase) * 0.08;
+          sh.pos.set(nx, sandHeightAt(nx, nz) + 0.014, nz);
+          sh.root.position.copy(sh.pos);
+          sh.root.rotation.set(0, sh.yaw + Math.sin(time * 0.35 + sh.phase) * 0.4, 0);
+        } else if (sh.mode === 'graze') {
+          sh.activity =
+            sh.ageDays < 4 ? 'Tiny shrimplet grazing velvet moss!' : 'Grazing velvet moss & biofilm';
           sh.timer -= clampedDt;
           sh.legPhase += clampedDt * 11.5;
           sh.legsGroup.position.y = Math.sin(sh.legPhase) * 0.0025;
@@ -2661,6 +2857,7 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
         sn.eyeL.rotation.z = 0.25 + Math.sin(time * 1.8) * 0.1;
         sn.eyeR.rotation.z = -0.25 - Math.sin(time * 1.7 + 0.6) * 0.1;
         sn.happiness = THREE.MathUtils.lerp(sn.happiness, evaluateSnailTargetHappiness(eco), clampedDt * 0.4);
+        sn.satiety = THREE.MathUtils.lerp(sn.satiety, Math.min(98, 56 + eco.algae * 1.1), clampedDt * 0.25);
 
         if (sn.mode === 'stone') {
           const sx = sn.center.x + Math.cos(sn.angle) * sn.stoneRadius;
@@ -2685,6 +2882,122 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
         }
       }
 
+      // 4b. Individual Lifecycle Pass: Aging, Growth Scaling, Breeding & Toggleable Mortality!
+      const dayStep = clampedDt / SECONDS_PER_TANK_DAY;
+      const severeStress =
+        eco.clarity < 42 || eco.oxygen < 40 || eco.bioload > eco.capacity + 1.8;
+
+      const stepLifecycle = <T extends IndividualMeta & { root: THREE.Group; pos: THREE.Vector3 }>(
+        list: T[],
+        speciesMaxCount: (sp: SpeciesId) => number
+      ) => {
+        const newbornQueue: Array<{ species: SpeciesId; parentName: string; gen: number; pos: THREE.Vector3 }> = [];
+
+        for (let idx = list.length - 1; idx >= 0; idx--) {
+          const c = list[idx];
+          c.ageDays += dayStep;
+
+          // Smooth visible growth from miniature Fry/Shrimplet -> Juvenile -> full Adult!
+          c.root.scale.setScalar(getGrowthScale(c.ageDays, c.baseScale));
+
+          // Health reacts realistically to severe tank stress / starvation vs thriving care
+          const hungryStress = c.satiety < 19;
+          if (severeStress || hungryStress) {
+            const decay = (severeStress ? 1.15 : 0) + (hungryStress ? 0.55 : 0);
+            c.health = Math.max(0, c.health - decay * clampedDt);
+          } else {
+            const targetH = Math.min(100, 74 + (eco.clarity + eco.oxygen) * 0.13 + (eco.counts.almondLeaf > 0 ? 4 : 0));
+            c.health = THREE.MathUtils.lerp(c.health, targetH, clampedDt * 0.22);
+          }
+
+          // Toggleable Mortality (Unhealthy Death + Natural Old Age)
+          let deathReason: 'age' | 'health' | null = null;
+          if (eco.settings.healthDeathEnabled && c.health <= 0.5) {
+            deathReason = 'health';
+          } else if (eco.settings.agingEnabled && c.ageDays >= c.maxLifespanDays) {
+            deathReason = 'age';
+          }
+
+          if (deathReason) {
+            group.remove(c.root);
+            removePickable(c.hitMesh);
+            if (selectedId === c.id) {
+              selectedId = null;
+              selectionRing.visible = false;
+            }
+            list.splice(idx, 1);
+            lifecycleCb.onPassed?.({
+              id: c.id,
+              name: c.name,
+              speciesId: c.speciesId,
+              speciesName: SPECIES_PROFILES[c.speciesId].speciesName,
+              generation: c.generation,
+              ageDays: Math.floor(c.ageDays),
+              reason: deathReason,
+            });
+            continue;
+          }
+
+          // Breeding Readiness when Adult, healthy, happy, well-fed, partnered & tank has room!
+          const stage = getLifeStage(c.ageDays, c.maxLifespanDays);
+          const sameSpecies = list.filter((x) => x.speciesId === c.speciesId);
+          const adultPeers = sameSpecies.filter((x) => {
+            const st = getLifeStage(x.ageDays, x.maxLifespanDays);
+            return st === 'adult' || st === 'elder';
+          }).length;
+          const hasPartner = c.speciesId === 'snail' ? adultPeers >= 1 : adultPeers >= 2;
+          const hasCapacity =
+            eco.bioload + (c.speciesId === 'rasbora' || c.speciesId === 'danio' ? 1.2 : 0.45) <= eco.capacity &&
+            sameSpecies.length < speciesMaxCount(c.speciesId);
+
+          if (
+            stage === 'adult' &&
+            c.health >= 76 &&
+            c.happiness >= 76 &&
+            c.satiety >= 55 &&
+            hasPartner &&
+            hasCapacity
+          ) {
+            c.breedReadiness = Math.min(100, c.breedReadiness + clampedDt * 1.45);
+            if (c.breedReadiness >= 100) {
+              c.breedReadiness = 0;
+              newbornQueue.push({
+                species: c.speciesId,
+                parentName: c.name,
+                gen: c.generation + 1,
+                pos: c.pos.clone(),
+              });
+            }
+          } else {
+            c.breedReadiness = Math.max(0, c.breedReadiness - clampedDt * 0.4);
+          }
+        }
+
+        for (const nb of newbornQueue) {
+          const baby = addCreature(nb.species, {
+            ageDays: 0,
+            generation: nb.gen,
+            health: 96,
+            happiness: 90,
+            satiety: 85,
+            spawnNear: nb.pos,
+          });
+          lifecycleCb.onBirth?.({
+            parentName: nb.parentName,
+            babyId: baby.id,
+            babyName: baby.name,
+            speciesId: nb.species,
+            speciesName: SPECIES_PROFILES[nb.species].speciesName,
+            generation: nb.gen,
+          });
+        }
+      };
+
+      const maxCapForSpecies = (sp: SpeciesId) => (sp === 'snail' ? 6 : sp === 'danio' || sp === 'blueShrimp' ? 8 : 10);
+      stepLifecycle(fishes, maxCapForSpecies);
+      stepLifecycle(shrimps, maxCapForSpecies);
+      stepLifecycle(snails, maxCapForSpecies);
+
       // 5. Selection Halo Ring
       if (selectedId && getIndividualPosition(selectedId, selPos)) {
         selectionRing.visible = true;
@@ -2696,13 +3009,20 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
         selectionRing.visible = false;
       }
 
-      // 6. Pearling O2 Bubbles (more pearling when oxygen is high!)
-      const activeAmbientCount = Math.min(28, Math.floor(12 + (eco.oxygen / 100) * 16));
+      // 6. Pearling O2 Bubbles (safe on empty tank — begins pearling once plants/moss are placed!)
+      const activeAmbientCount =
+        pearlPoints.length === 0 ? 0 : Math.min(28, Math.floor(8 + (eco.oxygen / 100) * 18));
       for (let i = 0; i < bubbles.length; i++) {
         const b = bubbles[i];
-        if (i < activeAmbientCount && !b.active) {
+        if (i < activeAmbientCount && !b.active && pearlPoints.length > 0) {
+          const src = pearlPoints[i % pearlPoints.length];
           b.active = true;
           b.mesh.visible = true;
+          b.pos.set(
+            src.x + (Math.random() - 0.5) * 0.08,
+            THREE.MathUtils.lerp(src.y, WATER_Y - 0.08, Math.random()),
+            src.z + (Math.random() - 0.5) * 0.08
+          );
         }
         if (!b.active) continue;
         b.pos.y += b.speed * clampedDt;
@@ -2712,7 +3032,7 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
 
         const surfaceY = WATER_Y + waterWaveOffset(wx, wz, time);
         if (b.pos.y >= surfaceY - 0.02) {
-          if (i < activeAmbientCount) {
+          if (i < activeAmbientCount && pearlPoints.length > 0) {
             const src = pearlPoints[Math.floor(Math.random() * pearlPoints.length)];
             b.pos.set(
               src.x + (Math.random() - 0.5) * 0.08,
@@ -2726,7 +3046,8 @@ export function createCreatures(aquascape: AquascapeRig, waterRig: WaterRig): Cr
         }
       }
 
-      // 7. Sunlit Micro-Fauna Motes
+      // 7. Sunlit Micro-Fauna Motes (density subtly mirrors biofilm/life!)
+      moteMat.opacity = eco.hasStarted ? Math.min(0.62, 0.25 + (eco.algae / 100) * 0.4) : 0.14;
       const posArr = moteGeo.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < moteCount; i++) {
         const m = moteSeeds[i];
