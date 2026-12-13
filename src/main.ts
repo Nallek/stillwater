@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DecorItemId, FaunaItemId, PlantItemId } from './game/catalog';
 import { createEcosystemEngine } from './game/ecosystem';
+import { PlantSpeciesId, buildPlantSnapshot } from './game/plants';
 import { createInkPipeline } from './post/inkPipeline';
 import { createAquascape } from './scene/aquascape';
 import { CAMERA_PRESETS, MOODS, MoodId } from './scene/constants';
@@ -109,11 +110,14 @@ let cameraLerpActive = false;
 const targetCamPos = new THREE.Vector3().copy(CAMERA_PRESETS.diorama.position);
 const targetOrbit = new THREE.Vector3().copy(CAMERA_PRESETS.diorama.target);
 
+let currentMood: MoodId = 'afternoon';
 let selectedCreatureId: string | null = null;
+let selectedPlantId: PlantSpeciesId | null = null;
 let followSelected = false;
 const followPos = new THREE.Vector3();
 
 function applyMood(moodId: MoodId) {
+  currentMood = moodId;
   const m = MOODS[moodId];
   scene.background = new THREE.Color(m.bgColor);
   scene.fog = new THREE.Fog(m.fogColor, 9.5, 22.0);
@@ -175,6 +179,7 @@ const hud = createHud(eco, {
       hud.showToast(`Placed ${item.name} in the tank!`);
     } else {
       const welcomed = creaturesRig.addCreature(item.id as FaunaItemId);
+      selectedPlantId = null;
       selectedCreatureId = welcomed.id;
       followSelected = false;
       creaturesRig.setSelectedCreature(welcomed.id);
@@ -226,6 +231,7 @@ const hud = createHud(eco, {
   },
   onCloseCreatureCard() {
     selectedCreatureId = null;
+    selectedPlantId = null;
     followSelected = false;
     creaturesRig.setSelectedCreature(null);
     hud.renderCreatureCard(null, false);
@@ -265,6 +271,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (creatureHits.length > 0) {
     const cid = creatureHits[0].object.userData.creatureId as string | undefined;
     if (cid) {
+      selectedPlantId = null;
       selectedCreatureId = cid;
       followSelected = false;
       creaturesRig.setSelectedCreature(cid);
@@ -273,7 +280,21 @@ canvas.addEventListener('pointerup', (e) => {
     }
   }
 
-  // 2. Otherwise check water surface for tactile ripples + aeration!
+  // 2. Check aquatic plants for clickable Botanical Field Cards!
+  const plantHits = raycaster.intersectObjects(aquascapeRig.plantPickables, false);
+  if (plantHits.length > 0) {
+    const pid = plantHits[0].object.userData.plantId as PlantSpeciesId | undefined;
+    if (pid) {
+      selectedCreatureId = null;
+      selectedPlantId = pid;
+      followSelected = false;
+      creaturesRig.setSelectedCreature(null);
+      hud.renderPlantCard(buildPlantSnapshot(pid, eco.state, currentMood));
+      return;
+    }
+  }
+
+  // 3. Otherwise check water surface for tactile ripples + aeration!
   const waterHits = raycaster.intersectObject(waterRig.surfaceMesh, false);
   if (waterHits.length > 0) {
     const pt = waterHits[0].point;
@@ -284,9 +305,10 @@ canvas.addEventListener('pointerup', (e) => {
     return;
   }
 
-  // 3. Clicking empty desk gently dismisses the creature card
-  if (selectedCreatureId) {
+  // 4. Clicking empty desk gently dismisses any open Field Card
+  if (selectedCreatureId || selectedPlantId) {
     selectedCreatureId = null;
+    selectedPlantId = null;
     followSelected = false;
     creaturesRig.setSelectedCreature(null);
     hud.renderCreatureCard(null, false);
@@ -306,8 +328,9 @@ canvas.addEventListener('dblclick', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && selectedCreatureId) {
+  if (e.key === 'Escape' && (selectedCreatureId || selectedPlantId)) {
     selectedCreatureId = null;
+    selectedPlantId = null;
     followSelected = false;
     creaturesRig.setSelectedCreature(null);
     hud.renderCreatureCard(null, false);
@@ -329,7 +352,7 @@ window.addEventListener('resize', () => {
 applyMood('afternoon');
 setTimeout(() => {
   waterRig.triggerRipple(0.12, -0.05, 0.85);
-  hud.showToast('Click any fish, shrimp, or snail to inspect its field card');
+  hud.showToast('Click any creature or plant to inspect its field card');
 }, 400);
 
 // Animation & Ecosystem Loop
@@ -380,6 +403,8 @@ function animate() {
         creaturesRig.getCreatureSnapshot(selectedCreatureId, eco.state),
         followSelected
       );
+    } else if (selectedPlantId) {
+      hud.renderPlantCard(buildPlantSnapshot(selectedPlantId, eco.state, currentMood));
     }
   }
 

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { DecorItemId, PlantItemId } from '../game/catalog';
 import { AquascapeRig } from './aquascape';
 import { WATER_Y, sandHeightAt } from './constants';
-import { createMossTexture, createStoneTexture } from './textures';
+import { createMossTexture } from './textures';
 import { WaterRig, enhanceUnderwaterMaterial, waterWaveOffset } from './water';
 
 export interface DecorRig {
@@ -34,16 +34,1187 @@ interface PopInAnim {
   progress: number;
 }
 
-function createPointedLeafGeo(height: number, width: number, curve: number): THREE.BufferGeometry {
-  const geo = new THREE.PlaneGeometry(width, height, 2, 10);
+// =============================================================================
+// Procedural Canvas Texture Helpers (Museum-Diorama Miniature Detail)
+// =============================================================================
+
+function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  return [c, ctx];
+}
+
+function seededRand(seed: number): () => number {
+  let s = seed % 2147483647;
+  if (s <= 0) s += 2147483646;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
+
+/**
+ * Wheel-thrown warm terracotta clay with fine lathe throwing rings, kiln patina,
+ * subtle mineral staining, and warm iron-speckle mineral flecks.
+ */
+function createTerracottaClayTexture(seed: number, weathered = false): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256, 256);
+  const rand = seededRand(seed);
+
+  const baseGrad = ctx.createLinearGradient(0, 0, 0, 256);
+  if (weathered) {
+    baseGrad.addColorStop(0, '#c87750');
+    baseGrad.addColorStop(0.55, '#b6613d');
+    baseGrad.addColorStop(1, '#944a2c');
+  } else {
+    baseGrad.addColorStop(0, '#d38057');
+    baseGrad.addColorStop(0.5, '#c46c45');
+    baseGrad.addColorStop(1, '#a95533');
+  }
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle kiln-fired mottling & warm terracotta patina blotches
+  for (let i = 0; i < 65; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const r = 14 + rand() * 44;
+    const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+    const pick = rand();
+    if (pick < 0.38) {
+      g.addColorStop(0, 'rgba(232, 162, 118, 0.22)');
+    } else if (pick < 0.72) {
+      g.addColorStop(0, 'rgba(122, 54, 29, 0.22)');
+    } else if (pick < 0.9) {
+      // Subtle hard-water mineral / calcium bloom
+      g.addColorStop(0, 'rgba(228, 212, 190, 0.16)');
+    } else {
+      // Faint underwater algae patina on weathered clay
+      g.addColorStop(0, weathered ? 'rgba(92, 122, 62, 0.22)' : 'rgba(116, 134, 78, 0.11)');
+    }
+    g.addColorStop(1, 'rgba(196, 108, 69, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Fine wheel-thrown horizontal pottery rings
+  for (let i = 0; i < 110; i++) {
+    const y = (i / 110) * 256 + (rand() - 0.5) * 1.4;
+    const dark = rand() > 0.45;
+    ctx.strokeStyle = dark
+      ? `rgba(104, 44, 24, ${0.07 + rand() * 0.12})`
+      : `rgba(240, 178, 134, ${0.06 + rand() * 0.1})`;
+    ctx.lineWidth = 0.7 + rand() * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.bezierCurveTo(85, y + (rand() - 0.5) * 2.0, 170, y + (rand() - 0.5) * 2.0, 256, y);
+    ctx.stroke();
+  }
+
+  // Tiny kiln grog & mineral iron speckles
+  for (let i = 0; i < 650; i++) {
+    const pick = rand();
+    ctx.fillStyle =
+      pick < 0.55
+        ? 'rgba(84, 36, 19, 0.26)'
+        : pick < 0.85
+          ? 'rgba(244, 210, 178, 0.22)'
+          : 'rgba(182, 196, 146, 0.16)';
+    const sz = 0.8 + rand() * 1.4;
+    ctx.fillRect(rand() * 256, rand() * 256, sz, sz);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+/**
+ * Vesicular porous volcanic basalt texture with dark gas pockets, warm iron-rust
+ * mineral staining, and charcoal-ash variation.
+ */
+function createLavaRockTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256, 256);
+  const rand = seededRand(713);
+
+  ctx.fillStyle = '#4a403e';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Broad charcoal, volcanic ash, and warm iron-rust mineral variation
+  for (let i = 0; i < 75; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const r = 12 + rand() * 38;
+    const g = ctx.createRadialGradient(x, y, 1, x, y, r);
+    const pick = rand();
+    if (pick < 0.36) g.addColorStop(0, 'rgba(42, 35, 34, 0.42)');
+    else if (pick < 0.68) g.addColorStop(0, 'rgba(128, 72, 52, 0.32)'); // warm iron-rust
+    else if (pick < 0.88) g.addColorStop(0, 'rgba(108, 98, 92, 0.26)'); // pale basalt ash
+    else g.addColorStop(0, 'rgba(86, 114, 62, 0.20)'); // crevice moss stain
+    g.addColorStop(1, 'rgba(74, 64, 62, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Vesicular volcanic gas pockets (dark pits with subtle mineral rim catchlight)
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const rx = 1.2 + rand() * 3.6;
+    const ry = rx * (0.6 + rand() * 0.55);
+    const ang = rand() * Math.PI;
+
+    // Subtle upper rim highlight
+    ctx.fillStyle = `rgba(146, 128, 118, ${0.18 + rand() * 0.16})`;
+    ctx.beginPath();
+    ctx.ellipse(x + 0.7, y + 0.8, rx * 1.12, ry * 1.12, ang, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dark recessed lava vesicle
+    ctx.fillStyle = `rgba(24, 19, 18, ${0.55 + rand() * 0.32})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, ang, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Fine basalt mineral grit
+  for (let i = 0; i < 800; i++) {
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(26, 22, 22, 0.35)' : 'rgba(164, 136, 116, 0.22)';
+    ctx.fillRect(rand() * 256, rand() * 256, 1.2, 1.2);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1.6, 1.6);
+  return tex;
+}
+
+/**
+ * Dried Indian Almond (Catappa) leaf texture with rich sienna-amber mottling,
+ * crisp central midrib, branching lateral veins, fine reticulate veinlets, and weathered spots.
+ */
+function createAlmondLeafTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256, 512);
+  const rand = seededRand(827);
+
+  // Rich autumn sienna-amber base gradient (deeper near base & edges, warm golden-chestnut mid)
+  const bg = ctx.createLinearGradient(0, 512, 0, 0);
+  bg.addColorStop(0, '#7d4420');
+  bg.addColorStop(0.28, '#9f5b2b');
+  bg.addColorStop(0.65, '#b67139');
+  bg.addColorStop(1, '#8c4b23');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 256, 512);
+
+  // Organic sienna, golden-ochre, and aged chestnut botanical mottling
+  for (let i = 0; i < 95; i++) {
+    const x = rand() * 256;
+    const y = rand() * 512;
+    const r = 16 + rand() * 58;
+    const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+    const pick = rand();
+    if (pick < 0.35) g.addColorStop(0, 'rgba(218, 152, 82, 0.28)');
+    else if (pick < 0.72) g.addColorStop(0, 'rgba(110, 52, 22, 0.28)');
+    else g.addColorStop(0, 'rgba(168, 92, 42, 0.24)');
+    g.addColorStop(1, 'rgba(159, 91, 43, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Margin darkening so curled dried edges look naturally weathered
+  const edgeL = ctx.createLinearGradient(0, 0, 56, 0);
+  edgeL.addColorStop(0, 'rgba(72, 34, 15, 0.45)');
+  edgeL.addColorStop(1, 'rgba(72, 34, 15, 0)');
+  ctx.fillStyle = edgeL;
+  ctx.fillRect(0, 0, 56, 512);
+
+  const edgeR = ctx.createLinearGradient(256, 0, 200, 0);
+  edgeR.addColorStop(0, 'rgba(72, 34, 15, 0.45)');
+  edgeR.addColorStop(1, 'rgba(72, 34, 15, 0)');
+  ctx.fillStyle = edgeR;
+  ctx.fillRect(200, 0, 56, 512);
+
+  // Subtle fine reticulate veinlets
+  ctx.strokeStyle = 'rgba(84, 42, 18, 0.16)';
+  ctx.lineWidth = 0.8;
+  for (let i = 0; i < 65; i++) {
+    const sx = 24 + rand() * 208;
+    const sy = 36 + rand() * 440;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + (rand() - 0.5) * 34, sy + (rand() - 0.5) * 28);
+    ctx.stroke();
+  }
+
+  // Branching pinnate lateral veins (8 pairs arcing toward the leaf tip)
+  const pairs = 8;
+  for (let p = 0; p < pairs; p++) {
+    const t = 0.12 + (p / (pairs - 1)) * 0.76;
+    const baseY = 512 * (1 - t);
+    const tipY = Math.max(18, baseY - (68 + (1 - t) * 42));
+    const ctrlY = baseY - (28 + (1 - t) * 22);
+
+    for (const side of [-1, 1]) {
+      const endX = 128 + side * 124;
+      const ctrlX = 128 + side * 72;
+
+      // Vein shadow edge
+      ctx.strokeStyle = 'rgba(74, 34, 14, 0.44)';
+      ctx.lineWidth = 3.2 - t * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(128, baseY + 1.5);
+      ctx.quadraticCurveTo(ctrlX, ctrlY + 1.5, endX, tipY + 1.5);
+      ctx.stroke();
+
+      // Warm highlighted lateral vein ridge
+      ctx.strokeStyle = 'rgba(226, 166, 98, 0.48)';
+      ctx.lineWidth = 1.9 - t * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(128, baseY);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, endX, tipY);
+      ctx.stroke();
+    }
+  }
+
+  // Prominent central midrib tapering from petiole base (y = 512) to apex (y = 0)
+  for (let s = 0; s < 48; s++) {
+    const t0 = s / 48;
+    const t1 = (s + 1) / 48;
+    const y0 = 512 * (1 - t0);
+    const y1 = 512 * (1 - t1);
+    const w = 7.5 * (1 - t0 * 0.78);
+
+    ctx.strokeStyle = 'rgba(76, 35, 14, 0.56)';
+    ctx.lineWidth = w + 2.4;
+    ctx.beginPath();
+    ctx.moveTo(128, y0);
+    ctx.lineTo(128, y1);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(232, 174, 108, 0.62)';
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(128, y0);
+    ctx.lineTo(128, y1);
+    ctx.stroke();
+  }
+
+  // Subtle weathered tannin spots
+  for (let i = 0; i < 38; i++) {
+    const sx = 28 + rand() * 200;
+    const sy = 40 + rand() * 432;
+    const sr = 2 + rand() * 6.5;
+    const g = ctx.createRadialGradient(sx, sy, 0.5, sx, sy, sr);
+    g.addColorStop(0, 'rgba(62, 28, 12, 0.48)');
+    g.addColorStop(0.65, 'rgba(92, 46, 20, 0.24)');
+    g.addColorStop(1, 'rgba(92, 46, 20, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Water-worn milky quartz & warm river stone texture with subtle crystalline mineral banding.
+ */
+function createQuartzPebbleTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256, 256);
+  const rand = seededRand(941);
+
+  const grad = ctx.createLinearGradient(0, 0, 256, 256);
+  grad.addColorStop(0, '#eee6d8');
+  grad.addColorStop(0.5, '#e2d7c4');
+  grad.addColorStop(1, '#d5c7b2');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Soft cloudy milky-quartz internal patches
+  for (let i = 0; i < 42; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const r = 18 + rand() * 52;
+    const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+    const pick = rand();
+    if (pick < 0.45) g.addColorStop(0, 'rgba(255, 252, 244, 0.34)');
+    else if (pick < 0.78) g.addColorStop(0, 'rgba(196, 174, 144, 0.24)');
+    else g.addColorStop(0, 'rgba(166, 154, 140, 0.22)');
+    g.addColorStop(1, 'rgba(226, 215, 196, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Sweeping crystalline mineral banding & translucent quartz veins
+  for (let b = 0; b < 14; b++) {
+    const y = rand() * 256;
+    const wave = (rand() - 0.5) * 44;
+    const bright = rand() > 0.42;
+    ctx.strokeStyle = bright
+      ? `rgba(255, 253, 246, ${0.24 + rand() * 0.26})`
+      : `rgba(176, 152, 124, ${0.14 + rand() * 0.18})`;
+    ctx.lineWidth = 1.5 + rand() * 5.5;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.bezierCurveTo(85, y + wave, 170, y - wave * 0.7, 256, y + (rand() - 0.5) * 20);
+    ctx.stroke();
+  }
+
+  // Delicate crystalline mica sparkle grains
+  for (let i = 0; i < 450; i++) {
+    ctx.fillStyle = rand() > 0.35 ? 'rgba(255, 252, 245, 0.36)' : 'rgba(142, 128, 112, 0.2)';
+    const s = 0.8 + rand() * 1.4;
+    ctx.fillRect(rand() * 256, rand() * 256, s, s);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+/**
+ * Parallel-veined translucent Vallisneria ribbon leaf texture with cross-septa markings.
+ */
+function createVallisneriaTexture(young = false): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(128, 512);
+  const rand = seededRand(young ? 1109 : 1043);
+
+  const grad = ctx.createLinearGradient(0, 512, 0, 0);
+  if (young) {
+    grad.addColorStop(0, '#5a9442');
+    grad.addColorStop(0.5, '#7ec252');
+    grad.addColorStop(1, '#a9db64');
+  } else {
+    grad.addColorStop(0, '#41763a');
+    grad.addColorStop(0.45, '#62a44c');
+    grad.addColorStop(1, '#8cc85a');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 512);
+
+  // Translucent lighter margins
+  const mL = ctx.createLinearGradient(0, 0, 26, 0);
+  mL.addColorStop(0, 'rgba(186, 232, 118, 0.25)');
+  mL.addColorStop(1, 'rgba(186, 232, 118, 0)');
+  ctx.fillStyle = mL;
+  ctx.fillRect(0, 0, 26, 512);
+
+  const mR = ctx.createLinearGradient(128, 0, 102, 0);
+  mR.addColorStop(0, 'rgba(186, 232, 118, 0.25)');
+  mR.addColorStop(1, 'rgba(186, 232, 118, 0)');
+  ctx.fillStyle = mR;
+  ctx.fillRect(102, 0, 26, 512);
+
+  // Longitudinal monocot parallel veins
+  const veinXs = [14, 28, 44, 64, 84, 100, 114];
+  for (const vx of veinXs) {
+    const isCenter = vx === 64;
+    ctx.strokeStyle = isCenter ? 'rgba(34, 72, 30, 0.42)' : 'rgba(42, 82, 36, 0.26)';
+    ctx.lineWidth = isCenter ? 3.4 : 1.6;
+    ctx.beginPath();
+    ctx.moveTo(vx, 0);
+    ctx.lineTo(vx, 512);
+    ctx.stroke();
+
+    ctx.strokeStyle = isCenter ? 'rgba(196, 236, 130, 0.36)' : 'rgba(180, 224, 122, 0.2)';
+    ctx.lineWidth = isCenter ? 1.5 : 0.9;
+    ctx.beginPath();
+    ctx.moveTo(vx + 1.2, 0);
+    ctx.lineTo(vx + 1.2, 512);
+    ctx.stroke();
+  }
+
+  // Signature subtle Vallisneria translucent cross-septa bars
+  for (let y = 12; y < 504; y += 16) {
+    ctx.strokeStyle = `rgba(48, 86, 38, ${0.09 + rand() * 0.08})`;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(8, y + (rand() - 0.5) * 3);
+    ctx.lineTo(120, y + (rand() - 0.5) * 3);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Leathery veined Java Fern frond texture with bright central midrib and reticulate veins.
+ */
+function createJavaFernTexture(young = false): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(192, 512);
+  const rand = seededRand(young ? 1237 : 1201);
+
+  const grad = ctx.createLinearGradient(0, 512, 0, 0);
+  if (young) {
+    grad.addColorStop(0, '#4a853c');
+    grad.addColorStop(0.6, '#70b34c');
+    grad.addColorStop(1, '#98cf60');
+  } else {
+    grad.addColorStop(0, '#366936');
+    grad.addColorStop(0.55, '#4b8c44');
+    grad.addColorStop(1, '#68ab50');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 192, 512);
+
+  // Organic leathery mottling
+  for (let i = 0; i < 45; i++) {
+    const x = rand() * 192;
+    const y = rand() * 512;
+    const r = 14 + rand() * 34;
+    const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+    g.addColorStop(0, rand() > 0.5 ? 'rgba(138, 194, 88, 0.16)' : 'rgba(32, 64, 30, 0.18)');
+    g.addColorStop(1, 'rgba(75, 140, 68, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Pinnate lateral veins arcing upward
+  for (let p = 0; p < 11; p++) {
+    const t = 0.08 + (p / 10) * 0.82;
+    const by = 512 * (1 - t);
+    for (const side of [-1, 1]) {
+      ctx.strokeStyle = 'rgba(28, 58, 28, 0.34)';
+      ctx.lineWidth = 2.0 - t * 0.7;
+      ctx.beginPath();
+      ctx.moveTo(96, by);
+      ctx.quadraticCurveTo(96 + side * 46, by - 24, 96 + side * 90, by - 56);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(168, 218, 114, 0.24)';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(96, by - 1);
+      ctx.quadraticCurveTo(96 + side * 46, by - 25, 96 + side * 90, by - 57);
+      ctx.stroke();
+    }
+  }
+
+  // Crisp bright-chartreuse central midrib
+  ctx.strokeStyle = 'rgba(24, 52, 24, 0.48)';
+  ctx.lineWidth = 5.4;
+  ctx.beginPath();
+  ctx.moveTo(96, 512);
+  ctx.lineTo(96, 10);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(176, 224, 118, 0.58)';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(96, 512);
+  ctx.lineTo(96, 14);
+  ctx.stroke();
+
+  // Tiny subtle dark Java-fern sori flecks on mature fronds
+  if (!young) {
+    for (let i = 0; i < 22; i++) {
+      const fx = 28 + rand() * 136;
+      const fy = 60 + rand() * 340;
+      if (Math.abs(fx - 96) < 12) continue;
+      ctx.fillStyle = 'rgba(64, 46, 26, 0.34)';
+      ctx.beginPath();
+      ctx.arc(fx, fy, 1.5 + rand() * 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Glossy veined ovate Ludwigia leaf texture transitioning naturally across tiers:
+ * 'lower' (olive-bronze), 'mid' (russet-copper), and 'crown' (glowing sunlit rosy-crimson).
+ */
+function createLudwigiaLeafTexture(stage: 'lower' | 'mid' | 'crown'): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(192, 256);
+  const rand = seededRand(stage === 'lower' ? 1409 : stage === 'mid' ? 1453 : 1499);
+
+  const grad = ctx.createLinearGradient(0, 256, 0, 0);
+  if (stage === 'lower') {
+    grad.addColorStop(0, '#5a6e34');
+    grad.addColorStop(0.55, '#78723a');
+    grad.addColorStop(1, '#985e3c');
+  } else if (stage === 'mid') {
+    grad.addColorStop(0, '#7c6537');
+    grad.addColorStop(0.45, '#b25842');
+    grad.addColorStop(1, '#cb5e4b');
+  } else {
+    grad.addColorStop(0, '#a84245');
+    grad.addColorStop(0.45, '#d7554e');
+    grad.addColorStop(1, '#ea735e');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 192, 256);
+
+  // Subtle sunlit blush near leaf center/apex
+  const blush = ctx.createRadialGradient(96, 108, 6, 96, 108, 86);
+  blush.addColorStop(
+    0,
+    stage === 'crown'
+      ? 'rgba(255, 168, 134, 0.34)'
+      : stage === 'mid'
+        ? 'rgba(236, 142, 98, 0.24)'
+        : 'rgba(176, 194, 96, 0.22)'
+  );
+  blush.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = blush;
+  ctx.fillRect(0, 0, 192, 256);
+
+  // Pinnate curving veins
+  const veinStroke =
+    stage === 'crown'
+      ? 'rgba(255, 192, 170, 0.52)'
+      : stage === 'mid'
+        ? 'rgba(244, 178, 134, 0.44)'
+        : 'rgba(186, 208, 114, 0.44)';
+  const veinShadow =
+    stage === 'crown' ? 'rgba(116, 28, 34, 0.32)' : 'rgba(64, 38, 22, 0.30)';
+
+  for (let p = 0; p < 5; p++) {
+    const t = 0.16 + (p / 4) * 0.66;
+    const by = 256 * (1 - t);
+    for (const side of [-1, 1]) {
+      ctx.strokeStyle = veinShadow;
+      ctx.lineWidth = 2.4 - t * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(96, by + 1);
+      ctx.quadraticCurveTo(96 + side * 44, by - 16, 96 + side * 84, by - 46);
+      ctx.stroke();
+
+      ctx.strokeStyle = veinStroke;
+      ctx.lineWidth = 1.4 - t * 0.4;
+      ctx.beginPath();
+      ctx.moveTo(96, by);
+      ctx.quadraticCurveTo(96 + side * 44, by - 17, 96 + side * 84, by - 47);
+      ctx.stroke();
+    }
+  }
+
+  // Central midrib
+  ctx.strokeStyle = veinShadow;
+  ctx.lineWidth = 4.2;
+  ctx.beginPath();
+  ctx.moveTo(96, 256);
+  ctx.lineTo(96, 12);
+  ctx.stroke();
+
+  ctx.strokeStyle = veinStroke;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(96, 256);
+  ctx.lineTo(96, 14);
+  ctx.stroke();
+
+  // Gentle glossy organic micro-variation
+  for (let i = 0; i < 24; i++) {
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255, 220, 190, 0.08)' : 'rgba(60, 22, 18, 0.08)';
+    ctx.beginPath();
+    ctx.arc(rand() * 192, rand() * 256, 6 + rand() * 16, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Floating Frogbit lily-pad texture with sunlit chartreuse center, deep emerald outer rim,
+ * and delicate radiating veins from the central petiole dimple.
+ */
+function createFrogbitPadTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256, 256);
+  const rand = seededRand(1619);
+
+  const grad = ctx.createRadialGradient(128, 128, 6, 128, 128, 124);
+  grad.addColorStop(0, '#a8d964');
+  grad.addColorStop(0.35, '#78b84e');
+  grad.addColorStop(0.82, '#549642');
+  grad.addColorStop(1, '#3f7934');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle organic pad mottling
+  for (let i = 0; i < 40; i++) {
+    const a = rand() * Math.PI * 2;
+    const dist = 16 + rand() * 98;
+    const x = 128 + Math.cos(a) * dist;
+    const y = 128 + Math.sin(a) * dist;
+    const r = 8 + rand() * 22;
+    const g = ctx.createRadialGradient(x, y, 1, x, y, r);
+    g.addColorStop(0, rand() > 0.5 ? 'rgba(182, 228, 110, 0.18)' : 'rgba(42, 86, 34, 0.16)');
+    g.addColorStop(1, 'rgba(84, 150, 66, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Radiating botanical veins from the pad center
+  const veinCount = 13;
+  for (let i = 0; i < veinCount; i++) {
+    const ang = (i / veinCount) * Math.PI * 2 + 0.18;
+    const mx = 128 + Math.cos(ang + 0.08) * 66;
+    const my = 128 + Math.sin(ang + 0.08) * 66;
+    const ex = 128 + Math.cos(ang) * 124;
+    const ey = 128 + Math.sin(ang) * 124;
+
+    ctx.strokeStyle = 'rgba(42, 82, 34, 0.30)';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(128, 128);
+    ctx.quadraticCurveTo(mx, my, ex, ey);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(206, 240, 140, 0.42)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(128, 128);
+    ctx.quadraticCurveTo(mx, my, ex, ey);
+    ctx.stroke();
+  }
+
+  // Pale golden-green central petiole dimple
+  const center = ctx.createRadialGradient(128, 128, 1, 128, 128, 14);
+  center.addColorStop(0, 'rgba(226, 242, 160, 0.72)');
+  center.addColorStop(1, 'rgba(168, 217, 100, 0)');
+  ctx.fillStyle = center;
+  ctx.beginPath();
+  ctx.arc(128, 128, 14, 0, Math.PI * 2);
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// =============================================================================
+// Sculpted 3D Geometry Builders (Zero Degenerate Triangles / Clean Normals)
+// =============================================================================
+
+/**
+ * Vallisneria ribbon blade with subtle V-channel cross-section, gentle helical twist,
+ * and guaranteed non-degenerate leaf tip (tip width >= 0.006).
+ */
+function createVallisneriaBladeGeo(
+  height: number,
+  width: number,
+  curve: number,
+  twistAmt: number
+): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(width, height, 4, 14);
   geo.translate(0, height * 0.5, 0);
   const pos = geo.attributes.position;
+  const minWFac = Math.max(0.11, 0.0065 / Math.max(width, 0.01));
+
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const t = THREE.MathUtils.clamp(y / height, 0, 1);
-    const wFac = Math.max(0.09, (0.55 + THREE.MathUtils.smoothstep(t, 0, 0.18) * 0.45) * Math.pow(1 - t, 0.58) * 1.12);
-    pos.setXYZ(i, x * wFac, y, Math.pow(t, 1.7) * curve);
+    const uNorm = width > 0 ? x / (width * 0.5) : 0; // -1..1
+
+    const baseExpand = 0.68 + THREE.MathUtils.smoothstep(t, 0, 0.14) * 0.34;
+    const tipTaper = Math.pow(1 - t, 0.52);
+    const wFac = Math.max(minWFac, baseExpand * tipTaper * 1.06);
+
+    const localX = x * wFac;
+    // Gentle botanical V-channel groove along the blade center
+    const channelZ = (1 - Math.abs(uNorm)) * -0.0055 * (1 - t * 0.5);
+    // Helical ribbon twist
+    const twistAngle = Math.sin(t * Math.PI * 1.35) * twistAmt;
+    const cosA = Math.cos(twistAngle);
+    const sinA = Math.sin(twistAngle);
+
+    const rx = localX * cosA - channelZ * sinA;
+    const rz = localX * sinA + channelZ * cosA + Math.pow(t, 1.75) * curve;
+
+    pos.setXYZ(i, rx, y, rz);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Sculpted undulating lanceolate Java Fern frond blade with ruffled margins,
+ * central midrib V-fold, and non-degenerate apex (tip width >= 0.006).
+ */
+function createJavaFernBladeGeo(
+  height: number,
+  width: number,
+  curve: number,
+  ruffleSeed: number
+): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(width, height, 4, 14);
+  geo.translate(0, height * 0.5, 0);
+  const pos = geo.attributes.position;
+  const minWFac = Math.max(0.10, 0.0065 / Math.max(width, 0.01));
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const t = THREE.MathUtils.clamp(y / height, 0, 1);
+    const uNorm = width > 0 ? x / (width * 0.5) : 0; // -1..1
+
+    // Lanceolate fern silhouette: slender petiole base -> broad mid-upper blade -> tapered apex
+    const profile =
+      t < 0.14
+        ? THREE.MathUtils.lerp(0.22, 0.58, t / 0.14)
+        : Math.sin(Math.pow((t - 0.08) / 0.92, 0.85) * Math.PI);
+    const wFac = Math.max(minWFac, profile * 1.04);
+
+    const nx = x * wFac;
+    const midribCup = (Math.abs(uNorm) * 0.011 - 0.004) * wFac;
+    const ruffle =
+      Math.sin(t * Math.PI * 6.5 + ruffleSeed + Math.sign(uNorm) * 0.7) *
+      Math.pow(Math.abs(uNorm), 1.6) *
+      0.013 *
+      wFac;
+    const archZ = Math.pow(t, 1.65) * curve + midribCup + ruffle;
+
+    pos.setXYZ(i, nx, y, archZ);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Glossy sculpted ovate Ludwigia leaf with cupped spoon-curve, subtle arched tip,
+ * and guaranteed non-degenerate base/apex (width >= 0.006).
+ */
+function createOvateLeafGeo(
+  length: number,
+  width: number,
+  arch: number,
+  cupDepth = 0.008
+): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(width, length, 4, 8);
+  geo.translate(0, length * 0.5, 0);
+  const pos = geo.attributes.position;
+  const minWFac = Math.max(0.12, 0.0065 / Math.max(width, 0.01));
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const t = THREE.MathUtils.clamp(y / length, 0, 1);
+    const uNorm = width > 0 ? x / (width * 0.5) : 0;
+
+    // Classic ovate Ludwigia leaf profile: pinched base -> plump rounded mid -> soft point
+    const ovate = Math.sin(Math.pow(t, 0.78) * Math.PI);
+    const wFac = Math.max(minWFac, ovate * 1.05);
+
+    const nx = x * wFac;
+    // Spoon-like glossy midrib cup + gentle natural arch
+    const cupZ = (uNorm * uNorm - 0.45) * cupDepth * wFac;
+    const archZ = Math.pow(t, 1.8) * arch + cupZ;
+
+    pos.setXYZ(i, nx, y, archZ);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Sculpted cupped Frogbit pad with rounded heart-shaped petiole notch,
+ * hydrophobic upturned rim, central dimple, and clean polar UV mapping.
+ */
+function createFrogbitPadGeo(radius: number): THREE.BufferGeometry {
+  const angSegs = 20;
+  const radSegs = 4;
+  const notchHalf = 0.24; // small graceful V-notch on one side
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let rIdx = 0; rIdx <= radSegs; rIdx++) {
+    const rt = rIdx / radSegs;
+    // Start inner ring at non-zero radius so center has zero degenerate triangles
+    const rNorm = THREE.MathUtils.lerp(0.06, 1.0, rt);
+
+    for (let aIdx = 0; aIdx <= angSegs; aIdx++) {
+      const at = aIdx / angSegs;
+      const theta = notchHalf + at * (Math.PI * 2 - notchHalf * 2);
+      // Slight organic heart-lobe undulation around the rim
+      const lobe = 1.0 + Math.sin(theta * 2) * 0.035 + Math.cos(theta * 3) * 0.025;
+      const r = radius * rNorm * lobe;
+      const px = Math.cos(theta) * r;
+      const pz = Math.sin(theta) * r;
+
+      // Sunken center dimple + softly cupped hydrophobic outer rim
+      const cupY = -0.003 * (1 - rt) + Math.pow(rt, 2.4) * 0.0065;
+      positions.push(px, cupY, pz);
+      uvs.push(0.5 + (px / (radius * 2.1)), 0.5 + (pz / (radius * 2.1)));
+    }
+  }
+
+  const stride = angSegs + 1;
+  for (let rIdx = 0; rIdx < radSegs; rIdx++) {
+    for (let aIdx = 0; aIdx < angSegs; aIdx++) {
+      const a = rIdx * stride + aIdx;
+      const b = (rIdx + 1) * stride + aIdx;
+      const c = (rIdx + 1) * stride + (aIdx + 1);
+      const d = rIdx * stride + (aIdx + 1);
+      // Winding facing +Y (upward)
+      indices.push(a, d, b);
+      indices.push(b, d, c);
+    }
+  }
+
+  // Clean small center cap covering the 0.06 inner ring (using vertex 0 of inner ring + non-zero ring)
+  const centerIdx = positions.length / 3;
+  positions.push(0, -0.0035, 0);
+  uvs.push(0.5, 0.5);
+  for (let aIdx = 0; aIdx < angSegs; aIdx++) {
+    indices.push(centerIdx, aIdx + 1, aIdx);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * True thick-walled hollow curved terracotta tunnel with beveled front & back rim collars,
+ * subtle wheel-thrown barrel ribs, and smooth vertex-color dark interior shadow AO!
+ */
+function createThickTerracottaTunnelGeo(
+  outerR: number,
+  wallThick: number,
+  length: number
+): THREE.BufferGeometry {
+  const innerR = outerR - wallThick;
+  const halfL = length * 0.5;
+  const arcSegs = 28;
+  const thetaStart = -0.08;
+  const thetaEnd = Math.PI + 0.08;
+
+  // Closed (x, r, v, shade) cross-section profile around the clay wall thickness.
+  // Ordered: outer barrel (-halfL -> +halfL) -> front beveled lip -> inner tunnel (+halfL -> -halfL) -> back beveled lip
+  interface ProfilePt {
+    x: number;
+    r: number;
+    v: number;
+    shade: [number, number, number];
+  }
+
+  const profile: ProfilePt[] = [];
+
+  // 1. Back outer bevel transition into outer barrel
+  profile.push({ x: -halfL - 0.005, r: outerR + 0.004, v: 0.04, shade: [0.96, 0.92, 0.88] });
+  profile.push({ x: -halfL + 0.008, r: outerR + 0.008, v: 0.08, shade: [1.0, 0.97, 0.94] });
+
+  // 2. Outer barrel with subtle wheel-thrown clay ribbing
+  const barrelSteps = 10;
+  for (let k = 1; k < barrelSteps; k++) {
+    const t = k / barrelSteps;
+    const x = THREE.MathUtils.lerp(-halfL + 0.012, halfL - 0.012, t);
+    const rib = Math.sin(t * Math.PI * 10) * 0.0022;
+    const taper = (t - 0.5) * 0.006; // slight organic handmade flare toward front
+    profile.push({
+      x,
+      r: outerR + rib + taper,
+      v: 0.1 + t * 0.8,
+      shade: [1.0, 0.98, 0.95],
+    });
+  }
+
+  // 3. Flared collared beveled front rim lip
+  profile.push({ x: halfL - 0.008, r: outerR + 0.011, v: 0.92, shade: [1.0, 0.98, 0.95] });
+  profile.push({ x: halfL + 0.006, r: outerR + 0.007, v: 0.96, shade: [1.0, 0.96, 0.92] });
+  profile.push({ x: halfL + 0.012, r: outerR - wallThick * 0.28, v: 1.0, shade: [0.92, 0.84, 0.78] });
+  profile.push({ x: halfL + 0.010, r: innerR + wallThick * 0.22, v: 1.04, shade: [0.74, 0.61, 0.54] });
+  profile.push({ x: halfL - 0.004, r: innerR, v: 1.08, shade: [0.52, 0.39, 0.33] });
+
+  // 4. Inner hollow tunnel wall returning from front to back with cozy deep recessed shadow AO
+  const innerSteps = 6;
+  for (let k = 1; k < innerSteps; k++) {
+    const t = k / innerSteps;
+    const x = THREE.MathUtils.lerp(halfL - 0.012, -halfL + 0.012, t);
+    // Deepest cozy shadow near the center of the tunnel
+    const depth = Math.sin(t * Math.PI);
+    const sr = THREE.MathUtils.lerp(0.46, 0.22, depth);
+    const sg = THREE.MathUtils.lerp(0.34, 0.14, depth);
+    const sb = THREE.MathUtils.lerp(0.28, 0.11, depth);
+    profile.push({ x, r: innerR, v: 1.1 + t * 0.78, shade: [sr, sg, sb] });
+  }
+
+  // 5. Back beveled rim lip returning smoothly to back outer bevel
+  profile.push({ x: -halfL + 0.004, r: innerR, v: 1.90, shade: [0.50, 0.37, 0.31] });
+  profile.push({ x: -halfL - 0.008, r: innerR + wallThick * 0.25, v: 1.94, shade: [0.72, 0.58, 0.51] });
+  profile.push({ x: -halfL - 0.010, r: outerR - wallThick * 0.25, v: 1.98, shade: [0.88, 0.78, 0.72] });
+  // Close seamlessly to first point
+  profile.push({ ...profile[0], v: 2.0 });
+
+  const pCount = profile.length;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= arcSegs; i++) {
+    const u = i / arcSegs;
+    const theta = THREE.MathUtils.lerp(thetaStart, thetaEnd, u);
+    const sinT = Math.sin(theta);
+    const cosT = Math.cos(theta);
+    // Slight warm sand-contact darkening right near the buried lower edges
+    const edgeAO = 0.84 + 0.16 * Math.sin(THREE.MathUtils.clamp(u, 0, 1) * Math.PI);
+
+    for (let j = 0; j < pCount; j++) {
+      const pt = profile[j];
+      positions.push(pt.x, pt.r * sinT, pt.r * cosT);
+      uvs.push(u * 1.4, pt.v);
+      colors.push(pt.shade[0] * edgeAO, pt.shade[1] * edgeAO, pt.shade[2] * edgeAO);
+    }
+  }
+
+  for (let i = 0; i < arcSegs; i++) {
+    for (let j = 0; j < pCount - 1; j++) {
+      const a = i * pCount + j;
+      const b = i * pCount + (j + 1);
+      const c = (i + 1) * pCount + (j + 1);
+      const d = (i + 1) * pCount + j;
+      // Verified outward-pointing winding on outer shell, beveled lips, and inner cavity!
+      indices.push(a, b, d);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Multi-faceted craggy volcanic basalt rock geometry with terraced strata and grounded base.
+ */
+function createLavaRockGeo(
+  rx: number,
+  ry: number,
+  rz: number,
+  seed: number,
+  detail = 3
+): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(1, detail);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+
+    // Craggy multi-octave volcanic ridge displacement + basalt ledges
+    const ridge1 = Math.abs(Math.sin(x * 3.4 + seed) * Math.cos(z * 3.1 - seed * 0.7)) * 0.22;
+    const ridge2 = Math.sin(y * 5.2 + x * 2.8 + seed * 1.4) * 0.11;
+    const strata = Math.sin(y * 9.5 + seed) * 0.045;
+    const crag = 0.88 + ridge1 + ridge2 + strata;
+
+    // Taper slightly toward volcanic summit for spire drama
+    const summitTaper = y > 0 ? 1.0 - y * 0.22 : 1.05;
+
+    x *= rx * crag * summitTaper;
+    y *= ry * (0.94 + ridge1 * 0.75 + ridge2 * 0.4);
+    z *= rz * crag * summitTaper;
+
+    // Grounded base so rock beds naturally into the sand
+    if (y < -ry * 0.42) {
+      y = -ry * 0.42 + (y + ry * 0.42) * 0.28;
+    }
+
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Realistically contoured curled Indian Almond (Catappa) leaf with obovate silhouette,
+ * sculpted central midrib ridge, subtle lateral vein corrugation, and curled dried margins.
+ */
+function createCatappaLeafGeo(seed: number): THREE.BufferGeometry {
+  const width = 0.33;
+  const length = 0.44;
+  const geo = new THREE.PlaneGeometry(width, length, 14, 18);
+  geo.rotateX(-Math.PI * 0.5);
+  const pos = geo.attributes.position;
+
+  for (let i = 0; i < pos.count; i++) {
+    const lx = pos.getX(i);
+    const lz = pos.getZ(i);
+    // t = 0 at petiole base (+length/2 -> -length/2); PlaneGeometry UV v=0 is at +Z after -PI/2 rotateX!
+    // Wait: before rotateX(-PI/2), y=+length/2 has uv.y=1 (apex) and y=-length/2 has uv.y=0 (base).
+    // After rotateX(-PI/2): (x, y, 0) -> (x, 0, -y), so uv.y=0 (base) is at z=+length/2 and uv.y=1 (apex) is at z=-length/2!
+    const t = THREE.MathUtils.clamp((length * 0.5 - lz) / length, 0, 1); // 0 = base (uv.y=0), 1 = apex (uv.y=1)
+    const uNorm = lx / (width * 0.5); // -1..1
+
+    // Authentic obovate Terminalia catappa shape: narrow petiole base -> wide upper belly -> pointed drip-tip
+    const obovate = Math.sin(Math.pow(t, 0.72) * Math.PI) * (0.82 + 0.26 * Math.sin(t * Math.PI * 0.9));
+    const wFac = Math.max(0.055, obovate);
+    const nx = lx * wFac;
+
+    // Prominent sculpted central midrib ridge + subtle pinnate vein corrugation
+    const midribRidge = Math.exp(-Math.abs(uNorm) * 11.5) * 0.012 * (1 - t * 0.55);
+    const lateralRibs = Math.sin(t * Math.PI * 13 - Math.abs(uNorm) * 3.8) * 0.0028 * wFac;
+
+    // Organic curled margins + gentle dried-leaf lengthwise twist & upturned tip
+    const marginCurl = Math.pow(Math.abs(uNorm), 1.95) * (0.044 + Math.sin(t * Math.PI) * 0.016);
+    const lengthwiseArch =
+      Math.sin(t * Math.PI * 1.45 + seed * 0.4) * 0.016 + Math.pow(t, 2.8) * 0.024;
+    const edgeRipple = Math.sin(t * Math.PI * 4.2 + seed + uNorm * 1.6) * 0.0075 * Math.abs(uNorm);
+
+    const ny = Math.max(0.0, marginCurl + lengthwiseArch + midribRidge + lateralRibs + edgeRipple);
+    pos.setXYZ(i, nx, ny, lz);
+  }
+
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * True thick-walled earthenware amphora LatheGeometry with foot ring, gracefully ribbed belly,
+ * collared rim lip, and deep recessed hollow interior with smooth vertex-color shadow AO.
+ */
+function createThickAmphoraGeo(): THREE.BufferGeometry {
+  interface AmphoraPt {
+    r: number;
+    y: number;
+    shade: [number, number, number];
+  }
+
+  const profile: AmphoraPt[] = [
+    // Foot base & pedestal ring (non-zero center radius >= 0.006 for zero degenerate poles)
+    { r: 0.006, y: -0.152, shade: [0.80, 0.72, 0.68] },
+    { r: 0.044, y: -0.150, shade: [0.84, 0.76, 0.72] },
+    { r: 0.048, y: -0.141, shade: [0.90, 0.84, 0.80] },
+    { r: 0.040, y: -0.132, shade: [0.86, 0.80, 0.76] },
+    // Gracefully ribbed wheel-thrown amphora belly
+    { r: 0.072, y: -0.112, shade: [0.95, 0.91, 0.88] },
+    { r: 0.098, y: -0.088, shade: [0.98, 0.95, 0.92] },
+    { r: 0.116, y: -0.060, shade: [1.0, 0.98, 0.95] },
+    { r: 0.114, y: -0.046, shade: [0.96, 0.93, 0.90] }, // subtle rib groove
+    { r: 0.127, y: -0.022, shade: [1.0, 0.99, 0.96] },
+    { r: 0.125, y: -0.006, shade: [0.96, 0.93, 0.90] }, // subtle rib groove
+    { r: 0.128, y: 0.016, shade: [1.0, 0.99, 0.96] },
+    { r: 0.119, y: 0.046, shade: [1.0, 0.98, 0.95] },
+    { r: 0.101, y: 0.074, shade: [0.98, 0.95, 0.92] },
+    // Subtle decorative shoulder ridge
+    { r: 0.086, y: 0.092, shade: [0.94, 0.89, 0.85] },
+    { r: 0.064, y: 0.114, shade: [0.98, 0.95, 0.92] },
+    { r: 0.054, y: 0.138, shade: [0.96, 0.92, 0.89] },
+    // Flared collared rim lip
+    { r: 0.066, y: 0.156, shade: [1.0, 0.98, 0.95] },
+    { r: 0.077, y: 0.168, shade: [1.0, 0.99, 0.96] },
+    { r: 0.075, y: 0.178, shade: [1.0, 0.98, 0.95] },
+    { r: 0.062, y: 0.181, shade: [0.94, 0.88, 0.84] },
+    // Rounded inner throat edge descending into deep hollow interior
+    { r: 0.050, y: 0.174, shade: [0.74, 0.62, 0.56] },
+    { r: 0.044, y: 0.150, shade: [0.48, 0.36, 0.31] },
+    { r: 0.046, y: 0.120, shade: [0.30, 0.21, 0.17] },
+    { r: 0.068, y: 0.072, shade: [0.18, 0.12, 0.10] },
+    { r: 0.088, y: 0.010, shade: [0.13, 0.08, 0.07] },
+    { r: 0.068, y: -0.055, shade: [0.11, 0.07, 0.06] },
+    { r: 0.008, y: -0.085, shade: [0.10, 0.06, 0.05] },
+  ];
+
+  const lathePts = profile.map((p) => new THREE.Vector2(p.r, p.y));
+  const segs = 28;
+  const geo = new THREE.LatheGeometry(lathePts, segs);
+
+  // Assign matching vertex colors per profile ring for natural hollow interior shadow AO
+  const pos = geo.attributes.position;
+  const pLen = profile.length;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const pIdx = i % pLen;
+    const sh = profile[pIdx].shade;
+    colors[i * 3] = sh[0];
+    colors[i * 3 + 1] = sh[1];
+    colors[i * 3 + 2] = sh[2];
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Water-worn smooth river quartz pebble with flattened sand-resting belly.
+ */
+function createQuartzPebbleGeo(
+  rx: number,
+  ry: number,
+  rz: number,
+  seed: number
+): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(1, 3);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+
+    const n =
+      Math.sin(x * 2.2 + seed) * 0.075 +
+      Math.cos(y * 2.5 - seed * 1.2) * 0.055 +
+      Math.sin(z * 2.1 + seed * 1.8) * 0.065;
+    const sc = 1.0 + n;
+
+    x *= rx * sc;
+    y *= ry * sc;
+    z *= rz * sc;
+
+    if (y < -ry * 0.34) {
+      y = -ry * 0.34 + (y + ry * 0.34) * 0.32;
+    }
+
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Organic pillowy velvet moss cushion puff with soft lobing and flattened base.
+ */
+function createMossPuffGeo(radius: number, seed: number): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(radius, 3);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const lobe =
+      1.0 +
+      Math.sin(vx * 26 + seed) * 0.09 +
+      Math.cos(vz * 24 - seed * 1.3) * 0.09 +
+      Math.sin((vx + vz) * 18 + seed * 0.7) * 0.05;
+    const ny = vy < 0 ? vy * 0.38 : vy * 0.56;
+    pos.setXYZ(i, vx * lobe * 1.22, ny * lobe, vz * lobe * 1.12);
   }
   geo.computeVertexNormals();
   return geo;
@@ -60,32 +1231,230 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   const floats: DynamicFloat[] = [];
   const popIns: PopInAnim[] = [];
 
+  // Procedural botanical & mineral textures
   const mossTex = createMossTexture();
-  const stoneTex = createStoneTexture();
+  const terracottaTex = createTerracottaClayTexture(317, false);
+  const amphoraTex = createTerracottaClayTexture(461, true);
+  const lavaTex = createLavaRockTexture();
+  const almondLeafTex = createAlmondLeafTexture();
+  const quartzTex = createQuartzPebbleTexture();
+  const vallisTex = createVallisneriaTexture(false);
+  const vallisYoungTex = createVallisneriaTexture(true);
+  const fernTex = createJavaFernTexture(false);
+  const fernYoungTex = createJavaFernTexture(true);
+  const ludwigiaLowerTex = createLudwigiaLeafTexture('lower');
+  const ludwigiaMidTex = createLudwigiaLeafTexture('mid');
+  const ludwigiaCrownTex = createLudwigiaLeafTexture('crown');
+  const frogbitPadTex = createFrogbitPadTexture();
 
-  const mossMat = new THREE.MeshStandardMaterial({ map: mossTex, color: '#82ba49', roughness: 0.9 });
-  enhanceUnderwaterMaterial(mossMat, waterRig.causticUniforms, 0.85);
+  // Layered multi-tone moss materials
+  const mossDarkMat = new THREE.MeshStandardMaterial({
+    map: mossTex,
+    color: '#518037',
+    roughness: 0.94,
+  });
+  enhanceUnderwaterMaterial(mossDarkMat, waterRig.causticUniforms, 0.72);
 
-  const vallisMat = new THREE.MeshStandardMaterial({ color: '#68ad52', roughness: 0.55, side: THREE.DoubleSide });
-  enhanceUnderwaterMaterial(vallisMat, waterRig.causticUniforms, 0.55);
+  const mossMat = new THREE.MeshStandardMaterial({
+    map: mossTex,
+    color: '#7db846',
+    roughness: 0.89,
+  });
+  enhanceUnderwaterMaterial(mossMat, waterRig.causticUniforms, 0.88);
 
-  const fernMat = new THREE.MeshStandardMaterial({ color: '#4d8e46', roughness: 0.6, side: THREE.DoubleSide });
-  enhanceUnderwaterMaterial(fernMat, waterRig.causticUniforms, 0.5);
+  const mossBrightMat = new THREE.MeshStandardMaterial({
+    map: mossTex,
+    color: '#a8d458',
+    roughness: 0.84,
+  });
+  enhanceUnderwaterMaterial(mossBrightMat, waterRig.causticUniforms, 0.98);
 
-  const ludwigiaMat = new THREE.MeshStandardMaterial({ color: '#c4584c', roughness: 0.52, side: THREE.DoubleSide });
-  enhanceUnderwaterMaterial(ludwigiaMat, waterRig.causticUniforms, 0.65);
+  // Veined aquatic plant materials
+  const vallisMat = new THREE.MeshStandardMaterial({
+    map: vallisTex,
+    color: '#ffffff',
+    roughness: 0.52,
+    side: THREE.DoubleSide,
+  });
+  enhanceUnderwaterMaterial(vallisMat, waterRig.causticUniforms, 0.58);
 
-  const terracottaMat = new THREE.MeshStandardMaterial({ color: '#c8724b', roughness: 0.78, side: THREE.DoubleSide });
-  enhanceUnderwaterMaterial(terracottaMat, waterRig.causticUniforms, 0.8);
+  const vallisYoungMat = new THREE.MeshStandardMaterial({
+    map: vallisYoungTex,
+    color: '#ffffff',
+    roughness: 0.48,
+    side: THREE.DoubleSide,
+  });
+  enhanceUnderwaterMaterial(vallisYoungMat, waterRig.causticUniforms, 0.65);
 
-  const lavaMat = new THREE.MeshStandardMaterial({ map: stoneTex, color: '#5b4b48', roughness: 0.92 });
-  enhanceUnderwaterMaterial(lavaMat, waterRig.causticUniforms, 0.7);
+  const crownMat = new THREE.MeshStandardMaterial({
+    color: '#889a5c',
+    roughness: 0.84,
+  });
+  enhanceUnderwaterMaterial(crownMat, waterRig.causticUniforms, 0.4);
 
-  const leafBotanicalMat = new THREE.MeshStandardMaterial({ color: '#9c6233', roughness: 0.82, side: THREE.DoubleSide });
-  enhanceUnderwaterMaterial(leafBotanicalMat, waterRig.causticUniforms, 0.85);
+  const fernMat = new THREE.MeshStandardMaterial({
+    map: fernTex,
+    color: '#ffffff',
+    roughness: 0.56,
+    side: THREE.DoubleSide,
+  });
+  enhanceUnderwaterMaterial(fernMat, waterRig.causticUniforms, 0.52);
 
-  const quartzMat = new THREE.MeshStandardMaterial({ map: stoneTex, color: '#dfd6c5', roughness: 0.62 });
-  enhanceUnderwaterMaterial(quartzMat, waterRig.causticUniforms, 1.0);
+  const fernYoungMat = new THREE.MeshStandardMaterial({
+    map: fernYoungTex,
+    color: '#ffffff',
+    roughness: 0.5,
+    side: THREE.DoubleSide,
+  });
+  enhanceUnderwaterMaterial(fernYoungMat, waterRig.causticUniforms, 0.6);
+
+  const rhizomeMat = new THREE.MeshStandardMaterial({
+    color: '#4f412b',
+    roughness: 0.9,
+  });
+  enhanceUnderwaterMaterial(rhizomeMat, waterRig.causticUniforms, 0.35);
+
+  const ludwigiaStemMat = new THREE.MeshStandardMaterial({
+    color: '#915543',
+    roughness: 0.58,
+  });
+  enhanceUnderwaterMaterial(ludwigiaStemMat, waterRig.causticUniforms, 0.5);
+
+  const ludwigiaNodeMat = new THREE.MeshStandardMaterial({
+    color: '#a65c4a',
+    roughness: 0.54,
+  });
+  enhanceUnderwaterMaterial(ludwigiaNodeMat, waterRig.causticUniforms, 0.55);
+
+  const ludwigiaLowerMat = new THREE.MeshStandardMaterial({
+    map: ludwigiaLowerTex,
+    color: '#ffffff',
+    roughness: 0.46,
+    side: THREE.DoubleSide,
+  });
+  enhanceUnderwaterMaterial(ludwigiaLowerMat, waterRig.causticUniforms, 0.55);
+
+  const ludwigiaMidMat = new THREE.MeshStandardMaterial({
+    map: ludwigiaMidTex,
+    color: '#ffffff',
+    roughness: 0.42,
+    side: THREE.DoubleSide,
+  });
+  enhanceUnderwaterMaterial(ludwigiaMidMat, waterRig.causticUniforms, 0.65);
+
+  const ludwigiaCrownMat = new THREE.MeshStandardMaterial({
+    map: ludwigiaCrownTex,
+    color: '#ffffff',
+    roughness: 0.36,
+    side: THREE.DoubleSide,
+  });
+  enhanceUnderwaterMaterial(ludwigiaCrownMat, waterRig.causticUniforms, 0.78);
+
+  const frogbitPadMat = new THREE.MeshStandardMaterial({
+    map: frogbitPadTex,
+    color: '#ffffff',
+    roughness: 0.44,
+    side: THREE.DoubleSide,
+  });
+
+  const frogbitBabyMat = new THREE.MeshStandardMaterial({
+    map: frogbitPadTex,
+    color: '#d4f29e',
+    roughness: 0.4,
+    side: THREE.DoubleSide,
+  });
+
+  const frogbitRootMat = new THREE.MeshStandardMaterial({
+    color: '#dfd5b8',
+    roughness: 0.85,
+    transparent: true,
+    opacity: 0.72,
+  });
+
+  const frogbitHairMat = new THREE.MeshBasicMaterial({
+    color: '#ece5cd',
+    transparent: true,
+    opacity: 0.48,
+  });
+
+  // Upgraded decoration materials
+  const terracottaHideMat = new THREE.MeshStandardMaterial({
+    map: terracottaTex,
+    color: '#ffffff',
+    vertexColors: true,
+    roughness: 0.8,
+  });
+  enhanceUnderwaterMaterial(terracottaHideMat, waterRig.causticUniforms, 0.78);
+
+  const amphoraMat = new THREE.MeshStandardMaterial({
+    map: amphoraTex,
+    color: '#ffffff',
+    vertexColors: true,
+    roughness: 0.82,
+  });
+  enhanceUnderwaterMaterial(amphoraMat, waterRig.causticUniforms, 0.76);
+
+  const amphoraHandleMat = new THREE.MeshStandardMaterial({
+    map: amphoraTex,
+    color: '#f2e8df',
+    roughness: 0.82,
+  });
+  enhanceUnderwaterMaterial(amphoraHandleMat, waterRig.causticUniforms, 0.76);
+
+  const caveShadowMat = new THREE.MeshStandardMaterial({
+    color: '#2e1b13',
+    roughness: 0.98,
+    transparent: true,
+    opacity: 0.65,
+    depthWrite: false,
+  });
+
+  const lavaMat = new THREE.MeshStandardMaterial({
+    map: lavaTex,
+    color: '#ffffff',
+    roughness: 0.93,
+  });
+  enhanceUnderwaterMaterial(lavaMat, waterRig.causticUniforms, 0.68);
+
+  const leafBotanicalMat = new THREE.MeshStandardMaterial({
+    map: almondLeafTex,
+    color: '#ffffff',
+    roughness: 0.78,
+    side: THREE.DoubleSide,
+  });
+  enhanceUnderwaterMaterial(leafBotanicalMat, waterRig.causticUniforms, 0.82);
+
+  const petioleMat = new THREE.MeshStandardMaterial({
+    color: '#5f371b',
+    roughness: 0.88,
+  });
+  enhanceUnderwaterMaterial(petioleMat, waterRig.causticUniforms, 0.5);
+
+  const quartzMilkyMat = new THREE.MeshStandardMaterial({
+    map: quartzTex,
+    color: '#f5eee0',
+    roughness: 0.46,
+  });
+  enhanceUnderwaterMaterial(quartzMilkyMat, waterRig.causticUniforms, 1.05);
+
+  const quartzWarmMat = new THREE.MeshStandardMaterial({
+    map: quartzTex,
+    color: '#e5cfb4',
+    roughness: 0.54,
+  });
+  enhanceUnderwaterMaterial(quartzWarmMat, waterRig.causticUniforms, 0.95);
+
+  const quartzRiverMat = new THREE.MeshStandardMaterial({
+    map: quartzTex,
+    color: '#c4b8a6',
+    roughness: 0.64,
+  });
+  enhanceUnderwaterMaterial(quartzRiverMat, waterRig.causticUniforms, 0.86);
+
+  // Shared reusable thick terracotta & amphora geometries
+  const thickTerracottaGeo = createThickTerracottaTunnelGeo(0.172, 0.032, 0.34);
+  const thickAmphoraGeo = createThickAmphoraGeo();
+  const tinySprigGeo = createOvateLeafGeo(0.026, 0.011, 0.004, 0.002);
 
   // Curated natural placement slots so every addition composes like a master aquascape!
   const PLANT_SLOTS: Record<PlantItemId, Array<[number, number]>> = {
@@ -144,6 +1513,16 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     ],
   };
 
+  const plantHitMat = new THREE.MeshBasicMaterial({ visible: false });
+  function addAddedPlantHit(plantSpeciesId: string, x: number, y: number, z: number, radius: number) {
+    const hit = new THREE.Mesh(new THREE.SphereGeometry(radius, 8, 6), plantHitMat);
+    hit.position.set(x, y, z);
+    hit.userData.plantId = plantSpeciesId;
+    hit.userData.skipOutline = true;
+    group.add(hit);
+    aquascape.plantPickables.push(hit);
+  }
+
   function registerPopIn(obj: THREE.Object3D, targetScale = 1.0) {
     obj.scale.setScalar(0.01);
     popIns.push({ obj, targetScale, progress: 0 });
@@ -156,127 +1535,457 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     const sy = sandHeightAt(x, z);
 
     if (id === 'mossCushion') {
+      // Multi-tiered velvety moss mound (deep shaded base + plush mid + sunlit lime crown + sprigs)
       const container = new THREE.Group();
-      // Place directly near driftwood/sand mounds & add a new shrimp perch!
       const py = sy + 0.08;
       container.position.set(x, py, z);
-      for (let k = 0; k < 4; k++) {
-        const ang = (k / 4) * Math.PI * 2 + index;
-        const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(0.085, 3), mossMat);
-        puff.scale.set(1.25, 0.5, 1.15);
-        puff.position.set(Math.cos(ang) * 0.055, (k === 0 ? 0.02 : 0), Math.sin(ang) * 0.055);
-        puff.castShadow = true;
-        puff.receiveShadow = true;
-        container.add(puff);
+
+      // Deep shaded anchor cushions
+      for (let k = 0; k < 3; k++) {
+        const ang = (k / 3) * Math.PI * 2 + index * 0.9;
+        const basePuff = new THREE.Mesh(createMossPuffGeo(0.088, index * 11 + k), mossDarkMat);
+        basePuff.position.set(Math.cos(ang) * 0.062, -0.014, Math.sin(ang) * 0.058);
+        basePuff.rotation.y = ang;
+        basePuff.castShadow = true;
+        basePuff.receiveShadow = true;
+        container.add(basePuff);
       }
+
+      // Plush mid-emerald velvet cushions
+      for (let k = 0; k < 4; k++) {
+        const ang = (k / 4) * Math.PI * 2 + index * 1.3 + 0.5;
+        const midPuff = new THREE.Mesh(
+          createMossPuffGeo(0.072 + (k % 2) * 0.012, index * 19 + k + 7),
+          mossMat
+        );
+        midPuff.position.set(
+          Math.cos(ang) * 0.044,
+          k === 0 ? 0.022 : 0.008,
+          Math.sin(ang) * 0.042
+        );
+        midPuff.rotation.y = ang * 1.4;
+        midPuff.castShadow = true;
+        midPuff.receiveShadow = true;
+        container.add(midPuff);
+      }
+
+      // Sunlit chartreuse crown puffs catching water caustics
+      for (let k = 0; k < 2; k++) {
+        const ang = k * Math.PI + index * 0.7;
+        const crownPuff = new THREE.Mesh(
+          createMossPuffGeo(0.048 - k * 0.008, index * 29 + k + 23),
+          mossBrightMat
+        );
+        crownPuff.position.set(Math.cos(ang) * 0.022, 0.032 - k * 0.006, Math.sin(ang) * 0.02);
+        crownPuff.castShadow = true;
+        crownPuff.receiveShadow = true;
+        container.add(crownPuff);
+      }
+
+      // Tiny sunlit moss sprigs peeking from the cushion top
+      for (let s = 0; s < 5; s++) {
+        const ang = (s / 5) * Math.PI * 2 + index;
+        const sprig = new THREE.Mesh(tinySprigGeo, mossBrightMat);
+        sprig.position.set(Math.cos(ang) * 0.035, 0.036, Math.sin(ang) * 0.035);
+        sprig.rotation.set(0.35, ang, 0.18);
+        sprig.userData.skipOutline = true;
+        container.add(sprig);
+      }
+
       group.add(container);
       registerPopIn(container, 1);
       aquascape.shrimpPerches.push(new THREE.Vector3(x, py + 0.06, z));
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, py + 0.09, z));
       aquascape.habitat.mossPatchCount += 1;
+      addAddedPlantHit('moss', x, py + 0.03, z, 0.16);
       return container.position.clone();
     }
 
     if (id === 'vallisneria') {
+      // Veined Vallisneria ribbon cluster with basal rosette crown & creeping stolon runner
       const cluster = new THREE.Group();
       cluster.position.set(x, sy - 0.02, z);
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2 + index;
-        const h = 0.95 + (i % 3) * 0.22;
-        const blade = new THREE.Mesh(createPointedLeafGeo(h, 0.082, 0.16), vallisMat);
-        blade.position.set(Math.cos(a) * 0.07, 0, Math.sin(a) * 0.07);
-        blade.rotation.y = a + 0.4;
+
+      // Compact basal crown sheath nestled in sand
+      const crown = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), crownMat);
+      crown.scale.set(1.25, 0.58, 1.15);
+      crown.position.set(0, 0.022, 0);
+      crown.receiveShadow = true;
+      cluster.add(crown);
+
+      // Creeping stolon runner & emerging baby daughter shoot
+      const stolonAng = index * 1.4 + 0.6;
+      const sx = Math.cos(stolonAng) * 0.12;
+      const sz = Math.sin(stolonAng) * 0.12;
+      const stolonCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.018, 0),
+        new THREE.Vector3(sx * 0.5, 0.028, sz * 0.5),
+        new THREE.Vector3(sx, 0.014, sz),
+      ]);
+      const stolon = new THREE.Mesh(new THREE.TubeGeometry(stolonCurve, 8, 0.008, 6, false), crownMat);
+      stolon.userData.skipOutline = true;
+      cluster.add(stolon);
+
+      const babyCrown = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 6), crownMat);
+      babyCrown.scale.set(1.1, 0.65, 1.1);
+      babyCrown.position.set(sx, 0.016, sz);
+      babyCrown.userData.skipOutline = true;
+      cluster.add(babyCrown);
+
+      // 8 sculpted veined ribbon blades (outer mature + inner young sunlit shoots)
+      const bladeCount = 8;
+      for (let i = 0; i < bladeCount; i++) {
+        const isYoung = i >= 6;
+        const a = (i / bladeCount) * Math.PI * 2 + index * 0.9;
+        const rad = isYoung ? 0.022 : 0.048 + (i % 2) * 0.016;
+        const h = isYoung ? 0.58 + (i - 6) * 0.16 : 0.92 + (i % 3) * 0.21;
+        const w = isYoung ? 0.058 : 0.08 + (i % 2) * 0.014;
+        const curve = (isYoung ? 0.09 : 0.16 + (i % 3) * 0.045) * (i % 2 === 0 ? 1 : 0.82);
+        const twist = (i % 2 === 0 ? 1 : -1) * (0.42 + (i % 3) * 0.16);
+
+        const blade = new THREE.Mesh(
+          createVallisneriaBladeGeo(h, w, curve, twist),
+          isYoung ? vallisYoungMat : vallisMat
+        );
+        blade.position.set(Math.cos(a) * rad, 0.01, Math.sin(a) * rad);
+        blade.rotation.y = a + 0.35;
         blade.castShadow = true;
         cluster.add(blade);
-        sways.push({ obj: blade, baseX: 0, baseZ: 0, amp: 0.05, speed: 1.1 + i * 0.1, phase: x * 3 + i });
+        sways.push({
+          obj: blade,
+          baseX: 0,
+          baseZ: 0,
+          amp: isYoung ? 0.04 : 0.052,
+          speed: 1.05 + (i % 4) * 0.12,
+          phase: x * 3 + i * 0.85,
+        });
       }
+
+      // 2 delicate daughter-shoot blades rising from the creeping stolon
+      for (let b = 0; b < 2; b++) {
+        const subBlade = new THREE.Mesh(
+          createVallisneriaBladeGeo(0.36 + b * 0.12, 0.046, 0.075, b === 0 ? 0.3 : -0.3),
+          vallisYoungMat
+        );
+        subBlade.position.set(sx, 0.01, sz);
+        subBlade.rotation.y = stolonAng + (b - 0.5) * 1.4;
+        subBlade.castShadow = true;
+        cluster.add(subBlade);
+        sways.push({
+          obj: subBlade,
+          baseX: 0,
+          baseZ: 0,
+          amp: 0.042,
+          speed: 1.25 + b * 0.15,
+          phase: z * 3 + b * 1.7,
+        });
+      }
+
       group.add(cluster);
       registerPopIn(cluster, 1);
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, Math.min(WATER_Y - 0.2, sy + 1.05), z));
       aquascape.habitat.plantClusterCount += 1;
+      addAddedPlantHit('vallisneria', x, sy + 0.62, z, 0.24);
       return cluster.position.clone();
     }
 
     if (id === 'javaFern') {
+      // Sculpted Java Fern with creeping knotty basal rhizome, holdfast rootlets & veined ruffled fronds
       const fern = new THREE.Group();
-      fern.position.set(x, sy - 0.02, z);
+      fern.position.set(x, sy - 0.01, z);
       fern.rotation.y = index * 1.1;
-      for (let f = 0; f < 5; f++) {
+
+      // Creeping horizontal basal rhizome
+      const rhizomeCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.12, 0.022, 0.018),
+        new THREE.Vector3(-0.04, 0.032, -0.01),
+        new THREE.Vector3(0.05, 0.028, 0.012),
+        new THREE.Vector3(0.13, 0.022, -0.008),
+      ]);
+      const rhizome = new THREE.Mesh(
+        new THREE.TubeGeometry(rhizomeCurve, 12, 0.016, 7, false),
+        rhizomeMat
+      );
+      rhizome.castShadow = true;
+      rhizome.receiveShadow = true;
+      fern.add(rhizome);
+
+      // Fine dark holdfast rootlets gripping down into the sand
+      for (let r = 0; r < 6; r++) {
+        const rt = 0.12 + (r / 5) * 0.76;
+        const rp = rhizomeCurve.getPointAt(rt);
+        const side = r % 2 === 0 ? 1 : -1;
+        const rootCurve = new THREE.CatmullRomCurve3([
+          rp.clone(),
+          new THREE.Vector3(rp.x + side * 0.02, rp.y - 0.02, rp.z + side * 0.035),
+          new THREE.Vector3(rp.x + side * 0.035, -0.025, rp.z + side * 0.065),
+        ]);
+        const rootlet = new THREE.Mesh(
+          new THREE.TubeGeometry(rootCurve, 5, 0.0038, 4, false),
+          rhizomeMat
+        );
+        rootlet.userData.skipOutline = true;
+        fern.add(rootlet);
+      }
+
+      // 6 lush veined Java Fern fronds arching organically from the rhizome
+      const frondCount = 6;
+      for (let f = 0; f < frondCount; f++) {
+        const isYoung = f === frondCount - 1;
+        const ft = 0.14 + (f / (frondCount - 1)) * 0.74;
+        const anchor = rhizomeCurve.getPointAt(ft);
+
         const pivot = new THREE.Group();
-        const baseZ = (f - 2) * 0.13;
-        pivot.rotation.y = (f - 2) * 0.45;
-        pivot.rotation.z = baseZ;
-        const fh = 0.72 + (f % 3) * 0.14;
-        pivot.add(new THREE.Mesh(createPointedLeafGeo(fh, 0.025, 0.12), fernMat));
-        for (let p = 1; p <= 4; p++) {
-          const pt = p / 5;
+        pivot.position.copy(anchor);
+        const baseZ = ((f - 2.5) / 2.5) * 0.24;
+        const baseX = (f % 2 === 0 ? 1 : -1) * 0.14;
+        pivot.rotation.set(baseX, (f - 2.5) * 0.52, baseZ);
+
+        const fh = isYoung ? 0.44 : 0.68 + (f % 3) * 0.14;
+        const fw = isYoung ? 0.10 : 0.145 + (f % 2) * 0.022;
+        const curve = isYoung ? 0.09 : 0.15 + (f % 3) * 0.035;
+
+        // Main veined ruffled lanceolate frond blade
+        const mainBlade = new THREE.Mesh(
+          createJavaFernBladeGeo(fh, fw, curve, index * 7 + f * 2.1),
+          isYoung ? fernYoungMat : fernMat
+        );
+        mainBlade.castShadow = true;
+        pivot.add(mainBlade);
+
+        // Trident-style botanical side lobes on mature fronds for lush fern silhouette
+        if (!isYoung) {
           for (const side of [-1, 1]) {
-            const lf = new THREE.Mesh(createPointedLeafGeo(0.17, 0.052, 0.025), fernMat);
-            lf.position.set(0, fh * pt, Math.pow(pt, 1.7) * 0.12);
-            lf.rotation.z = side * 0.92;
-            pivot.add(lf);
+            const lobeLen = fh * 0.36;
+            const lobe = new THREE.Mesh(
+              createJavaFernBladeGeo(lobeLen, fw * 0.46, 0.04, f * 3.1 + side),
+              fernMat
+            );
+            const lt = 0.38 + (side > 0 ? 0.08 : 0);
+            lobe.position.set(0, fh * lt, Math.pow(lt, 1.65) * curve);
+            lobe.rotation.set(0.08, side * 0.25, side * 0.68);
+            lobe.castShadow = true;
+            pivot.add(lobe);
           }
         }
+
         fern.add(pivot);
-        sways.push({ obj: pivot, baseX: 0, baseZ, amp: 0.04, speed: 0.95 + f * 0.1, phase: z * 3 + f });
+        sways.push({
+          obj: pivot,
+          baseX,
+          baseZ,
+          amp: 0.038,
+          speed: 0.92 + f * 0.09,
+          phase: z * 3 + f * 1.1,
+        });
       }
+
       group.add(fern);
       registerPopIn(fern, 1);
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, sy + 0.65, z));
       aquascape.habitat.plantClusterCount += 1;
+      addAddedPlantHit('javaFern', x, sy + 0.36, z, 0.24);
       return fern.position.clone();
     }
 
     if (id === 'ludwigia') {
+      // Lush multi-stem Red Ludwigia: curving stems, visible node rings, decussate ovate veined leaves
+      // transitioning smoothly from olive-bronze lower foliage to glowing sunlit rosy-crimson crowns!
       const stemGroup = new THREE.Group();
       stemGroup.position.set(x, sy - 0.02, z);
-      for (let s = 0; s < 3; s++) {
+
+      const stemSpecs = [
+        { ox: 0.0, oz: -0.015, h: 1.14, leanX: 0.04, leanZ: 0.025, tiers: 8 },
+        { ox: -0.075, oz: 0.025, h: 0.96, leanX: -0.065, leanZ: 0.04, tiers: 7 },
+        { ox: 0.078, oz: 0.018, h: 0.88, leanX: 0.06, leanZ: 0.035, tiers: 7 },
+        { ox: -0.032, oz: -0.068, h: 0.78, leanX: -0.035, leanZ: -0.045, tiers: 6 },
+        { ox: 0.042, oz: 0.065, h: 0.66, leanX: 0.045, leanZ: 0.055, tiers: 5 },
+      ];
+
+      stemSpecs.forEach((sp, s) => {
         const stem = new THREE.Group();
-        const h = 0.85 + s * 0.2;
-        stem.position.set((s - 1) * 0.065, 0, (s % 2 - 0.5) * 0.05);
-        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, h, 6), ludwigiaMat);
-        stalk.position.y = h * 0.5;
+        stem.position.set(sp.ox, 0, sp.oz);
+
+        // Gently curving organic stem curve
+        const stemCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(sp.leanX * 0.35, sp.h * 0.34, sp.leanZ * 0.25),
+          new THREE.Vector3(sp.leanX * 0.78, sp.h * 0.68, sp.leanZ * 0.72),
+          new THREE.Vector3(sp.leanX, sp.h, sp.leanZ),
+        ]);
+
+        const stalk = new THREE.Mesh(
+          new THREE.TubeGeometry(stemCurve, 12, 0.0085, 6, false),
+          ludwigiaStemMat
+        );
+        stalk.castShadow = true;
         stem.add(stalk);
 
-        for (let tier = 1; tier <= 6; tier++) {
-          const ty = (tier / 6.5) * h;
-          const pairYaw = tier * 1.15;
+        const upVec = new THREE.Vector3(0, 1, 0);
+        const nodeGeo = new THREE.TorusGeometry(0.0105, 0.0036, 6, 10);
+        nodeGeo.rotateX(Math.PI * 0.5);
+
+        for (let tier = 1; tier <= sp.tiers; tier++) {
+          const nt = 0.14 + (tier / (sp.tiers + 0.35)) * 0.84;
+          const pt = stemCurve.getPointAt(nt);
+          const tan = stemCurve.getTangentAt(nt).normalize();
+
+          // Visible slightly swollen botanical node ring
+          const nodeRing = new THREE.Mesh(nodeGeo, ludwigiaNodeMat);
+          nodeRing.position.copy(pt);
+          nodeRing.quaternion.setFromUnitVectors(upVec, tan);
+          nodeRing.userData.skipOutline = true;
+          stem.add(nodeRing);
+
+          // Natural color transition: olive-bronze lower -> russet mid -> glowing rosy-crimson crown
+          const leafMat =
+            nt < 0.40 ? ludwigiaLowerMat : nt < 0.70 ? ludwigiaMidMat : ludwigiaCrownMat;
+
+          // Leaf size peaks mid-stem and tapers into a tender sunlit rosette at the crown
+          const sizeFactor = nt > 0.85 ? 0.64 : 0.85 + Math.sin(nt * Math.PI) * 0.28;
+          const leafLen = 0.135 * sizeFactor;
+          const leafWid = 0.088 * sizeFactor;
+          const leafGeo = createOvateLeafGeo(leafLen, leafWid, 0.024 * sizeFactor, -0.011);
+
+          // True opposite decussate phyllotaxis (90 deg rotation per tier + tiny organic jitter)
+          const pairYaw = tier * (Math.PI * 0.5) + s * 0.65 + Math.sin(tier * 2.1 + index) * 0.12;
+          // Lower leaves spread wide; sunlit crown leaves cup gracefully upward
+          const spreadPitch = THREE.MathUtils.lerp(1.12, 0.42, Math.pow(nt, 1.4));
+
           for (const side of [-1, 1]) {
-            const leafGeo = new THREE.SphereGeometry(0.058, 8, 6);
-            leafGeo.scale(0.82, 1.35, 0.16);
-            leafGeo.translate(0, 0.06, 0);
-            const leaf = new THREE.Mesh(leafGeo, ludwigiaMat);
-            leaf.position.set(0, ty, 0);
-            leaf.rotation.set(0, pairYaw + (side > 0 ? 0 : Math.PI), side * 0.95);
+            const leafPivot = new THREE.Group();
+            leafPivot.position.copy(pt);
+            leafPivot.quaternion.setFromUnitVectors(upVec, tan);
+            leafPivot.rotateY(pairYaw + (side > 0 ? 0 : Math.PI));
+
+            const leaf = new THREE.Mesh(leafGeo, leafMat);
+            leaf.rotation.x = spreadPitch;
+            leaf.position.z = 0.008;
             leaf.castShadow = true;
-            stem.add(leaf);
+            leafPivot.add(leaf);
+            stem.add(leafPivot);
           }
         }
+
+        // Tiny glowing crimson apical bud pair crowning the stem apex
+        const apexPt = stemCurve.getPointAt(0.99);
+        const budGeo = createOvateLeafGeo(0.052, 0.032, 0.008, 0.006);
+        for (const side of [-1, 1]) {
+          const bud = new THREE.Mesh(budGeo, ludwigiaCrownMat);
+          bud.position.copy(apexPt);
+          bud.rotation.set(0.26 * side, s * 0.9, side * 0.22);
+          bud.castShadow = true;
+          stem.add(bud);
+        }
+
         stemGroup.add(stem);
-        sways.push({ obj: stem, baseX: 0, baseZ: 0, amp: 0.045, speed: 1.0 + s * 0.15, phase: x * 4 + s });
-      }
+        sways.push({
+          obj: stem,
+          baseX: 0,
+          baseZ: 0,
+          amp: 0.044,
+          speed: 0.96 + s * 0.11,
+          phase: x * 4 + s * 1.15,
+        });
+      });
+
       group.add(stemGroup);
       registerPopIn(stemGroup, 1);
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, sy + 0.95, z));
       aquascape.habitat.plantClusterCount += 1;
+      addAddedPlantHit('ludwigia', x, sy + 0.52, z, 0.25);
       return stemGroup.position.clone();
     }
 
     if (id === 'frogbit') {
-      const cluster = new THREE.Group();
+      // Sculpted veined Frogbit floating rosettes with cupped heart-notched pads & feathery trailing roots
       for (let k = 0; k < 3; k++) {
-        const ox = (k - 1) * 0.13;
-        const oz = (k % 2 - 0.5) * 0.11;
+        const ox = (k - 1) * 0.145;
+        const oz = (k % 2 - 0.5) * 0.125;
         const pg = new THREE.Group();
-        const padGeo = new THREE.CircleGeometry(0.11 - k * 0.015, 16, 0.25, Math.PI * 1.84);
-        padGeo.rotateX(-Math.PI * 0.5);
-        pg.add(new THREE.Mesh(padGeo, vallisMat));
+        const padScale = 1.0 - k * 0.13;
+
+        // Primary mature cupped floating pad
+        const mainRadius = 0.105 * padScale;
+        const mainPad = new THREE.Mesh(createFrogbitPadGeo(mainRadius), frogbitPadMat);
+        mainPad.rotation.y = index * 1.7 + k * 2.1;
+        mainPad.castShadow = true;
+        pg.add(mainPad);
+
+        // Companion overlapping medium pad
+        const compPad = new THREE.Mesh(createFrogbitPadGeo(mainRadius * 0.68), frogbitPadMat);
+        compPad.position.set(
+          Math.cos(k * 2.4 + 0.8) * mainRadius * 0.72,
+          0.003,
+          Math.sin(k * 2.4 + 0.8) * mainRadius * 0.72
+        );
+        compPad.rotation.set(0.06, k * 2.4 + 3.4, -0.05);
+        pg.add(compPad);
+
+        // Tender bright-lime baby center leaf sprouting from rosette crown
+        const babyPad = new THREE.Mesh(createFrogbitPadGeo(mainRadius * 0.36), frogbitBabyMat);
+        babyPad.position.set(-mainRadius * 0.16, 0.009, mainRadius * 0.14);
+        babyPad.rotation.set(-0.18, k * 1.5, 0.14);
+        babyPad.userData.skipOutline = true;
+        pg.add(babyPad);
+
+        // Small submerged rosette crown bulb beneath the pad
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.014 * padScale, 6, 5), crownMat);
+        bulb.position.set(0, -0.01, 0);
+        bulb.userData.skipOutline = true;
+        pg.add(bulb);
+
+        // Feathery trailing Frogbit roots (skipOutline = true so fine roots stay delicate!)
+        const rootCount = 4;
+        for (let r = 0; r < rootCount; r++) {
+          const rAng = (r / rootCount) * Math.PI * 2 + k * 0.9;
+          const rLen = (0.19 + (r % 3) * 0.075) * padScale;
+          const swayX = Math.cos(rAng) * 0.022;
+          const swayZ = Math.sin(rAng) * 0.022;
+
+          const rootCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(Math.cos(rAng) * 0.01, -0.008, Math.sin(rAng) * 0.01),
+            new THREE.Vector3(swayX, -rLen * 0.38, swayZ),
+            new THREE.Vector3(-swayX * 0.65, -rLen * 0.74, swayZ * 1.15),
+            new THREE.Vector3(swayX * 0.45, -rLen, -swayZ * 0.4),
+          ]);
+          const primaryRoot = new THREE.Mesh(
+            new THREE.TubeGeometry(rootCurve, 8, 0.0026, 4, false),
+            frogbitRootMat
+          );
+          primaryRoot.userData.skipOutline = true;
+          pg.add(primaryRoot);
+
+          // Delicate feathery lateral root-hair filaments along the root curtain
+          const hairCount = 5;
+          for (let h = 0; h < hairCount; h++) {
+            const ht = 0.25 + (h / (hairCount - 1)) * 0.66;
+            const hp = rootCurve.getPointAt(ht);
+            const hLen = (0.028 + (1 - ht) * 0.022) * padScale;
+            const hairGeo = new THREE.CylinderGeometry(0.0011, 0.0004, hLen, 3);
+            hairGeo.translate(0, -hLen * 0.5, 0);
+
+            for (const side of [-1, 1]) {
+              const hair = new THREE.Mesh(hairGeo, frogbitHairMat);
+              hair.position.copy(hp);
+              hair.rotation.set(
+                (h % 2 === 0 ? 1 : -1) * 0.24,
+                rAng + h * 0.6,
+                side * (0.68 + (h % 2) * 0.16)
+              );
+              hair.userData.skipOutline = true;
+              pg.add(hair);
+            }
+          }
+        }
+
         pg.position.set(x + ox, WATER_Y + 0.007, z + oz);
         group.add(pg);
         registerPopIn(pg, 1);
         floats.push({ obj: pg, bx: x + ox, bz: z + oz, phase: index * 2.1 + k * 1.3 });
       }
       aquascape.habitat.plantClusterCount += 1;
+      addAddedPlantHit('frogbit', x, WATER_Y, z, 0.2);
       return new THREE.Vector3(x, WATER_Y, z);
     }
 
@@ -290,29 +1999,64 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     const sy = sandHeightAt(x, z);
 
     if (id === 'terracottaHide') {
-      // Cozy half-buried curved clay shelter arch with mossy accent!
+      // True thick-walled hollow curved clay tunnel with beveled rims, dark cozy interior shadow,
+      // sand-nestled base pebbles, and layered velvety roof moss!
       const hide = new THREE.Group();
       hide.position.set(x, sy + 0.01, z);
       hide.rotation.y = rotY;
 
-      const archGeo = new THREE.CylinderGeometry(0.16, 0.17, 0.34, 20, 1, true, 0, Math.PI);
-      archGeo.rotateZ(Math.PI * 0.5);
-      const arch = new THREE.Mesh(archGeo, terracottaMat);
-      arch.castShadow = true;
-      arch.receiveShadow = true;
-      hide.add(arch);
+      const tunnel = new THREE.Mesh(thickTerracottaGeo, terracottaHideMat);
+      tunnel.castShadow = true;
+      tunnel.receiveShadow = true;
+      hide.add(tunnel);
 
-      // Cute rim lip on front
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.162, 0.016, 10, 20, Math.PI), terracottaMat);
-      rim.rotation.y = Math.PI * 0.5;
-      rim.position.x = 0.17;
-      hide.add(rim);
+      // Cozy soft dark interior ground shadow inside the shelter floor
+      const floorShadowGeo = new THREE.CircleGeometry(0.135, 16);
+      floorShadowGeo.rotateX(-Math.PI * 0.5);
+      const floorShadow = new THREE.Mesh(floorShadowGeo, caveShadowMat);
+      floorShadow.scale.set(1.22, 1.0, 0.96);
+      floorShadow.position.set(0, 0.005, 0);
+      floorShadow.userData.skipOutline = true;
+      hide.add(floorShadow);
 
-      // Little tuft of velvet moss perched on top of the clay cave
-      const mossCap = new THREE.Mesh(new THREE.IcosahedronGeometry(0.068, 2), mossMat);
-      mossCap.scale.set(1.4, 0.42, 1.0);
-      mossCap.position.set(0, 0.168, 0);
-      hide.add(mossCap);
+      // Sand-nestled river pebbles anchoring both lower flanks of the clay tunnel
+      const basePebbles = [
+        { px: 0.11, pz: 0.185, rx: 0.036, ry: 0.022, rz: 0.03, mat: quartzRiverMat },
+        { px: -0.05, pz: 0.195, rx: 0.028, ry: 0.018, rz: 0.024, mat: quartzWarmMat },
+        { px: 0.15, pz: -0.175, rx: 0.032, ry: 0.02, rz: 0.028, mat: quartzMilkyMat },
+        { px: -0.09, pz: -0.188, rx: 0.038, ry: 0.024, rz: 0.032, mat: quartzRiverMat },
+        { px: -0.15, pz: 0.165, rx: 0.022, ry: 0.015, rz: 0.02, mat: quartzWarmMat },
+      ];
+      basePebbles.forEach((bp, pi) => {
+        const peb = new THREE.Mesh(
+          createQuartzPebbleGeo(bp.rx, bp.ry, bp.rz, index * 31 + pi * 7),
+          bp.mat
+        );
+        peb.position.set(bp.px, bp.ry * 0.36, bp.pz);
+        peb.rotation.y = pi * 1.2 + index;
+        peb.castShadow = true;
+        peb.receiveShadow = true;
+        hide.add(peb);
+      });
+
+      // Layered velvety moss clinging organically to the sunlit curved clay roof
+      const roofMossSpecs = [
+        { mx: -0.05, my: 0.171, mz: -0.035, r: 0.058, rotZ: 0.04, rotX: -0.18, mat: mossDarkMat },
+        { mx: 0.045, my: 0.168, mz: 0.04, r: 0.054, rotZ: -0.05, rotX: 0.22, mat: mossDarkMat },
+        { mx: 0.0, my: 0.178, mz: 0.0, r: 0.062, rotZ: 0.0, rotX: 0.0, mat: mossMat },
+        { mx: -0.085, my: 0.162, mz: 0.045, r: 0.044, rotZ: 0.08, rotX: 0.26, mat: mossMat },
+        { mx: 0.075, my: 0.158, mz: -0.048, r: 0.042, rotZ: -0.06, rotX: -0.28, mat: mossMat },
+        { mx: 0.012, my: 0.194, mz: 0.01, r: 0.038, rotZ: 0.0, rotX: 0.04, mat: mossBrightMat },
+        { mx: -0.038, my: 0.188, mz: -0.018, r: 0.03, rotZ: 0.04, rotX: -0.08, mat: mossBrightMat },
+      ];
+      roofMossSpecs.forEach((ms, mi) => {
+        const puff = new THREE.Mesh(createMossPuffGeo(ms.r, index * 17 + mi * 5), ms.mat);
+        puff.position.set(ms.mx, ms.my, ms.mz);
+        puff.rotation.set(ms.rotX, mi * 1.1, ms.rotZ);
+        puff.castShadow = true;
+        puff.receiveShadow = true;
+        hide.add(puff);
+      });
 
       group.add(hide);
       registerPopIn(hide, 1);
@@ -327,30 +2071,81 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     }
 
     if (id === 'lavaRock') {
-      // Sculpted dark craggy volcanic bio-filter stone with moss flecks
+      // Multi-tiered craggy volcanic basalt formation: primary spire + secondary outcrop +
+      // shoulder shelf + volcanic chips + lush crevice moss!
       const rockGroup = new THREE.Group();
       rockGroup.position.set(x, sy + 0.12, z);
       rockGroup.rotation.y = rotY;
 
-      const geo = new THREE.IcosahedronGeometry(0.22, 3);
-      const pos = geo.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        const vx = pos.getX(i);
-        const vy = pos.getY(i);
-        const vz = pos.getZ(i);
-        const crag = 1.0 + Math.sin(vx * 18 + index) * 0.14 + Math.cos(vy * 16) * 0.12 + Math.sin(vz * 19) * 0.1;
-        pos.setXYZ(i, vx * crag * 1.05, vy * crag * 1.25, vz * crag * 0.95);
-      }
-      geo.computeVertexNormals();
-      const rock = new THREE.Mesh(geo, lavaMat);
-      rock.castShadow = true;
-      rock.receiveShadow = true;
-      rockGroup.add(rock);
+      // 1. Primary sculpted volcanic basalt spire
+      const primary = new THREE.Mesh(
+        createLavaRockGeo(0.20, 0.265, 0.18, index * 13 + 3, 3),
+        lavaMat
+      );
+      primary.position.set(0.01, 0.015, 0);
+      primary.rotation.set(0.06, 0.3, -0.08);
+      primary.castShadow = true;
+      primary.receiveShadow = true;
+      rockGroup.add(primary);
 
-      const mossDot = new THREE.Mesh(new THREE.IcosahedronGeometry(0.07, 2), mossMat);
-      mossDot.scale.set(1.2, 0.5, 1.1);
-      mossDot.position.set(0.04, 0.22, 0.03);
-      rockGroup.add(mossDot);
+      // 2. Secondary angular side outcrop buttress
+      const secondary = new THREE.Mesh(
+        createLavaRockGeo(0.145, 0.155, 0.135, index * 17 + 11, 3),
+        lavaMat
+      );
+      secondary.position.set(-0.145, -0.045, 0.075);
+      secondary.rotation.set(-0.12, 1.2, 0.18);
+      secondary.castShadow = true;
+      secondary.receiveShadow = true;
+      rockGroup.add(secondary);
+
+      // 3. Lower rear-flank basalt shelf
+      const shoulder = new THREE.Mesh(
+        createLavaRockGeo(0.115, 0.095, 0.11, index * 23 + 19, 2),
+        lavaMat
+      );
+      shoulder.position.set(0.135, -0.075, -0.06);
+      shoulder.rotation.set(0.14, -0.7, -0.15);
+      shoulder.castShadow = true;
+      shoulder.receiveShadow = true;
+      rockGroup.add(shoulder);
+
+      // 4. Small volcanic rubble chips nestled into the sand around the base
+      const chipSpecs = [
+        { cx: 0.12, cy: -0.105, cz: 0.13, rx: 0.044, ry: 0.028, rz: 0.036 },
+        { cx: -0.19, cy: -0.108, cz: -0.05, rx: 0.038, ry: 0.025, rz: 0.034 },
+        { cx: 0.01, cy: -0.11, cz: 0.18, rx: 0.03, ry: 0.02, rz: 0.026 },
+      ];
+      chipSpecs.forEach((ch, ci) => {
+        const chip = new THREE.Mesh(
+          createLavaRockGeo(ch.rx, ch.ry, ch.rz, index * 29 + ci * 9, 2),
+          lavaMat
+        );
+        chip.position.set(ch.cx, ch.cy, ch.cz);
+        chip.rotation.y = ci * 1.7 + index;
+        chip.castShadow = true;
+        chip.receiveShadow = true;
+        rockGroup.add(chip);
+      });
+
+      // 5. Lush layered moss nestled in the volcanic crevices & sunlit ledge
+      const creviceMoss = [
+        { mx: -0.075, my: 0.055, mz: 0.065, r: 0.056, mat: mossDarkMat },
+        { mx: -0.06, my: 0.072, mz: 0.075, r: 0.044, mat: mossMat },
+        { mx: -0.05, my: 0.088, mz: 0.078, r: 0.028, mat: mossBrightMat },
+        { mx: 0.09, my: -0.01, mz: -0.025, r: 0.048, mat: mossDarkMat },
+        { mx: 0.088, my: 0.01, mz: -0.02, r: 0.036, mat: mossMat },
+        { mx: 0.032, my: 0.235, mz: 0.025, r: 0.052, mat: mossMat },
+        { mx: 0.04, my: 0.254, mz: 0.03, r: 0.034, mat: mossBrightMat },
+      ];
+      creviceMoss.forEach((cm, mi) => {
+        const mossDot = new THREE.Mesh(createMossPuffGeo(cm.r, index * 37 + mi * 5), cm.mat);
+        mossDot.position.set(cm.mx, cm.my, cm.mz);
+        mossDot.rotation.y = mi * 1.3;
+        mossDot.castShadow = true;
+        mossDot.receiveShadow = true;
+        rockGroup.add(mossDot);
+      });
 
       group.add(rockGroup);
       registerPopIn(rockGroup, 1);
@@ -364,62 +2159,105 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     }
 
     if (id === 'almondLeaf') {
-      // Gently curled warm autumn botanical Catappa leaf resting on the sand!
-      const leafGeo = new THREE.PlaneGeometry(0.28, 0.42, 6, 10);
-      leafGeo.rotateX(-Math.PI * 0.5);
-      const pos = leafGeo.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        const lx = pos.getX(i);
-        const lz = pos.getZ(i);
-        const nz = (lz + 0.21) / 0.42; // 0..1
-        const shape = Math.sin(nz * Math.PI);
-        const curlY = Math.pow(Math.abs(lx) / 0.14, 1.7) * 0.045 + Math.sin(nz * Math.PI * 1.5) * 0.018;
-        pos.setXYZ(i, lx * Math.max(0.08, shape), curlY, lz);
-      }
-      leafGeo.computeVertexNormals();
-      const leaf = new THREE.Mesh(leafGeo, leafBotanicalMat);
-      leaf.position.set(x, sy + 0.018, z);
-      leaf.rotation.y = rotY;
-      leaf.receiveShadow = true;
-      leaf.castShadow = true;
-      group.add(leaf);
-      registerPopIn(leaf, 1);
+      // Realistically contoured curled dried Catappa leaf with veined botanical texture,
+      // sculpted midrib ridge, curled margins, and woody petiole stem!
+      const leafGroup = new THREE.Group();
+      leafGroup.position.set(x, sy + 0.018, z);
+      leafGroup.rotation.y = rotY;
+
+      const seed = index * 1.9 + 0.7;
+      const leafGeo = createCatappaLeafGeo(seed);
+      const leafMesh = new THREE.Mesh(leafGeo, leafBotanicalMat);
+      leafMesh.receiveShadow = true;
+      leafMesh.castShadow = true;
+      leafGroup.add(leafMesh);
+
+      // Sculpted woody petiole stem extending smoothly along the leaf's dorsal midrib spine
+      const petioleCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.024, 0.275), // protruding wooden petiole stem tip
+        new THREE.Vector3(0, 0.013, 0.22), // leaf base collar
+        new THREE.Vector3(0, 0.022 + Math.sin(seed * 0.4) * 0.008, 0.06),
+        new THREE.Vector3(0, 0.024 + Math.sin(1.45 * Math.PI * 0.65 + seed * 0.4) * 0.01, -0.10),
+        new THREE.Vector3(0, 0.028, -0.18),
+      ]);
+      const petioleTube = new THREE.Mesh(
+        new THREE.TubeGeometry(petioleCurve, 14, 0.0052, 6, false),
+        petioleMat
+      );
+      petioleTube.userData.skipOutline = true;
+      leafGroup.add(petioleTube);
+
+      // Tiny woody petiole base knob
+      const stemCap = new THREE.Mesh(new THREE.SphereGeometry(0.0068, 6, 5), petioleMat);
+      stemCap.position.set(0, 0.024, 0.276);
+      stemCap.userData.skipOutline = true;
+      leafGroup.add(stemCap);
+
+      group.add(leafGroup);
+      registerPopIn(leafGroup, 1);
 
       aquascape.shrimpPerches.push(new THREE.Vector3(x, sy + 0.055, z));
-      return leaf.position.clone();
+      return leafGroup.position.clone();
     }
 
     if (id === 'amphora') {
-      // Cute miniature tipped earthenware amphora jar half-nestled into the sand!
+      // True thick-walled miniature earthenware amphora with hollow recessed dark interior,
+      // collared rim lip, gracefully ribbed belly, sculpted twin handles with attachment tabs,
+      // weathered clay patina texture, and creeping sunlit moss!
       const jar = new THREE.Group();
       jar.position.set(x, sy + 0.095, z);
       jar.rotation.set(0.18, rotY, Math.PI * 0.44);
 
-      const pts = [
-        new THREE.Vector2(0.02, -0.14),
-        new THREE.Vector2(0.095, -0.09),
-        new THREE.Vector2(0.125, -0.01),
-        new THREE.Vector2(0.095, 0.08),
-        new THREE.Vector2(0.055, 0.14),
-        new THREE.Vector2(0.072, 0.175),
-      ];
-      const lathe = new THREE.Mesh(new THREE.LatheGeometry(pts, 20), terracottaMat);
-      lathe.castShadow = true;
-      lathe.receiveShadow = true;
-      jar.add(lathe);
+      const body = new THREE.Mesh(thickAmphoraGeo, amphoraMat);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      jar.add(body);
 
-      // Cute twin handles
+      // Sculpted twin curved strap handles with clay attachment tabs
       for (const side of [-1, 1]) {
-        const h = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.01, 8, 14, Math.PI), terracottaMat);
-        h.position.set(side * 0.075, 0.095, 0);
-        h.rotation.z = side * -Math.PI * 0.5;
-        jar.add(h);
+        const handleCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.054, 0.146, 0),
+          new THREE.Vector3(side * 0.104, 0.148, 0),
+          new THREE.Vector3(side * 0.125, 0.104, 0),
+          new THREE.Vector3(side * 0.102, 0.054, 0),
+        ]);
+        const handleGeo = new THREE.TubeGeometry(handleCurve, 16, 0.0105, 8, false);
+        handleGeo.scale(1.0, 1.0, 1.32); // subtle flattened pottery strap handle
+        const handle = new THREE.Mesh(handleGeo, amphoraHandleMat);
+        handle.castShadow = true;
+        handle.receiveShadow = true;
+        jar.add(handle);
+
+        // Thumb-pressed clay attachment tabs at neck and shoulder joins
+        const upperTab = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), amphoraHandleMat);
+        upperTab.scale.set(0.75, 1.05, 1.25);
+        upperTab.position.set(side * 0.058, 0.146, 0);
+        jar.add(upperTab);
+
+        const lowerTab = new THREE.Mesh(new THREE.SphereGeometry(0.019, 8, 6), amphoraHandleMat);
+        lowerTab.scale.set(0.78, 1.18, 1.32);
+        lowerTab.position.set(side * 0.101, 0.056, 0);
+        jar.add(lowerTab);
       }
 
-      const moss = new THREE.Mesh(new THREE.IcosahedronGeometry(0.06, 2), mossMat);
-      moss.scale.set(1.1, 0.55, 1.3);
-      moss.position.set(-0.08, 0.02, 0.05);
-      jar.add(moss);
+      // Creeping multi-tone moss clinging along the sunlit upper flank (-X faces skyward when tipped!)
+      const jarMossSpecs = [
+        { mx: -0.118, my: 0.005, mz: 0.032, r: 0.052, mat: mossDarkMat },
+        { mx: -0.105, my: -0.052, mz: 0.024, r: 0.044, mat: mossDarkMat },
+        { mx: -0.124, my: 0.018, mz: 0.018, r: 0.046, mat: mossMat },
+        { mx: -0.095, my: 0.072, mz: 0.025, r: 0.038, mat: mossMat },
+        { mx: -0.128, my: 0.026, mz: 0.008, r: 0.03, mat: mossBrightMat },
+        { mx: -0.108, my: 0.095, mz: -0.01, r: 0.024, mat: mossBrightMat },
+      ];
+      jarMossSpecs.forEach((jm, mi) => {
+        const moss = new THREE.Mesh(createMossPuffGeo(jm.r, index * 43 + mi * 7), jm.mat);
+        moss.position.set(jm.mx, jm.my, jm.mz);
+        // Orient moss cushions flat against the curved amphora wall
+        moss.rotation.set(0.25, mi * 0.9, Math.PI * 0.5);
+        moss.castShadow = true;
+        moss.receiveShadow = true;
+        jar.add(moss);
+      });
 
       group.add(jar);
       registerPopIn(jar, 1);
@@ -433,22 +2271,40 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     }
 
     if (id === 'quartzPebbles') {
+      // Sculpted cluster of 6 varied water-worn milky quartz & warm river stones
+      // with subtle crystalline mineral banding nestled naturally into the sand!
       const cluster = new THREE.Group();
       cluster.position.set(x, sy, z);
       cluster.rotation.y = rotY;
+
       const specs = [
-        { ox: 0, oz: 0, r: 0.095 },
-        { ox: 0.11, oz: 0.04, r: 0.068 },
-        { ox: -0.08, oz: 0.07, r: 0.058 },
+        { ox: 0.0, oz: 0.0, rx: 0.105, ry: 0.062, rz: 0.088, yaw: 0.2, tilt: 0.05, mat: quartzMilkyMat },
+        { ox: 0.115, oz: 0.042, rx: 0.078, ry: 0.048, rz: 0.066, yaw: 1.1, tilt: -0.08, mat: quartzWarmMat },
+        { ox: -0.092, oz: 0.068, rx: 0.068, ry: 0.042, rz: 0.058, yaw: -0.7, tilt: 0.06, mat: quartzRiverMat },
+        { ox: -0.055, oz: -0.085, rx: 0.058, ry: 0.036, rz: 0.052, yaw: 2.0, tilt: -0.05, mat: quartzMilkyMat },
+        { ox: 0.062, oz: -0.072, rx: 0.042, ry: 0.028, rz: 0.038, yaw: 0.6, tilt: 0.09, mat: quartzRiverMat },
+        { ox: 0.028, oz: 0.096, rx: 0.036, ry: 0.024, rz: 0.032, yaw: -1.4, tilt: -0.04, mat: quartzWarmMat },
       ];
-      for (const sp of specs) {
-        const p = new THREE.Mesh(new THREE.IcosahedronGeometry(sp.r, 3), quartzMat);
-        p.scale.set(1.18, 0.65, 1.0);
-        p.position.set(sp.ox, sp.r * 0.35, sp.oz);
+
+      specs.forEach((sp, pi) => {
+        const p = new THREE.Mesh(
+          createQuartzPebbleGeo(sp.rx, sp.ry, sp.rz, index * 53 + pi * 11),
+          sp.mat
+        );
+        p.position.set(sp.ox, sp.ry * 0.42, sp.oz);
+        p.rotation.set(sp.tilt, sp.yaw, sp.tilt * 0.7);
         p.castShadow = true;
         p.receiveShadow = true;
         cluster.add(p);
-      }
+      });
+
+      // Tiny cozy velvet moss accent wedged between the two largest quartz stones
+      const pebbleMoss = new THREE.Mesh(createMossPuffGeo(0.028, index * 19 + 5), mossMat);
+      pebbleMoss.position.set(0.058, 0.03, 0.026);
+      pebbleMoss.castShadow = true;
+      pebbleMoss.receiveShadow = true;
+      cluster.add(pebbleMoss);
+
       group.add(cluster);
       registerPopIn(cluster, 1);
       aquascape.colliders.spheres.push({
@@ -475,6 +2331,8 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         const dx = fl.bx + Math.sin(time * 0.3 + fl.phase) * 0.035;
         const dz = fl.bz + Math.cos(time * 0.26 + fl.phase) * 0.035;
         fl.obj.position.set(dx, WATER_Y + waterWaveOffset(dx, dz, time) + 0.007, dz);
+        fl.obj.rotation.y = fl.phase + Math.sin(time * 0.35 + fl.phase) * 0.14;
+        fl.obj.rotation.z = Math.sin(time * 1.2 + fl.phase) * 0.04;
       }
       for (let i = popIns.length - 1; i >= 0; i--) {
         const p = popIns[i];

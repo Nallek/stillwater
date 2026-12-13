@@ -1,5 +1,6 @@
 import { CATALOG, CatalogCategory, CatalogItem } from '../game/catalog';
 import { EcosystemEngine } from '../game/ecosystem';
+import { PlantSnapshot } from '../game/plants';
 import { MoodId } from '../scene/constants';
 import { CreatureSnapshot } from '../scene/creatures';
 
@@ -22,6 +23,7 @@ export interface HudCallbacks {
 export interface HudController {
   refreshEcosystem: (eco: EcosystemEngine) => void;
   renderCreatureCard: (snap: CreatureSnapshot | null, isFollowing: boolean) => void;
+  renderPlantCard: (snap: PlantSnapshot | null) => void;
   showToast: (msg: string) => void;
   setCameraLabel: (label: string) => void;
 }
@@ -239,6 +241,12 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
         return;
       }
       creatureCard.classList.remove('hidden');
+      followBtn.style.display = '';
+      (document.getElementById('cc-bar1-label')!).textContent = 'Health';
+      (document.getElementById('cc-bar2-label')!).textContent = 'Happiness';
+      (document.getElementById('cc-bar3-label')!).textContent = 'Appetite';
+      (document.getElementById('cc-prefs-label')!).textContent = 'Habitat & Likes';
+
       (document.getElementById('cc-name')!).textContent = snap.name;
       (document.getElementById('cc-personality')!).textContent = snap.personality;
       (document.getElementById('cc-species')!).textContent = snap.speciesName;
@@ -255,6 +263,48 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
 
       followBtn.classList.toggle('active', isFollowing);
       followBtn.textContent = isFollowing ? 'Following' : 'Follow';
+
+      const prefsEl = document.getElementById('cc-prefs')!;
+      prefsEl.innerHTML = '';
+      for (const p of snap.preferences) {
+        const sym = p.status === 'thriving' ? '✓' : p.status === 'neutral' ? '~' : '!';
+        const item = document.createElement('div');
+        item.className = `pref-item ${p.status}`;
+        item.innerHTML = `
+          <span class="pref-dot">${sym}</span>
+          <div class="pref-text">
+            <strong>${p.label}</strong>
+            <span>${p.detail}</span>
+          </div>
+        `;
+        prefsEl.append(item);
+      }
+    },
+    renderPlantCard(snap: PlantSnapshot | null) {
+      if (!snap) {
+        creatureCard.classList.add('hidden');
+        return;
+      }
+      creatureCard.classList.remove('hidden');
+      followBtn.style.display = 'none';
+      (document.getElementById('cc-bar1-label')!).textContent = 'Lushness';
+      (document.getElementById('cc-bar2-label')!).textContent = 'Photosynthesis (O₂)';
+      (document.getElementById('cc-bar3-label')!).textContent = 'Nutrient Uptake';
+      (document.getElementById('cc-prefs-label')!).textContent = 'Botanical Needs';
+
+      (document.getElementById('cc-name')!).textContent = snap.name;
+      (document.getElementById('cc-personality')!).textContent = snap.role;
+      (document.getElementById('cc-species')!).textContent = 'Aquatic Flora';
+      (document.getElementById('cc-latin')!).textContent = snap.latinName;
+      (document.getElementById('cc-note')!).textContent = snap.botanicalNote;
+      (document.getElementById('cc-activity')!).textContent = `Status: ${snap.activity}`;
+
+      (document.getElementById('cc-health-val')!).textContent = `${snap.lushness}%`;
+      (document.getElementById('cc-health-bar')!).style.width = `${snap.lushness}%`;
+      (document.getElementById('cc-happy-val')!).textContent = `${snap.photosynthesis}%`;
+      (document.getElementById('cc-happy-bar')!).style.width = `${snap.photosynthesis}%`;
+      (document.getElementById('cc-sat-val')!).textContent = `${snap.nutrientUptake}%`;
+      (document.getElementById('cc-sat-bar')!).style.width = `${snap.nutrientUptake}%`;
 
       const prefsEl = document.getElementById('cc-prefs')!;
       prefsEl.innerHTML = '';
