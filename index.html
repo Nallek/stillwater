@@ -34,6 +34,7 @@
           </span>
           <span class="sep"></span>
           <span id="hud-day" class="eco-vessel">Day 1</span>
+          <span id="hud-alert-dot" class="alert-dot hidden" title="Ecosystem needs attention">!</span>
         </button>
 
         <!-- Popover: Watercolor Water Test Strip -->
@@ -46,6 +47,8 @@
           <div class="eco-legend">
             <span><strong>✦ Vitality</strong> lets you add life · <strong>❀ Harmony</strong> speeds it up &amp; unlocks species.</span>
           </div>
+
+          <div id="eco-imbalance" class="eco-imbalance hidden"></div>
 
           <div class="meter-list">
             <div class="meter-row">
@@ -94,6 +97,18 @@
                 <div id="bar-nutrients" class="meter-fill nutrients"></div>
               </div>
               <div class="meter-hint">Made by fauna &amp; feeding · Fuels lush plant growth &amp; O₂ pearling</div>
+            </div>
+
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>Plant Health <em id="tag-plant-health" class="status-tag">Lush</em></span>
+                <output id="val-plant-health">90%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 70%; width: 30%" title="Target: 70–100%"></div>
+                <div id="bar-plant-health" class="meter-fill health"></div>
+              </div>
+              <div class="meter-hint">Drops if hungry shrimp/snails overgraze or heavy algae shades leaves</div>
             </div>
           </div>
 

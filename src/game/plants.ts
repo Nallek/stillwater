@@ -121,18 +121,21 @@ export function buildPlantSnapshot(
       : Math.min(100, 56 + eco.nutrients * 0.68);
   const nutrientUptake = Math.round(nutSweet);
 
-  // Lushness / Health reflects light + nutrients + keeping algae from smothering leaves
-  const algaePenalty = Math.max(0, eco.algae - 48) * 0.65;
+  // Lushness / Health reflects true tank plantHealth (affected by overgrazing, algae & nutrients!)
   const lushness = Math.round(
-    Math.min(100, Math.max(40, photo * 0.38 + nutrientUptake * 0.34 + eco.clarity * 0.32 - algaePenalty))
+    Math.min(100, Math.max(15, eco.plantHealth * 0.62 + photo * 0.22 + nutrientUptake * 0.16))
   );
 
-  const activity =
-    photo >= 84
-      ? 'Pearling shimmering O₂ bubbles in bright light!'
-      : photo >= 68
-        ? 'Photosynthesizing steadily & absorbing nitrates'
-        : 'Resting calmly in gentle evening light';
+  const overgrazed = eco.grazingPressure > 1.05;
+  const activity = overgrazed
+    ? 'Being nibbled by hungry shrimp & snails — needs recovery!'
+    : eco.algae >= 52
+      ? 'Shaded by algae bloom — photosynthesis slowed'
+      : photo >= 84
+        ? 'Pearling shimmering O₂ bubbles in bright light!'
+        : photo >= 68
+          ? 'Photosynthesizing steadily & absorbing nitrates'
+          : 'Resting calmly in gentle evening light';
 
   const lightStatus: PreferenceCheck['status'] =
     prof.lightPreference === 'high'
@@ -178,12 +181,20 @@ export function buildPlantSnapshot(
           : 'Feed fish or welcome more fauna to enrich plant nutrients',
     },
     {
+      label: 'Grazing Balance',
+      status: eco.grazingPressure > 1.05 ? 'wants' : eco.grazingPressure > 0.8 ? 'neutral' : 'thriving',
+      detail:
+        eco.grazingPressure > 1.05
+          ? 'Overgrazed! Too many shrimp/snails eating shoots — drop Feed or plant more moss'
+          : 'Grazers are gently cleaning leaves without harming growth',
+    },
+    {
       label: 'Clean Leaf Surfaces',
       status: algaeStatus,
       detail:
         algaeStatus === 'thriving'
-          ? 'Shrimp & snails are keeping leaves algae-free!'
-          : 'Algae is creeping up — add shrimp/snails or polish glass',
+          ? 'Biofilm & algae are kept cleanly in check!'
+          : 'Algae bloom is shading leaves — add grazers or polish glass',
     },
   ];
 

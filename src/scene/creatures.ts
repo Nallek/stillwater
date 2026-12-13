@@ -2299,21 +2299,27 @@ export function createCreatures(
   }
 
   function evaluateShrimpTargetHappiness(sh: ShrimpAgent, eco: EcosystemState): number {
-    let score = 60;
-    score += eco.counts.mossCushion > 0 ? 14 : 6;
+    let score = 58;
+    score += eco.counts.mossCushion + eco.counts.driftwood > 0 ? 14 : 4;
     score += eco.counts.almondLeaf > 0 ? 12 : 3;
     score += eco.clarity >= 78 ? 10 : 4;
     score += eco.counts.terracottaHide > 0 ? 6 : 0;
+    if (eco.grazingPressure > 1.05) {
+      score -= Math.min(34, (eco.grazingPressure - 1.0) * 32);
+    }
     if (sh.speciesId === 'blueShrimp' && eco.clarity < 75) score -= 12;
-    return THREE.MathUtils.clamp(score, 30, 100);
+    return THREE.MathUtils.clamp(score, 18, 100);
   }
 
   function evaluateSnailTargetHappiness(eco: EcosystemState): number {
-    let score = 68;
-    score += eco.counts.quartzPebbles > 0 ? 12 : 5;
-    score += eco.algae >= 16 && eco.algae <= 45 ? 12 : 6;
+    let score = 66;
+    score += eco.counts.quartzPebbles + eco.counts.riverStone > 0 ? 12 : 5;
+    score += eco.algae >= 15 && eco.algae <= 45 ? 12 : 4;
     score += eco.clarity >= 70 ? 8 : 3;
-    return THREE.MathUtils.clamp(score, 35, 100);
+    if (eco.grazingPressure > 1.05) {
+      score -= Math.min(30, (eco.grazingPressure - 1.0) * 28);
+    }
+    return THREE.MathUtils.clamp(score, 20, 100);
   }
 
   function buildSnapshot(id: string, eco: EcosystemState): CreatureSnapshot | null {
@@ -2415,6 +2421,14 @@ export function createCreatures(
           detail: eco.counts.almondLeaf > 0 ? 'Soothing tannins & biofilm feast!' : 'Loves botanical Almond Leaves on the sand',
         },
         {
+          label: 'Biofilm & Grazing Supply',
+          status: eco.grazingPressure > 1.05 ? 'wants' : eco.algae >= 15 ? 'thriving' : 'neutral',
+          detail:
+            eco.grazingPressure > 1.05
+              ? 'Overgrazed! Too many grazers — drop Feed or add more moss/plants'
+              : 'Plentiful biofilm to graze without stressing plants',
+        },
+        {
           label: 'Crystal Water Clarity',
           status: eco.clarity >= 78 ? 'thriving' : 'neutral',
           detail: `${Math.round(eco.clarity)}% clarity — ${eco.clarity >= 78 ? 'sparkling clean' : 'add Lava Rock or polish glass'}`,
@@ -2454,8 +2468,11 @@ export function createCreatures(
         },
         {
           label: 'Healthy Biofilm Grazing',
-          status: eco.algae >= 15 ? 'thriving' : 'neutral',
-          detail: 'Steady micro-algae keeps shell glossy & strong',
+          status: eco.grazingPressure > 1.05 ? 'wants' : eco.algae >= 15 ? 'thriving' : 'neutral',
+          detail:
+            eco.grazingPressure > 1.05
+              ? 'Biofilm depleted by overgrazing — hungry snails may nibble plants!'
+              : 'Steady micro-algae keeps shell glossy & strong',
         },
         {
           label: 'Peaceful Tankmates',
@@ -2783,7 +2800,11 @@ export function createCreatures(
         sh.antR.rotation.y = -Math.sin(time * 2.0 + sh.phase + 0.8) * 0.15;
 
         sh.happiness = THREE.MathUtils.lerp(sh.happiness, evaluateShrimpTargetHappiness(sh, eco), clampedDt * 0.4);
-        sh.satiety = THREE.MathUtils.lerp(sh.satiety, Math.min(98, 52 + eco.algae * 1.15), clampedDt * 0.25);
+        const grazerFoodTarget =
+          eco.grazingPressure > 1.05
+            ? Math.max(12, 48 - (eco.grazingPressure - 1.0) * 34 + eco.recentFeeding * 45)
+            : Math.min(98, 46 + eco.algae * 1.15 + eco.recentFeeding * 28);
+        sh.satiety = THREE.MathUtils.lerp(sh.satiety, grazerFoodTarget, clampedDt * 0.35);
 
         if (perches.length === 0) {
           // Graceful sandbed foraging when no driftwood/moss perches exist yet!
@@ -2858,7 +2879,11 @@ export function createCreatures(
         sn.eyeL.rotation.z = 0.25 + Math.sin(time * 1.8) * 0.1;
         sn.eyeR.rotation.z = -0.25 - Math.sin(time * 1.7 + 0.6) * 0.1;
         sn.happiness = THREE.MathUtils.lerp(sn.happiness, evaluateSnailTargetHappiness(eco), clampedDt * 0.4);
-        sn.satiety = THREE.MathUtils.lerp(sn.satiety, Math.min(98, 56 + eco.algae * 1.1), clampedDt * 0.25);
+        const snailFoodTarget =
+          eco.grazingPressure > 1.05
+            ? Math.max(14, 52 - (eco.grazingPressure - 1.0) * 32 + eco.recentFeeding * 42)
+            : Math.min(98, 50 + eco.algae * 1.1 + eco.recentFeeding * 24);
+        sn.satiety = THREE.MathUtils.lerp(sn.satiety, snailFoodTarget, clampedDt * 0.35);
 
         if (sn.mode === 'stone') {
           const sx = sn.center.x + Math.cos(sn.angle) * sn.stoneRadius;

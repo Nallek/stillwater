@@ -343,6 +343,30 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
             ? { text: 'Low', cls: 'warn' }
             : { text: 'Rich', cls: 'warn' }
       );
+      setBar(
+        'bar-plant-health',
+        'val-plant-health',
+        'tag-plant-health',
+        s.plantHealth,
+        s.plantHealth >= 72
+          ? { text: 'Lush', cls: '' }
+          : s.plantHealth >= 48
+            ? { text: 'Stressed', cls: 'warn' }
+            : { text: 'Overgrazed', cls: 'alert' }
+      );
+
+      // Active ecological imbalance warning banner & top-pill alert indicator
+      const imbalanceEl = document.getElementById('eco-imbalance')!;
+      const alertDot = document.getElementById('hud-alert-dot')!;
+      if (s.imbalance) {
+        imbalanceEl.classList.remove('hidden');
+        imbalanceEl.innerHTML = `<strong>⚠ ${s.imbalance.title}</strong><span>${s.imbalance.advice}</span>`;
+        alertDot.classList.remove('hidden');
+        alertDot.title = s.imbalance.title;
+      } else {
+        imbalanceEl.classList.add('hidden');
+        alertDot.classList.add('hidden');
+      }
 
       // Clear plain-English Next Ecological Milestone guidance
       const nextGoalEl = document.getElementById('eco-next-goal')!;

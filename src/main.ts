@@ -752,9 +752,11 @@ function animate() {
   controls.update();
 
   envRig.deskCausticUniforms.uTime.value = elapsed;
+  // Subtle green algae tint when an algae bloom builds past 46%
+  waterRig.setAlgaeTint(Math.max(0, (eco.state.algae - 46) / 50));
   waterRig.update(elapsed, dt);
   aquascapeRig.update(elapsed);
-  decorRig.update(elapsed);
+  decorRig.update(elapsed, eco.state.plantHealth);
   creaturesRig.update(elapsed, dt, eco.state);
 
   hudTickAccum += dt;

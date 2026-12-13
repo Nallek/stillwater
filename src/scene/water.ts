@@ -10,6 +10,7 @@ export interface WaterRig {
   update: (time: number, dt: number) => void;
   setMood: (tint: string, deep: string, beam: string, caustic: string) => void;
   setSunStrength: (strength: number) => void;
+  setAlgaeTint: (bloomFactor: number) => void;
   causticUniforms: {
     uTime: { value: number };
     uCausticIntensity: { value: number };
@@ -333,6 +334,11 @@ export function createWaterSystem(): WaterRig {
     group.add(beam);
   }
 
+  const baseTint = new THREE.Color('#79bcc0');
+  const baseDeep = new THREE.Color('#3d7982');
+  const algaeTint = new THREE.Color('#7aa356');
+  const algaeDeep = new THREE.Color('#476b33');
+
   return {
     group,
     surfaceMesh,
@@ -354,12 +360,21 @@ export function createWaterSystem(): WaterRig {
       beamUniforms.uTime.value = time;
     },
     setMood(tint: string, deep: string, beam: string, caustic: string) {
-      surfaceUniforms.uTint.value.set(tint);
-      surfaceUniforms.uDeep.value.set(deep);
-      volUniforms.uTint.value.set(tint);
-      volUniforms.uDeep.value.set(deep);
+      baseTint.set(tint);
+      baseDeep.set(deep);
+      surfaceUniforms.uTint.value.copy(baseTint);
+      surfaceUniforms.uDeep.value.copy(baseDeep);
+      volUniforms.uTint.value.copy(baseTint);
+      volUniforms.uDeep.value.copy(baseDeep);
       beamUniforms.uColor.value.set(beam);
       causticUniforms.uCausticColor.value.set(caustic);
+    },
+    setAlgaeTint(bloomFactor: number) {
+      const f = THREE.MathUtils.clamp(bloomFactor, 0, 0.72);
+      surfaceUniforms.uTint.value.copy(baseTint).lerp(algaeTint, f);
+      surfaceUniforms.uDeep.value.copy(baseDeep).lerp(algaeDeep, f);
+      volUniforms.uTint.value.copy(baseTint).lerp(algaeTint, f);
+      volUniforms.uDeep.value.copy(baseDeep).lerp(algaeDeep, f);
     },
     setSunStrength(strength: number) {
       causticUniforms.uCausticIntensity.value = strength;

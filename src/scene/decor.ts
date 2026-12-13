@@ -15,7 +15,7 @@ export interface DecorRig {
     animatePopIn?: boolean
   ) => THREE.Vector3 | null;
   createGhostPreview: (id: PlaceableItemId) => THREE.Group;
-  update: (time: number) => void;
+  update: (time: number, plantHealth?: number) => void;
 }
 
 interface DynamicSway {
@@ -1236,6 +1236,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   const sways: DynamicSway[] = [];
   const floats: DynamicFloat[] = [];
   const popIns: PopInAnim[] = [];
+  const livingPlants: THREE.Object3D[] = [];
 
   // Procedural botanical & mineral textures
   const mossTex = createMossTexture();
@@ -1592,7 +1593,8 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     aquascape.plantPickables.push(hit);
   }
 
-  function registerPopIn(obj: THREE.Object3D, targetScale = 1.0, animate = true) {
+  function registerPopIn(obj: THREE.Object3D, targetScale = 1.0, animate = true, isLivingPlant = false) {
+    if (isLivingPlant) livingPlants.push(obj);
     if (!animate) {
       obj.scale.setScalar(targetScale);
       return;
@@ -1670,7 +1672,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       }
 
       group.add(container);
-      registerPopIn(container, 1, animatePopIn);
+      registerPopIn(container, 1, animatePopIn, true);
       aquascape.shrimpPerches.push(new THREE.Vector3(x, py + 0.052, z));
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, py + 0.09, z));
       aquascape.habitat.mossPatchCount += 1;
@@ -1760,7 +1762,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       }
 
       group.add(cluster);
-      registerPopIn(cluster, 1, animatePopIn);
+      registerPopIn(cluster, 1, animatePopIn, true);
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, Math.min(WATER_Y - 0.2, sy + 1.05), z));
       aquascape.habitat.plantClusterCount += 1;
       addAddedPlantHit('vallisneria', x, sy + 0.62, z, 0.24);
@@ -1859,7 +1861,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       }
 
       group.add(fern);
-      registerPopIn(fern, 1, animatePopIn);
+      registerPopIn(fern, 1, animatePopIn, true);
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, sy + 0.65, z));
       aquascape.habitat.plantClusterCount += 1;
       addAddedPlantHit('javaFern', x, sy + 0.36, z, 0.24);
@@ -1911,7 +1913,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       }
 
       group.add(tuft);
-      registerPopIn(tuft, 1, animatePopIn);
+      registerPopIn(tuft, 1, animatePopIn, true);
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, sy + 0.24, z));
       aquascape.habitat.plantClusterCount += 1;
       addAddedPlantHit('anubias', x, sy + 0.16, z, 0.2);
@@ -2021,7 +2023,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       });
 
       group.add(stemGroup);
-      registerPopIn(stemGroup, 1, animatePopIn);
+      registerPopIn(stemGroup, 1, animatePopIn, true);
       aquascape.plantPearlPoints.push(new THREE.Vector3(x, sy + 0.95, z));
       aquascape.habitat.plantClusterCount += 1;
       addAddedPlantHit('ludwigia', x, sy + 0.52, z, 0.25);
@@ -2804,7 +2806,17 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     group,
     placeItemAt,
     createGhostPreview,
-    update(time: number) {
+    update(time: number, plantHealth = 90) {
+      // Visual lushness feedback: overgrazed/starved plants subtly stunt down (0.74x), lush plants stand tall (1.05x)!
+      const healthScale = THREE.MathUtils.lerp(0.74, 1.05, THREE.MathUtils.clamp((plantHealth - 15) / 85, 0, 1));
+      const poppingSet = new Set(popIns.map((p) => p.obj));
+      for (const lp of livingPlants) {
+        if (poppingSet.has(lp)) continue;
+        const cur = lp.scale.y;
+        const next = cur + (healthScale - cur) * 0.04;
+        lp.scale.set(0.88 + (next - 0.74) * 0.48, next, 0.88 + (next - 0.74) * 0.48);
+      }
+
       for (const sw of sways) {
         sw.obj.rotation.x = sw.baseX + Math.sin(time * sw.speed + sw.phase) * sw.amp;
         sw.obj.rotation.z = sw.baseZ + Math.cos(time * sw.speed * 0.85 + sw.phase) * sw.amp;
