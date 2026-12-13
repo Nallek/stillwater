@@ -1,0 +1,5 @@
+*.jsonl
+inbox-files/
+shots/
+.lock
+.wait/

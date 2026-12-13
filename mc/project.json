@@ -1,0 +1,12 @@
+{
+  "name": "Stillwater",
+  "kind": "game",
+  "launch": [
+    {
+      "id": "folder",
+      "label": "Folder",
+      "kind": "folder",
+      "target": "."
+    }
+  ]
+}
