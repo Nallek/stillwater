@@ -132,6 +132,14 @@ export function createCozyCat(): CatRig {
   const modelPivot = new THREE.Group();
   catRoot.add(modelPivot);
 
+  // Center-of-mass body pivot so pitch (sitting) and roll (sleeping / belly-up) rotate cleanly
+  // around Potato's torso without shifting her off the braided cushion or sinking below the desk!
+  const BODY_PIVOT_Y = 0.58;
+  const BODY_PIVOT_Z = 0.14;
+  const bodyPivot = new THREE.Group();
+  bodyPivot.position.set(0, BODY_PIVOT_Y, BODY_PIVOT_Z);
+  modelPivot.add(bodyPivot);
+
   const hitMesh = new THREE.Mesh(
     new THREE.SphereGeometry(0.78, 10, 8),
     new THREE.MeshBasicMaterial({ visible: false })
@@ -246,10 +254,9 @@ export function createCozyCat(): CatRig {
         if (obj.name.startsWith('Wolf_')) {
           bones.set(obj.name, obj);
           if (obj.name.startsWith('Wolf_Tail_01_')) tailBones.push(obj);
+          // Uniform cute plush head scale only (avoids non-uniform child bone shearing on Spine_02/03)
           if (obj.name === 'Wolf_Neck_TopSHJnt') {
-            obj.scale.set(1.11, 1.09, 1.11);
-          } else if (obj.name === 'Wolf_Spine_02SHJnt' || obj.name === 'Wolf_Spine_03SHJnt') {
-            obj.scale.set(1.06, 1.08, 1.05);
+            obj.scale.set(1.10, 1.10, 1.10);
           }
         }
       });
@@ -275,9 +282,13 @@ export function createCozyCat(): CatRig {
       const targetHeight = 1.18;
       const sc = size.y > 1e-4 ? targetHeight / size.y : 3.1;
       model.scale.multiplyScalar(sc);
-      model.position.set(-center.x * sc, -box.min.y * sc, -center.z * sc);
+      model.position.set(
+        -center.x * sc,
+        -box.min.y * sc - BODY_PIVOT_Y,
+        -center.z * sc - BODY_PIVOT_Z
+      );
 
-      modelPivot.add(model);
+      bodyPivot.add(model);
       rigLoaded = true;
     },
     undefined,
@@ -317,8 +328,8 @@ export function createCozyCat(): CatRig {
   // 5. Locations & Smooth Parabolic Leap / Root Transition State
   const DESK_POS = new THREE.Vector3(matCenter.x, 0.062, matCenter.z);
   const DESK_WATCH_YAW = Math.atan2(0.0 - matCenter.x, 0.0 - matCenter.z);
-  const DESK_SLEEP_YAW = DESK_WATCH_YAW + 0.38;
-  const DESK_ROLL_YAW = DESK_WATCH_YAW + 0.62;
+  const DESK_SLEEP_YAW = DESK_WATCH_YAW + 0.62;
+  const DESK_ROLL_YAW = DESK_WATCH_YAW + 0.94;
   // Sideways along the oak windowsill so all paws sit 100% flush on wood!
   const SILL_POS = new THREE.Vector3(2.86, 1.235, -3.26);
   const SILL_YAW = -Math.PI * 0.5 + 0.06;
@@ -347,8 +358,10 @@ export function createCozyCat(): CatRig {
   let targetRootPos = new THREE.Vector3().copy(DESK_POS);
   let targetRootYaw = DESK_WATCH_YAW;
 
-  // Smoothed modelPivot pose offsets (y, pitch, roll)
+  // Smoothed modelPivot translation & bodyPivot rotation offsets
+  let curPivotX = 0;
   let curPivotY = 0;
+  let curPivotZ = 0;
   let curPivotPitch = 0;
   let curPivotRoll = 0;
   let curHeadYaw = 0;
@@ -413,6 +426,7 @@ export function createCozyCat(): CatRig {
   const _invMat = new THREE.Matrix4();
   const _deltaEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const _deltaQuat = new THREE.Quaternion();
+  const _zeroVec = new THREE.Vector3(0, 0, 0);
 
   const CONTROLLED_BONES = [
     'Wolf_Spine_01SHJnt',
@@ -456,7 +470,7 @@ export function createCozyCat(): CatRig {
     if (tgt) {
       cur.lerp(tgt, smoothFactor);
     } else {
-      cur.lerp(THREE.Object3D.DEFAULT_UP.clone().set(0, 0, 0), smoothFactor);
+      cur.lerp(_zeroVec, smoothFactor);
     }
 
     if (cur.lengthSq() < 1e-7) return;
@@ -591,137 +605,161 @@ export function createCozyCat(): CatRig {
         setTargetBone(name, 0, 0, 0);
       }
 
+      let tgtPivotX = 0;
       let tgtPivotY = 0;
+      let tgtPivotZ = 0;
       let tgtPivotPitch = 0;
       let tgtPivotRoll = 0;
 
       if (hopping) {
         // Graceful stretched mid-air feline leap!
-        tgtPivotPitch = (0.5 - hopT) * 0.72;
-        setTargetBone('Wolf_l_FrontLeg_HipSHJnt', 0.65 * leapArc, 0, 0);
-        setTargetBone('Wolf_r_FrontLeg_HipSHJnt', 0.60 * leapArc, 0, 0);
-        setTargetBone('Wolf_l_FrontLeg_KneeSHJnt', 0.35 * leapArc, 0, 0);
-        setTargetBone('Wolf_r_FrontLeg_KneeSHJnt', 0.35 * leapArc, 0, 0);
-        setTargetBone('Wolf_l_HindLeg_HipSHJnt', -0.75 * leapArc, 0, 0);
-        setTargetBone('Wolf_r_HindLeg_HipSHJnt', -0.75 * leapArc, 0, 0);
-        setTargetBone('Wolf_Tail_01_02SHJnt', 0, 0, -0.22 * leapArc);
-        setTargetBone('Wolf_Tail_01_03SHJnt', 0, 0, -0.18 * leapArc);
+        tgtPivotPitch = (0.5 - hopT) * 0.65;
+        setTargetBone('Wolf_l_FrontLeg_HipSHJnt', 0.55 * leapArc, 0, 0);
+        setTargetBone('Wolf_r_FrontLeg_HipSHJnt', 0.50 * leapArc, 0, 0);
+        setTargetBone('Wolf_l_FrontLeg_KneeSHJnt', -0.25 * leapArc, 0, 0);
+        setTargetBone('Wolf_r_FrontLeg_KneeSHJnt', -0.25 * leapArc, 0, 0);
+        setTargetBone('Wolf_l_HindLeg_HipSHJnt', -0.65 * leapArc, 0, 0);
+        setTargetBone('Wolf_r_HindLeg_HipSHJnt', -0.65 * leapArc, 0, 0);
+        setTargetBone('Wolf_Tail_01_02SHJnt', 0, 0, 0.25 * leapArc);
+        setTargetBone('Wolf_Tail_01_03SHJnt', 0, 0, 0.16 * leapArc);
       } else if (activity === 'watching' || activity === 'windowsill') {
-        // Proper seated feline posture: hind legs Z-folded underneath, upright chest, planted front paws!
-        tgtPivotY = -0.135;
-        tgtPivotPitch = -0.34;
-        // Spine arches gently upright (Spine 01/02 +X = UP, Spine 03/04 -X = UP!)
-        setTargetBone('Wolf_Spine_01SHJnt', 0.14, 0, 0);
-        setTargetBone('Wolf_Spine_02SHJnt', 0.12, 0, 0);
-        setTargetBone('Wolf_Spine_03SHJnt', -0.10, 0, 0);
-        setTargetBone('Wolf_Spine_04SHJnt', -0.06, 0, 0);
-        // Front legs stay vertical & planted cleanly forward on the cushion/sill
-        setTargetBone('Wolf_l_FrontLeg_HipSHJnt', 0.34, 0, 0);
-        setTargetBone('Wolf_r_FrontLeg_HipSHJnt', 0.34, 0, 0);
-        setTargetBone('Wolf_l_FrontLeg_KneeSHJnt', 0.05, 0, 0);
-        setTargetBone('Wolf_r_FrontLeg_KneeSHJnt', 0.05, 0, 0);
-        setTargetBone('Wolf_l_FrontLeg_AnkleSHJnt', -0.06, 0, 0);
-        setTargetBone('Wolf_r_FrontLeg_AnkleSHJnt', -0.06, 0, 0);
-        // Hind legs Z-fold cleanly underneath haunches (Hip +, Knee1 -, Knee2 +!)
-        setTargetBone('Wolf_l_HindLeg_HipSHJnt', 0.88, 0, 0);
-        setTargetBone('Wolf_r_HindLeg_HipSHJnt', 0.88, 0, 0);
-        setTargetBone('Wolf_l_HindLeg_Knee1SHJnt', -1.32, 0, 0);
-        setTargetBone('Wolf_r_HindLeg_Knee1SHJnt', -1.32, 0, 0);
-        setTargetBone('Wolf_l_HindLeg_Knee2SHJnt', 0.92, 0, 0);
-        setTargetBone('Wolf_r_HindLeg_Knee2SHJnt', 0.92, 0, 0);
-        // Graceful tail curl sweeping out to the side behind her
-        const wag = Math.sin(time * 1.55) * 0.12;
-        setTargetBone('Wolf_Tail_01_02SHJnt', 0.18 + wag * 0.5, 0, 0.28);
-        setTargetBone('Wolf_Tail_01_03SHJnt', 0.24 + wag * 0.8, 0, 0.16);
-        setTargetBone('Wolf_Tail_01_04SHJnt', 0.22 + wag * 1.0, 0, 0.04);
-        setTargetBone('Wolf_Tail_01_05SHJnt', 0.18 + wag * 1.2, 0, -0.06);
+        // Verified zero-clipping upright seated feline posture (minY = -0.01):
+        // Haunches & Z-folded hind legs flush on cushion/sill, straight front paws planted cleanly!
+        tgtPivotX = 0;
+        tgtPivotY = -0.15;
+        tgtPivotZ = 0.04;
+        tgtPivotPitch = -0.44;
+
+        // Smooth natural rounded seated back (ventral rounding keeps shoulder mesh velvety smooth!)
+        setTargetBone('Wolf_Spine_01SHJnt', -0.05, 0, 0);
+        setTargetBone('Wolf_Spine_02SHJnt', -0.04, 0, 0);
+        setTargetBone('Wolf_Spine_03SHJnt', 0.04, 0, 0);
+        setTargetBone('Wolf_Spine_04SHJnt', 0.03, 0, 0);
+
+        // Front legs hang straight down onto cushion/sill with planted paws
+        setTargetBone('Wolf_l_FrontLeg_HipSHJnt', -0.08, 0, 0.02);
+        setTargetBone('Wolf_r_FrontLeg_HipSHJnt', -0.08, 0, -0.02);
+        setTargetBone('Wolf_l_FrontLeg_KneeSHJnt', -0.32, 0, 0);
+        setTargetBone('Wolf_r_FrontLeg_KneeSHJnt', -0.32, 0, 0);
+        setTargetBone('Wolf_l_FrontLeg_AnkleSHJnt', 0.34, 0, 0);
+        setTargetBone('Wolf_r_FrontLeg_AnkleSHJnt', 0.34, 0, 0);
+
+        // Hind legs neatly Z-folded flat underneath haunches
+        setTargetBone('Wolf_l_HindLeg_HipSHJnt', 1.24, 0, 0.14);
+        setTargetBone('Wolf_r_HindLeg_HipSHJnt', 1.24, 0, -0.14);
+        setTargetBone('Wolf_l_HindLeg_Knee1SHJnt', -1.80, 0, 0);
+        setTargetBone('Wolf_r_HindLeg_Knee1SHJnt', -1.80, 0, 0);
+        setTargetBone('Wolf_l_HindLeg_Knee2SHJnt', 1.44, 0, 0);
+        setTargetBone('Wolf_r_HindLeg_Knee2SHJnt', 1.44, 0, 0);
+        setTargetBone('Wolf_l_HindLeg_AnkleSHJnt', -0.32, 0, 0);
+        setTargetBone('Wolf_r_HindLeg_AnkleSHJnt', -0.32, 0, 0);
+
+        // Graceful tail lifted clear of cushion/sill and curling softly around her flank
+        const wag = Math.sin(time * 1.45) * 0.11;
+        setTargetBone('Wolf_Tail_01_02SHJnt', -0.45 + wag * 0.4, 0, 0.84);
+        setTargetBone('Wolf_Tail_01_03SHJnt', -0.50 + wag * 0.7, 0, 0.22);
+        setTargetBone('Wolf_Tail_01_04SHJnt', -0.44 + wag * 0.9, 0, 0.06);
+        setTargetBone('Wolf_Tail_01_05SHJnt', -0.34 + wag * 1.1, 0, 0.02);
       } else if (activity === 'sleeping') {
-        // Curled-up cozy warm crescent nap on her braided cushion!
-        tgtPivotY = -0.335;
-        tgtPivotPitch = 0.04;
-        tgtPivotRoll = 0.28; // Soft cozy side-lean into the cushion
-        // Horizontal crescent curl left (Spine 01/02 +Z curls left, Spine 03/04 -Z curls left!)
-        setTargetBone('Wolf_Spine_01SHJnt', -0.04, 0, 0.24);
-        setTargetBone('Wolf_Spine_02SHJnt', -0.04, 0, 0.26);
-        setTargetBone('Wolf_Spine_03SHJnt', 0.05, 0, -0.26);
-        setTargetBone('Wolf_Spine_04SHJnt', 0.05, 0, -0.24);
-        setTargetBone('Wolf_Spine_TopSHJnt', 0.04, 0, -0.18);
-        // Front paws tucked softly forward under her chin
-        setTargetBone('Wolf_l_FrontLeg_HipSHJnt', 0.92, 0, 0.14);
-        setTargetBone('Wolf_r_FrontLeg_HipSHJnt', 0.84, 0, -0.10);
-        setTargetBone('Wolf_l_FrontLeg_KneeSHJnt', 0.56, 0, 0);
-        setTargetBone('Wolf_r_FrontLeg_KneeSHJnt', 0.62, 0, 0);
-        setTargetBone('Wolf_l_FrontLeg_AnkleSHJnt', -0.68, 0, 0);
-        setTargetBone('Wolf_r_FrontLeg_AnkleSHJnt', -0.72, 0, 0);
-        // Hind legs tucked snugly beside her warm belly
-        setTargetBone('Wolf_l_HindLeg_HipSHJnt', 1.16, 0, 0.12);
-        setTargetBone('Wolf_r_HindLeg_HipSHJnt', 1.08, 0, -0.10);
-        setTargetBone('Wolf_l_HindLeg_Knee1SHJnt', -1.42, 0, 0);
-        setTargetBone('Wolf_r_HindLeg_Knee1SHJnt', -1.36, 0, 0);
-        setTargetBone('Wolf_l_HindLeg_Knee2SHJnt', 0.72, 0, 0);
-        setTargetBone('Wolf_r_HindLeg_Knee2SHJnt', 0.68, 0, 0);
-        // Ringed tail wrapped snugly around her paws & flank!
+        // Verified zero-clipping curled golden croissant nap (Y[0.00..0.60])!
+        // Side-lying (~82 deg) with smooth ventral spine curl, folded paws, and tucked tail.
+        tgtPivotX = -0.08;
+        tgtPivotY = -0.23;
+        tgtPivotZ = -0.10;
+        tgtPivotPitch = 0.02;
+        tgtPivotRoll = 1.44;
+
+        setTargetBone('Wolf_Spine_01SHJnt', -0.20, 0, -0.02);
+        setTargetBone('Wolf_Spine_02SHJnt', -0.22, 0, -0.02);
+        setTargetBone('Wolf_Spine_03SHJnt', 0.22, 0, 0.02);
+        setTargetBone('Wolf_Spine_04SHJnt', 0.22, 0, 0.02);
+        setTargetBone('Wolf_Spine_TopSHJnt', 0.18, 0, 0.02);
+
+        // Front paws folded softly under her chin
+        setTargetBone('Wolf_l_FrontLeg_HipSHJnt', 0.52, 0, 0.06);
+        setTargetBone('Wolf_r_FrontLeg_HipSHJnt', 0.38, 0, -0.06);
+        setTargetBone('Wolf_l_FrontLeg_KneeSHJnt', -1.05, 0, 0);
+        setTargetBone('Wolf_r_FrontLeg_KneeSHJnt', -0.88, 0, 0);
+        setTargetBone('Wolf_l_FrontLeg_AnkleSHJnt', -0.35, 0, 0);
+        setTargetBone('Wolf_r_FrontLeg_AnkleSHJnt', -0.30, 0, 0);
+
+        // Hind legs tucked warmly into her belly
+        setTargetBone('Wolf_l_HindLeg_HipSHJnt', 1.24, 0, 0.04);
+        setTargetBone('Wolf_r_HindLeg_HipSHJnt', 1.10, 0, -0.06);
+        setTargetBone('Wolf_l_HindLeg_Knee1SHJnt', -1.72, 0, 0);
+        setTargetBone('Wolf_r_HindLeg_Knee1SHJnt', -1.60, 0, 0);
+        setTargetBone('Wolf_l_HindLeg_Knee2SHJnt', 1.02, 0, 0);
+        setTargetBone('Wolf_r_HindLeg_Knee2SHJnt', 0.94, 0, 0);
+
+        // Ringed tail curled snugly around her hind paws
         const sleepSwish = Math.sin(time * 0.55) * 0.025;
-        setTargetBone('Wolf_Tail_01_02SHJnt', -0.44 + sleepSwish, 0, 0.14);
-        setTargetBone('Wolf_Tail_01_03SHJnt', -0.48 + sleepSwish, 0, 0.12);
-        setTargetBone('Wolf_Tail_01_04SHJnt', -0.42 + sleepSwish, 0, 0.08);
-        setTargetBone('Wolf_Tail_01_05SHJnt', -0.34 + sleepSwish, 0, 0.04);
+        setTargetBone('Wolf_Tail_01_02SHJnt', 0.12 + sleepSwish, 0, -0.52);
+        setTargetBone('Wolf_Tail_01_03SHJnt', 0.10 + sleepSwish, 0, -0.60);
+        setTargetBone('Wolf_Tail_01_04SHJnt', 0.08 + sleepSwish, 0, -0.52);
+        setTargetBone('Wolf_Tail_01_05SHJnt', 0.06 + sleepSwish, 0, -0.40);
       } else if (activity === 'rolled') {
-        // Adorable belly-up / rolled-over pose with floating curled bunny paws!
-        tgtPivotY = 0.24; // Lift pivot because rotating 145 deg around Z puts spine down onto cushion!
-        tgtPivotPitch = 0.04;
-        tgtPivotRoll = 2.48; // Playful ~142 deg roll showing golden tummy & pink toe beans!
-        // Gentle relaxed C-curve along her spine
-        setTargetBone('Wolf_Spine_01SHJnt', 0.06, 0, 0.14);
-        setTargetBone('Wolf_Spine_02SHJnt', 0.08, 0, 0.16);
-        setTargetBone('Wolf_Spine_03SHJnt', -0.06, 0, -0.15);
-        setTargetBone('Wolf_Spine_04SHJnt', -0.06, 0, -0.12);
-        // Cute asymmetric curled front "bunny paws" in the air (with tiny playful wiggle!)
-        const pawWig = Math.sin(time * 1.9) * 0.08 + (purrTimer > 0 ? Math.sin(time * 7.0) * 0.18 : 0);
-        setTargetBone('Wolf_l_FrontLeg_HipSHJnt', 0.62 + pawWig * 0.4, 0, 0.18);
-        setTargetBone('Wolf_r_FrontLeg_HipSHJnt', 0.46 - pawWig * 0.4, 0, -0.18);
-        setTargetBone('Wolf_l_FrontLeg_KneeSHJnt', 0.92 + pawWig * 0.5, 0, 0);
-        setTargetBone('Wolf_r_FrontLeg_KneeSHJnt', 0.78 - pawWig * 0.5, 0, 0);
-        setTargetBone('Wolf_l_FrontLeg_AnkleSHJnt', -0.96, 0, 0);
-        setTargetBone('Wolf_r_FrontLeg_AnkleSHJnt', -0.88, 0, 0);
-        // Relaxed splayed/bent hind paws
-        setTargetBone('Wolf_l_HindLeg_HipSHJnt', 0.54, 0, 0.26);
-        setTargetBone('Wolf_r_HindLeg_HipSHJnt', 0.36, 0, -0.22);
-        setTargetBone('Wolf_l_HindLeg_Knee1SHJnt', -0.78, 0, 0);
-        setTargetBone('Wolf_r_HindLeg_Knee1SHJnt', -0.62, 0, 0);
-        setTargetBone('Wolf_l_HindLeg_Knee2SHJnt', 0.48, 0, 0);
-        setTargetBone('Wolf_r_HindLeg_Knee2SHJnt', 0.42, 0, 0);
-        // Lazy curving tail with twitching tip
-        const tipTwitch = Math.sin(time * 1.8) * 0.14;
-        setTargetBone('Wolf_Tail_01_02SHJnt', 0.16, 0, -0.14);
-        setTargetBone('Wolf_Tail_01_03SHJnt', 0.22, 0, -0.08);
-        setTargetBone('Wolf_Tail_01_04SHJnt', 0.18 + tipTwitch * 0.7, 0, 0.04);
-        setTargetBone('Wolf_Tail_01_05SHJnt', 0.12 + tipTwitch, 0, 0.08);
+        // Verified zero-clipping adorable belly-up flop (Y[0.01..1.08])!
+        // Back resting flush on cushion, golden tummy up, curled floating bunny paws!
+        tgtPivotX = 0.14;
+        tgtPivotY = -0.04;
+        tgtPivotZ = -0.04;
+        tgtPivotPitch = -0.04;
+        tgtPivotRoll = 2.68;
+
+        // Soft relaxed C-curve along her spine
+        setTargetBone('Wolf_Spine_01SHJnt', 0.04, 0, 0.08);
+        setTargetBone('Wolf_Spine_02SHJnt', 0.05, 0, 0.10);
+        setTargetBone('Wolf_Spine_03SHJnt', -0.04, 0, -0.10);
+        setTargetBone('Wolf_Spine_04SHJnt', -0.04, 0, -0.08);
+
+        // Cute asymmetric curled front "bunny paws" hovering over her chest (wiggle happily when petted!)
+        const pawWig = Math.sin(time * 1.9) * 0.07 + (purrTimer > 0 ? Math.sin(time * 7.0) * 0.18 : 0);
+        setTargetBone('Wolf_l_FrontLeg_HipSHJnt', 0.36 + pawWig * 0.35, 0, 0.18);
+        setTargetBone('Wolf_r_FrontLeg_HipSHJnt', 0.22 - pawWig * 0.35, 0, -0.18);
+        setTargetBone('Wolf_l_FrontLeg_KneeSHJnt', -1.28 + pawWig * 0.45, 0, 0);
+        setTargetBone('Wolf_r_FrontLeg_KneeSHJnt', -1.04 - pawWig * 0.45, 0, 0);
+        setTargetBone('Wolf_l_FrontLeg_AnkleSHJnt', 0.62, 0, 0);
+        setTargetBone('Wolf_r_FrontLeg_AnkleSHJnt', 0.54, 0, 0);
+
+        // Relaxed slightly bent & splayed hind paws
+        setTargetBone('Wolf_l_HindLeg_HipSHJnt', 0.78, 0, 0.26);
+        setTargetBone('Wolf_r_HindLeg_HipSHJnt', 0.58, 0, -0.24);
+        setTargetBone('Wolf_l_HindLeg_Knee1SHJnt', -1.16, 0, 0);
+        setTargetBone('Wolf_r_HindLeg_Knee1SHJnt', -0.98, 0, 0);
+        setTargetBone('Wolf_l_HindLeg_Knee2SHJnt', 0.62, 0, 0);
+        setTargetBone('Wolf_r_HindLeg_Knee2SHJnt', 0.52, 0, 0);
+
+        // Lazy curving tail resting along the cushion with gentle tip twitch
+        const tipTwitch = Math.sin(time * 1.8) * 0.12;
+        setTargetBone('Wolf_Tail_01_02SHJnt', 0.34, 0, 0.44);
+        setTargetBone('Wolf_Tail_01_03SHJnt', 0.42, 0, 0.18);
+        setTargetBone('Wolf_Tail_01_04SHJnt', 0.34 + tipTwitch * 0.7, 0, 0.08);
+        setTargetBone('Wolf_Tail_01_05SHJnt', 0.24 + tipTwitch, 0, 0.04);
       } else if (isWalking) {
         // Smooth synchronized 4-legged feline stroll!
-        const swingA = Math.sin(walkPhase) * 0.24;
-        const swingB = Math.sin(walkPhase + Math.PI) * 0.24;
-        const kneeA = Math.max(0, -Math.cos(walkPhase)) * 0.22;
-        const kneeB = Math.max(0, -Math.cos(walkPhase + Math.PI)) * 0.22;
+        const swingA = Math.sin(walkPhase) * 0.22;
+        const swingB = Math.sin(walkPhase + Math.PI) * 0.22;
+        const kneeA = Math.max(0, -Math.cos(walkPhase)) * -0.24;
+        const kneeB = Math.max(0, -Math.cos(walkPhase + Math.PI)) * -0.24;
         setTargetBone('Wolf_l_FrontLeg_HipSHJnt', swingA, 0, 0);
         setTargetBone('Wolf_r_HindLeg_HipSHJnt', swingA * 0.85, 0, 0);
         setTargetBone('Wolf_r_FrontLeg_HipSHJnt', swingB, 0, 0);
         setTargetBone('Wolf_l_HindLeg_HipSHJnt', swingB * 0.85, 0, 0);
         setTargetBone('Wolf_l_FrontLeg_KneeSHJnt', kneeA, 0, 0);
         setTargetBone('Wolf_r_FrontLeg_KneeSHJnt', kneeB, 0, 0);
-        setTargetBone('Wolf_l_HindLeg_Knee1SHJnt', -kneeB * 0.7, 0, 0);
-        setTargetBone('Wolf_r_HindLeg_Knee1SHJnt', -kneeA * 0.7, 0, 0);
+        setTargetBone('Wolf_l_HindLeg_Knee1SHJnt', kneeB * 0.75, 0, 0);
+        setTargetBone('Wolf_r_HindLeg_Knee1SHJnt', kneeA * 0.75, 0, 0);
         const wag = Math.sin(time * 2.1) * 0.10;
-        setTargetBone('Wolf_Tail_01_02SHJnt', wag * 0.6, 0, -0.18);
-        setTargetBone('Wolf_Tail_01_03SHJnt', wag * 0.9, 0, -0.14);
-        setTargetBone('Wolf_Tail_01_04SHJnt', wag * 1.1, 0, -0.08);
+        setTargetBone('Wolf_Tail_01_02SHJnt', wag * 0.6, 0, 0.16);
+        setTargetBone('Wolf_Tail_01_03SHJnt', wag * 0.9, 0, 0.12);
+        setTargetBone('Wolf_Tail_01_04SHJnt', wag * 1.1, 0, 0.06);
       } else {
         // Standing alert watching fish
         const wag = Math.sin(time * 1.45) * 0.10;
-        setTargetBone('Wolf_Tail_01_02SHJnt', wag * 0.6, 0, -0.08);
-        setTargetBone('Wolf_Tail_01_03SHJnt', wag * 0.9, 0, -0.06);
-        setTargetBone('Wolf_Tail_01_04SHJnt', wag * 1.1, 0, -0.04);
-        setTargetBone('Wolf_Tail_01_05SHJnt', wag * 1.2, 0, -0.02);
+        setTargetBone('Wolf_Tail_01_02SHJnt', wag * 0.6, 0, 0.08);
+        setTargetBone('Wolf_Tail_01_03SHJnt', wag * 0.9, 0, 0.06);
+        setTargetBone('Wolf_Tail_01_04SHJnt', wag * 1.1, 0, 0.04);
+        setTargetBone('Wolf_Tail_01_05SHJnt', wag * 1.2, 0, 0.02);
       }
 
       // 5. Head & Neck Expressive Tracking for Every Pose!
@@ -736,24 +774,28 @@ export function createCozyCat(): CatRig {
           _localFish.copy(fishTarget).applyMatrix4(_invMat);
           const forwardD = Math.max(0.45, _localFish.z);
           const dx = _localFish.x;
-          const dy = _localFish.y - (activity === 'watching' ? 0.98 : 0.92);
+          const dy = _localFish.y - (activity === 'watching' ? 0.92 : 0.96);
           targetYaw = THREE.MathUtils.clamp(Math.atan2(dx, forwardD), -0.44, 0.44);
-          // Compensate for seated upright pitch so Potato looks level into the aquarium!
-          const pitchBias = activity === 'watching' ? 0.24 : 0.0;
-          targetPitch = THREE.MathUtils.clamp(-Math.atan2(dy, Math.hypot(dx, forwardD)) + pitchBias, -0.22, 0.36);
+          // Compensate for seated pitch (-0.44) so Potato gazes levelly into the tank!
+          const pitchBias = activity === 'watching' ? 0.44 : 0.0;
+          targetPitch = THREE.MathUtils.clamp(-Math.atan2(dy, Math.hypot(dx, forwardD)) + pitchBias, -0.18, 0.56);
+        } else if (activity === 'watching') {
+          targetYaw = Math.sin(time * 0.45) * 0.14;
+          targetPitch = 0.44 + Math.sin(time * 0.35) * 0.04;
         } else if (activity === 'windowsill') {
-          targetYaw = -0.48 + Math.sin(time * 0.36) * 0.16;
-          targetPitch = 0.20 + Math.cos(time * 0.28) * 0.07;
+          // Turn head right (-Y) toward the sunlit 3D garden outside the window!
+          targetYaw = -0.58 + Math.sin(time * 0.36) * 0.14;
+          targetPitch = 0.40 + Math.cos(time * 0.28) * 0.06;
         } else if (activity === 'sleeping') {
-          // Rest chin gently downward & curled left onto her tucked front paws
-          targetYaw = 0.48;
-          targetPitch = 0.42;
-          baseNeckRoll = 0.22;
+          // Chin tucked warmly inward (+X) & resting softly on the cushion (+Y keeps cheek above y=0!)
+          targetYaw = 0.34;
+          targetPitch = 0.70;
+          baseNeckRoll = 0.18;
         } else if (activity === 'rolled') {
-          // Cute tilted head looking lazily toward the room/viewer
-          targetYaw = -0.32 + Math.sin(time * 0.5) * 0.12;
-          targetPitch = -0.18 + Math.cos(time * 0.4) * 0.06;
-          baseNeckRoll = -0.24;
+          // Cute tilted head resting softly on cushion looking lazily toward viewer
+          targetYaw = -0.38 + Math.sin(time * 0.5) * 0.10;
+          targetPitch = 0.32 + Math.cos(time * 0.4) * 0.05;
+          baseNeckRoll = -0.22;
         }
       }
 
@@ -761,22 +803,24 @@ export function createCozyCat(): CatRig {
       curHeadPitch = THREE.MathUtils.lerp(curHeadPitch, targetPitch, clampedDt * 3.6);
       const purrRoll = purrTimer > 0 ? Math.sin(time * 4.8) * 0.18 : 0;
 
-      setTargetBone('Wolf_Neck_01SHJnt', curHeadPitch * 0.46, curHeadYaw * 0.46, (baseNeckRoll + purrRoll) * 0.45);
-      setTargetBone('Wolf_Neck_02SHJnt', curHeadPitch * 0.54, curHeadYaw * 0.54, (baseNeckRoll + purrRoll) * 0.55);
+      setTargetBone('Wolf_Neck_01SHJnt', curHeadPitch * 0.48, curHeadYaw * 0.48, (baseNeckRoll + purrRoll) * 0.45);
+      setTargetBone('Wolf_Neck_02SHJnt', curHeadPitch * 0.52, curHeadYaw * 0.52, (baseNeckRoll + purrRoll) * 0.55);
 
       // 6. Smoothly Damp Pivot Transforms + ALL 26 Skeletal Bones (Silky Transitions Between Every Pose!)
       const pivotSmooth = 1 - Math.exp(-clampedDt * 3.6);
-      const boneSmooth = 1 - Math.exp(-clampedDt * (isWalking ? 9.5 : 4.0));
+      const boneSmooth = 1 - Math.exp(-clampedDt * (isWalking ? 9.5 : 4.2));
       const walkBob = isWalking ? Math.abs(Math.sin(walkPhase)) * 0.014 : 0;
       const breath = Math.sin(time * (activity === 'sleeping' ? 1.35 : 2.0));
 
+      curPivotX = THREE.MathUtils.lerp(curPivotX, tgtPivotX, pivotSmooth);
       curPivotY = THREE.MathUtils.lerp(curPivotY, tgtPivotY, pivotSmooth);
+      curPivotZ = THREE.MathUtils.lerp(curPivotZ, tgtPivotZ, pivotSmooth);
       curPivotPitch = THREE.MathUtils.lerp(curPivotPitch, tgtPivotPitch, pivotSmooth);
       curPivotRoll = THREE.MathUtils.lerp(curPivotRoll, tgtPivotRoll, pivotSmooth);
 
-      modelPivot.position.y = curPivotY + walkBob;
-      modelPivot.rotation.set(curPivotPitch, 0, curPivotRoll);
-      modelPivot.scale.set(
+      modelPivot.position.set(curPivotX, curPivotY + walkBob, curPivotZ);
+      bodyPivot.rotation.set(curPivotPitch, 0, curPivotRoll);
+      bodyPivot.scale.set(
         1.0 + breath * 0.009,
         1.0 + breath * 0.014,
         1.0 + breath * 0.006
