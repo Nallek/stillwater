@@ -75,98 +75,13 @@ function createWovenMatTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Enhances the ginger cat UV palette (`potato_ginger.png`) into a warm, hand-painted
- * Studio-diorama orange tabby coat: softens bright yellow eye regions into warm honey-amber,
- * and brushes subtle cinnamon tabby stripes & soft fur texture over the ginger coat regions!
- */
-function buildPaintedTabbyTexture(img: HTMLImageElement): THREE.CanvasTexture {
-  const w = 512;
-  const h = 256;
-  const [c, ctx] = makeCanvas(w, h);
-  const rand = seededRand(8831);
-
-  ctx.drawImage(img, 0, 0, w, h);
-
-  // Remap neon yellow eye backdrop (r>215, g>215, b<70) to warm cozy honey-amber
-  const imgData = ctx.getImageData(0, 0, w, h);
-  const d = imgData.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const r = d[i];
-    const g = d[i + 1];
-    const b = d[i + 2];
-    if (r > 210 && g > 205 && b < 75) {
-      // Warm golden-amber cat iris tone
-      d[i] = 216;
-      d[i + 1] = 158;
-      d[i + 2] = 52;
-    } else if (r > 155 && r < 225 && g > 75 && g < 145 && b < 85) {
-      // Slightly warm up the ginger coat into sunlit marmalade orange
-      d[i] = Math.min(255, r + 24);
-      d[i + 1] = Math.min(255, g + 20);
-      d[i + 2] = Math.min(255, b + 12);
-    }
-  }
-  ctx.putImageData(imgData, 0, 0);
-
-  // Paint delicate cinnamon tabby stripes & soft fur strokes strictly inside the left ginger coat swatch
-  // (left swatch spans approx x: 14..198, y: 20..190 in 512x256 space)
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(14, 22, 184, 168);
-  ctx.clip();
-  ctx.lineCap = 'round';
-  for (let s = 0; s < 9; s++) {
-    const sx = 24 + s * 20;
-    ctx.strokeStyle = 'rgba(154, 62, 18, 0.34)';
-    ctx.lineWidth = 7 + (s % 2) * 3;
-    ctx.beginPath();
-    ctx.moveTo(sx, 16);
-    ctx.bezierCurveTo(sx + 8, 72, sx - 8, 128, sx + 5, 195);
-    ctx.stroke();
-  }
-  for (let i = 0; i < 420; i++) {
-    const fx = 14 + rand() * 184;
-    const fy = 22 + rand() * 168;
-    ctx.strokeStyle = rand() > 0.45 ? 'rgba(255, 226, 178, 0.20)' : 'rgba(138, 56, 16, 0.16)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(fx, fy);
-    ctx.lineTo(fx + (rand() - 0.5) * 4, fy + 6 + rand() * 7);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Gentle painterly fur wisps inside the right ginger + cream belly swatch (x: 328..500, y: 18..210)
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(328, 18, 172, 192);
-  ctx.clip();
-  for (let i = 0; i < 260; i++) {
-    const fx = 328 + rand() * 172;
-    const fy = 18 + rand() * 192;
-    ctx.strokeStyle = rand() > 0.5 ? 'rgba(255, 236, 198, 0.16)' : 'rgba(154, 72, 24, 0.12)';
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.moveTo(fx, fy);
-    ctx.lineTo(fx + (rand() - 0.5) * 3, fy + 5 + rand() * 6);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.flipY = false; // glTF UV convention!
-  tex.needsUpdate = true;
-  return tex;
-}
-
-/**
- * Loads and animates **Potato**, a fully rigged stylized orange tabby cat (`potato_cat.glb`,
- * 22 skeletal joints + 7 animations: Idle, Sit, Walk, Run, Leap, Pounce, Flinch).
+ * Loads and animates **Potato**, a smooth 5,351-vertex, 39-bone fully rigged orange-and-white
+ * tabby cat ("Bicolor Cat" / "Fripouille", CC-BY 4.0) with whiskers, expressive olive eyes,
+ * and a native 8.71-second lifelike breathing/idle animation.
  *
- * Potato sits on his braided desk cushion watching your fish swim (tracking them with his
- * real rigged Neck & Head bones!), strolls calmly beside the tank, curls up to nap next to
- * the warm glass, or hops onto the sunlit windowsill to admire the painted landscape outside.
+ * Potato watches your fish swim (tracking them with his real rigged Neck bones!), takes gentle
+ * 4-legged strolls beside the glass, settles into a cozy doze on his braided cushion, or perches
+ * on the sunlit windowsill to admire the painted landscapes outside.
  */
 export function createCozyCat(): CatRig {
   const group = new THREE.Group();
@@ -207,18 +122,17 @@ export function createCozyCat(): CatRig {
 
   // 2. Rigged Cat Root + Click Hitbox
   const catRoot = new THREE.Group();
-  catRoot.position.set(matCenter.x, 0.05, matCenter.z);
+  catRoot.position.set(matCenter.x, 0.048, matCenter.z);
   group.add(catRoot);
 
-  // Inner pivot lets us tilt/settle Potato smoothly for napping without fighting root world yaw
   const modelPivot = new THREE.Group();
   catRoot.add(modelPivot);
 
   const hitMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.46, 10, 8),
+    new THREE.SphereGeometry(0.48, 10, 8),
     new THREE.MeshBasicMaterial({ visible: false })
   );
-  hitMesh.position.set(0, 0.36, 0);
+  hitMesh.position.set(0, 0.34, 0.08);
   hitMesh.userData.cat = true;
   hitMesh.userData.skipOutline = true;
   catRoot.add(hitMesh);
@@ -226,19 +140,25 @@ export function createCozyCat(): CatRig {
 
   // Skeletal animation state
   let mixer: THREE.AnimationMixer | null = null;
-  const actions: Record<string, THREE.AnimationAction> = {};
-  let currentActionName = '';
   let rigLoaded = false;
 
-  // Key rig bones for live fish-tracking, tail sway, and cozy napping tuck
-  let boneNeck: THREE.Object3D | null = null;
-  let boneHead: THREE.Object3D | null = null;
+  // Key rig bones (39-bone quadruped skeleton)
+  let boneNeck1: THREE.Object3D | null = null;
+  let boneNeck2: THREE.Object3D | null = null;
+  let boneLFHip: THREE.Object3D | null = null;
+  let boneRFHip: THREE.Object3D | null = null;
+  let boneLHHip: THREE.Object3D | null = null;
+  let boneRHHip: THREE.Object3D | null = null;
+  let boneLFKnee: THREE.Object3D | null = null;
+  let boneRFKnee: THREE.Object3D | null = null;
+  let boneLHKnee: THREE.Object3D | null = null;
+  let boneRHKnee: THREE.Object3D | null = null;
   const tailBones: THREE.Object3D[] = [];
   const savedBoneQuats = new Map<THREE.Object3D, THREE.Quaternion>();
 
   /**
-   * Fixes antipodal quaternion sign flips (q -> -q, dot < 0) in glTF animation tracks
-   * so Three.js slerp & crossfades NEVER spin legs or limbs the long way around!
+   * Aligns consecutive quaternion keyframes into the same hemisphere (dot >= 0)
+   * so slerp never spins a joint the long way around.
    */
   function normalizeClipQuaternions(clip: THREE.AnimationClip) {
     for (const track of clip.tracks) {
@@ -260,84 +180,81 @@ export function createCozyCat(): CatRig {
     }
   }
 
-  function fadeToAction(name: string, fadeSec = 0.4, once = false) {
-    const next = actions[name];
-    if (!next) return;
-    if (currentActionName === name && !once) return;
-    const prev = actions[currentActionName];
-    next.reset();
-    next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
-    next.clampWhenFinished = once;
-    next.enabled = true;
-    next.setEffectiveTimeScale(1);
-    next.setEffectiveWeight(1);
-    next.play();
-    if (prev && prev !== next) {
-      prev.crossFadeTo(next, fadeSec, true);
-    }
-    currentActionName = name;
-  }
-
-  // Load Potato's rigged GLB + hand-painted ginger tabby texture
   const gltfLoader = new GLTFLoader();
-  const baseUrl = './';
-  let loadedCatMat: THREE.MeshStandardMaterial | null = null;
-
-  const gingerImg = new Image();
-  gingerImg.crossOrigin = 'anonymous';
-  let paintedTabbyTex: THREE.CanvasTexture | null = null;
-  gingerImg.onload = () => {
-    paintedTabbyTex = buildPaintedTabbyTexture(gingerImg);
-    if (loadedCatMat) {
-      loadedCatMat.map = paintedTabbyTex;
-      loadedCatMat.needsUpdate = true;
-    }
-  };
-  gingerImg.src = `${baseUrl}textures/potato_ginger.png`;
-
   gltfLoader.load(
-    `${baseUrl}models/potato_cat.glb`,
+    './models/potato_cat.glb',
     (gltf) => {
       const model = gltf.scene;
-      // Scale smoothly to cozy desktop cat proportions (~0.78 high beside the 2.25 tank)
-      model.scale.setScalar(1.55);
 
       model.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
           mesh.castShadow = true;
           mesh.receiveShadow = true;
-          mesh.frustumCulled = false; // Prevent skinned-mesh frustum pop during animations
+          mesh.frustumCulled = false;
 
-          const srcMat = mesh.material as THREE.MeshStandardMaterial;
-          const catMat = new THREE.MeshStandardMaterial({
-            map: paintedTabbyTex ?? srcMat.map,
-            color: '#ffffff',
-            roughness: 0.84, // Soft velvety painted fur (removes shiny plastic look!)
-            metalness: 0.0,
-          });
-          mesh.material = catMat;
-          loadedCatMat = catMat;
+          // Keep fine whiskers delicate without heavy ink outlines
+          if (mesh.name.toLowerCase().includes('hair')) {
+            mesh.userData.skipOutline = true;
+            mesh.castShadow = false;
+          }
+
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const m of mats) {
+            const sm = m as THREE.MeshStandardMaterial;
+            if (!sm || !sm.isMeshStandardMaterial) continue;
+            if (sm.name.toLowerCase().includes('eye')) {
+              sm.roughness = 0.08;
+              sm.metalness = 0.05;
+            } else {
+              // Soft warm painterly fur shading (never plasticky!)
+              sm.roughness = 0.84;
+              sm.metalness = 0.0;
+              sm.normalScale?.set(0.45, 0.45);
+            }
+          }
         }
-        if (obj.name === 'Neck') boneNeck = obj;
-        else if (obj.name === 'Head') boneHead = obj;
-        else if (obj.name === 'tail1' || obj.name === 'tail2' || obj.name === 'tail3' || obj.name === 'tail4') {
-          tailBones.push(obj);
-        }
+
+        if (obj.name === 'Wolf_Neck_01SHJnt') boneNeck1 = obj;
+        else if (obj.name === 'Wolf_Neck_02SHJnt') boneNeck2 = obj;
+        else if (obj.name === 'Wolf_l_FrontLeg_HipSHJnt') boneLFHip = obj;
+        else if (obj.name === 'Wolf_r_FrontLeg_HipSHJnt') boneRFHip = obj;
+        else if (obj.name === 'Wolf_l_HindLeg_HipSHJnt') boneLHHip = obj;
+        else if (obj.name === 'Wolf_r_HindLeg_HipSHJnt') boneRHHip = obj;
+        else if (obj.name === 'Wolf_l_FrontLeg_KneeSHJnt') boneLFKnee = obj;
+        else if (obj.name === 'Wolf_r_FrontLeg_KneeSHJnt') boneRFKnee = obj;
+        else if (obj.name === 'Wolf_l_HindLeg_Knee1SHJnt') boneLHKnee = obj;
+        else if (obj.name === 'Wolf_r_HindLeg_Knee1SHJnt') boneRHKnee = obj;
+        else if (obj.name.startsWith('Wolf_Tail_01_')) tailBones.push(obj);
       });
 
-      // Ensure tailBones are sorted tail1 -> tail4
       tailBones.sort((a, b) => a.name.localeCompare(b.name));
 
-      modelPivot.add(model);
+      // Play Potato's smooth native 8.71s breathing/idle animation immediately
       mixer = new THREE.AnimationMixer(model);
       for (const clip of gltf.animations) {
         normalizeClipQuaternions(clip);
-        actions[clip.name] = mixer.clipAction(clip);
+        const action = mixer.clipAction(clip);
+        action.setLoop(THREE.LoopRepeat, Infinity);
+        action.play();
       }
+      mixer.update(0.01);
 
+      // Measure exact posed bounding box so Potato scales cleanly (~0.62 tall) with paws flush at y = 0!
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+
+      const targetHeight = 0.62;
+      const sc = size.y > 1e-4 ? targetHeight / size.y : 1.65;
+      model.scale.multiplyScalar(sc);
+      model.position.set(-center.x * sc, -box.min.y * sc, -center.z * sc);
+
+      modelPivot.add(model);
       rigLoaded = true;
-      syncAnimationForActivity(true);
     },
     undefined,
     (err) => {
@@ -366,7 +283,7 @@ export function createCozyCat(): CatRig {
       pm.mesh.visible = true;
       pm.mesh.position.set(
         catRoot.position.x + (Math.random() - 0.5) * 0.36,
-        catRoot.position.y + 0.56 + Math.random() * 0.16,
+        catRoot.position.y + 0.54 + Math.random() * 0.16,
         catRoot.position.z + (Math.random() - 0.5) * 0.24
       );
       pm.vel.set((Math.random() - 0.5) * 0.16, 0.32 + Math.random() * 0.18, (Math.random() - 0.5) * 0.12);
@@ -374,86 +291,68 @@ export function createCozyCat(): CatRig {
   }
 
   // 4. Potato's Cozy Life State Machine
-  // Note: potato_cat.glb faces local -Z!
-  // So yaw = Math.atan2(-dx, -dz) points Potato's face directly toward (dx, dz)!
+  // Verified from rick.glb geometry: Potato faces local +Z!
+  // So yaw = Math.atan2(dx, dz) points Potato's face directly toward (dx, dz)!
   const DESK_WATCH_POS = new THREE.Vector3(matCenter.x, 0.048, matCenter.z);
-  const DESK_WATCH_YAW = Math.atan2(-(0.0 - matCenter.x), -(0.0 - matCenter.z)); // Facing directly at the tank!
-  const DESK_NAP_YAW = DESK_WATCH_YAW + 0.45;
+  const DESK_WATCH_YAW = Math.atan2(0.0 - matCenter.x, 0.0 - matCenter.z); // Facing directly at the tank!
+  const DESK_NAP_YAW = DESK_WATCH_YAW + 0.38;
   // Sunlit windowsill right side (well clear of succulent pot at x=1.48 and curtain at x=4.06!)
   const SILL_POS = new THREE.Vector3(2.74, 1.235, -3.26);
-  const SILL_YAW = 0.22; // Local -Z looks straight out the sunlit window!
+  const SILL_YAW = Math.PI - 0.32; // Facing out the sunlit window in charming 3/4 profile!
 
   // Safe clip-free stroll waypoints right around his cushion & the right side of the tank
   const STROLL_POINTS = [
-    new THREE.Vector3(2.05, 0.004, 0.96),
-    new THREE.Vector3(2.76, 0.004, 0.72),
-    new THREE.Vector3(2.12, 0.004, 0.08),
+    new THREE.Vector3(2.05, 0.004, 0.94),
+    new THREE.Vector3(2.74, 0.004, 0.68),
+    new THREE.Vector3(2.10, 0.004, 0.12),
     DESK_WATCH_POS.clone(),
   ];
 
   let activity: CatActivity = 'watching';
-  let stateTimer = 28;
+  let stateTimer = 30;
   let purrTimer = 0;
   let zzzTimer = 1.2;
-  let oneShotTimer = 0;
   let strollIdx = 0;
+  let walkPhase = 0;
   const strollTarget = new THREE.Vector3().copy(DESK_WATCH_POS);
 
-  // Smoothly tracked head angles
   let curHeadYaw = 0;
   let curHeadPitch = 0;
   let napBlend = 0;
 
-  function syncAnimationForActivity(instant = false) {
-    if (!rigLoaded) return;
-    const fade = instant ? 0.05 : 0.45;
-    if (activity === 'watching') {
-      fadeToAction('Sit', fade);
-    } else if (activity === 'strolling') {
-      fadeToAction('Walk', fade);
-    } else if (activity === 'napping') {
-      fadeToAction('Sit', fade);
-    } else {
-      fadeToAction('Sit', fade);
-    }
-  }
-
   function setActivity(next: CatActivity) {
     activity = next;
-    oneShotTimer = 0;
     if (next === 'watching') {
       catRoot.position.copy(DESK_WATCH_POS);
       catRoot.rotation.set(0, DESK_WATCH_YAW, 0);
-      hitMesh.position.set(0, 0.36, 0);
+      hitMesh.position.set(0, 0.34, 0.08);
       stateTimer = 28 + Math.random() * 16;
     } else if (next === 'strolling') {
       strollIdx = (strollIdx + 1) % STROLL_POINTS.length;
       strollTarget.copy(STROLL_POINTS[strollIdx]);
-      // If Potato was on the windowsill, start his stroll cleanly from his desk cushion!
       if (catRoot.position.y > 0.5) {
         catRoot.position.copy(DESK_WATCH_POS);
       }
-      hitMesh.position.set(0, 0.36, 0);
+      hitMesh.position.set(0, 0.34, 0.08);
       stateTimer = 10;
     } else if (next === 'napping') {
       catRoot.position.copy(DESK_WATCH_POS);
       catRoot.rotation.set(0, DESK_NAP_YAW, 0);
-      hitMesh.position.set(0, 0.24, 0);
+      hitMesh.position.set(0, 0.24, 0.06);
       stateTimer = 34 + Math.random() * 18;
     } else {
       catRoot.position.copy(SILL_POS);
       catRoot.rotation.set(0, SILL_YAW, 0);
-      hitMesh.position.set(0, 0.36, 0);
+      hitMesh.position.set(0, 0.34, 0.08);
       stateTimer = 26 + Math.random() * 14;
     }
-    syncAnimationForActivity(false);
   }
 
   setActivity('watching');
 
   const _localFish = new THREE.Vector3();
   const _invMat = new THREE.Matrix4();
-  const _deltaEuler = new THREE.Euler(0, 0, 0, 'YZX');
+  const _deltaEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const _deltaQuat = new THREE.Quaternion();
 
   function applyAdditiveBoneDelta(bone: THREE.Object3D | null, rotX: number, rotY: number, rotZ: number) {
@@ -463,9 +362,8 @@ export function createCozyCat(): CatRig {
       saved = new THREE.Quaternion();
       savedBoneQuats.set(bone, saved);
     }
-    // Snapshot clean post-mixer quaternion, then post-multiply small local delta (ZERO accumulation!)
     saved.copy(bone.quaternion);
-    _deltaEuler.set(rotX, rotY, rotZ, 'YZX');
+    _deltaEuler.set(rotX, rotY, rotZ, 'YXZ');
     _deltaQuat.setFromEuler(_deltaEuler);
     bone.quaternion.multiply(_deltaQuat);
   }
@@ -486,11 +384,7 @@ export function createCozyCat(): CatRig {
       if (activity === 'napping') {
         return { message: 'Potato purrs softly in his sleep beside the warm glass', activity };
       }
-      if (rigLoaded && actions['Pounce']) {
-        fadeToAction('Pounce', 0.22, true);
-        oneShotTimer = 1.25;
-      }
-      return { message: 'Potato purrs happily and wiggles excitedly at the fish!', activity };
+      return { message: 'Potato tilts his head and purrs happily while watching your fish!', activity };
     },
     cycleSpot() {
       const order: CatActivity[] = ['watching', 'strolling', 'napping', 'windowsill'];
@@ -498,9 +392,9 @@ export function createCozyCat(): CatRig {
       setActivity(next);
       spawnPurrBurst();
       const labels: Record<CatActivity, string> = {
-        watching: 'Potato sits beside the tank to watch the fish',
-        strolling: 'Potato goes for a cozy little desk stroll',
-        napping: 'Potato curls up for a warm nap next to the tank',
+        watching: 'Potato watches the fish from his braided cushion',
+        strolling: 'Potato goes for a calm little stroll beside the tank',
+        napping: 'Potato settles in for a cozy doze beside the warm glass',
         windowsill: 'Potato perches on the sunlit windowsill to enjoy the view',
       };
       return { message: labels[next], activity: next };
@@ -508,50 +402,42 @@ export function createCozyCat(): CatRig {
     update(time: number, dt: number, fishTarget: THREE.Vector3 | null) {
       const clampedDt = Math.min(dt, 0.05);
 
-      // Restore any previous-frame additive bone deltas BEFORE mixer evaluates (100% zero accumulation!)
+      // 1. Restore previous-frame additive bone deltas BEFORE mixer evaluates (100% zero accumulation!)
       for (const [bone, saved] of savedBoneQuats) {
         bone.quaternion.copy(saved);
       }
 
-      // Advance Potato's skeletal animations
+      // 2. Advance Potato's ultra-smooth native 8.71s breathing/idle animation
       if (mixer) {
-        const animSpeed = activity === 'napping' ? 0.25 : activity === 'strolling' ? 1.1 : 0.85;
+        const animSpeed = activity === 'napping' ? 0.55 : 1.0;
         mixer.update(Math.max(clampedDt, 1e-4) * animSpeed);
-      }
-
-      // Return cleanly from one-shot Pounce/Flinch back to current pose
-      if (oneShotTimer > 0) {
-        oneShotTimer -= clampedDt;
-        if (oneShotTimer <= 0) {
-          syncAnimationForActivity(false);
-        }
       }
 
       if (purrTimer > 0) purrTimer = Math.max(0, purrTimer - clampedDt);
 
-      // Autonomous cozy life cycle
+      // 3. Autonomous cozy life cycle
       stateTimer -= clampedDt;
+      let isWalking = false;
       if (activity === 'strolling') {
         const dx = strollTarget.x - catRoot.position.x;
         const dz = strollTarget.z - catRoot.position.z;
         const dist = Math.hypot(dx, dz);
         if (dist > 0.04) {
-          // Smoothly face target along local -Z
-          const desiredYaw = Math.atan2(-dx, -dz);
+          isWalking = true;
+          const desiredYaw = Math.atan2(dx, dz);
           let diff = desiredYaw - catRoot.rotation.y;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          catRoot.rotation.y += diff * Math.min(1, clampedDt * 4.5);
+          catRoot.rotation.y += diff * Math.min(1, clampedDt * 4.2);
 
-          const step = Math.min(dist, clampedDt * 0.42);
+          const step = Math.min(dist, clampedDt * 0.36);
           catRoot.position.x += (dx / dist) * step;
           catRoot.position.z += (dz / dist) * step;
-          // Lift gently when stepping onto his braided cushion
           const distToMat = Math.hypot(catRoot.position.x - matCenter.x, catRoot.position.z - matCenter.z);
-          const targetY = distToMat < 0.56 ? 0.048 : 0.004;
+          const targetY = distToMat < 0.54 ? 0.048 : 0.004;
           catRoot.position.y = THREE.MathUtils.lerp(catRoot.position.y, targetY, clampedDt * 8.0);
+          walkPhase += clampedDt * 6.2;
         } else {
-          // Finished stroll -> settle back onto cushion to watch or nap!
           if (strollTarget.distanceTo(DESK_WATCH_POS) < 0.08) {
             setActivity(Math.random() < 0.55 ? 'watching' : 'napping');
           } else {
@@ -562,67 +448,84 @@ export function createCozyCat(): CatRig {
         if (activity === 'watching') {
           const r = Math.random();
           setActivity(r < 0.45 ? 'napping' : r < 0.78 ? 'strolling' : 'windowsill');
-        } else if (activity === 'napping') {
-          setActivity('watching');
         } else {
           setActivity('watching');
         }
       }
 
-      // Smoothly blend cozy napping loaf posture (gentle crouch + calm breathing, zero awkward tilt!)
+      // 4. Smooth cozy doze/crouch blend on cushion (zero awkward limb flips!)
       const targetNap = activity === 'napping' ? 1 : 0;
-      napBlend = THREE.MathUtils.lerp(napBlend, targetNap, clampedDt * 3.2);
+      napBlend = THREE.MathUtils.lerp(napBlend, targetNap, clampedDt * 2.8);
 
-      const breath = Math.sin(time * (activity === 'napping' ? 1.45 : 2.0));
-      modelPivot.position.y = -0.035 * napBlend;
-      modelPivot.rotation.set(0, 0, 0);
+      const walkBob = isWalking ? Math.abs(Math.sin(walkPhase)) * 0.012 : 0;
+      const breath = Math.sin(time * (activity === 'napping' ? 1.4 : 2.0));
+      modelPivot.position.y = walkBob - 0.055 * napBlend;
       modelPivot.scale.set(
-        1.0 + 0.04 * napBlend + breath * 0.01,
-        1.0 - 0.12 * napBlend + breath * 0.014,
+        1.0 + 0.05 * napBlend + breath * 0.008,
+        1.0 - 0.16 * napBlend + breath * 0.012,
         1.0 + 0.03 * napBlend
       );
 
-      // Additive Quaternion Bone Controls (verified local axes: +Y = yaw, +Z = pitch up/down, +X = roll!)
-      if (rigLoaded && oneShotTimer <= 0) {
-        let targetYaw = Math.sin(time * 0.45) * 0.16;
+      // 5. Verified Additive Quaternion Bone Controls (NEVER touches Euler bone.rotation!)
+      if (rigLoaded) {
+        // Neck_01 & Neck_02 verified axes: +Y = world UP (yaw), +X = world RIGHT (pitch: + down, - up), +Z = forward (roll)
+        let targetYaw = Math.sin(time * 0.45) * 0.14;
         let targetPitch = Math.sin(time * 0.35) * 0.05;
 
         if (activity === 'watching' && fishTarget) {
           catRoot.updateMatrixWorld(true);
           _invMat.copy(catRoot.matrixWorld).invert();
           _localFish.copy(fishTarget).applyMatrix4(_invMat);
-          // Model faces local -Z, so forward distance is -_localFish.z
-          const forwardD = Math.max(0.3, -_localFish.z);
+          // Model faces local +Z
+          const forwardD = Math.max(0.32, _localFish.z);
           const dx = _localFish.x;
-          const dy = _localFish.y - 0.56;
-          targetYaw = THREE.MathUtils.clamp(Math.atan2(-dx, forwardD), -0.46, 0.46);
-          targetPitch = THREE.MathUtils.clamp(Math.atan2(dy, Math.hypot(dx, forwardD)), -0.22, 0.24);
+          const dy = _localFish.y - 0.48;
+          targetYaw = THREE.MathUtils.clamp(Math.atan2(dx, forwardD), -0.44, 0.44);
+          // Positive X rotation tilts +Z down, so negate dy to look UP at high fish!
+          targetPitch = THREE.MathUtils.clamp(-Math.atan2(dy, Math.hypot(dx, forwardD)), -0.24, 0.24);
         } else if (activity === 'windowsill') {
           targetYaw = Math.sin(time * 0.36) * 0.36;
-          targetPitch = 0.08 + Math.cos(time * 0.28) * 0.08;
+          targetPitch = -0.06 + Math.cos(time * 0.28) * 0.08;
         } else if (activity === 'napping') {
-          targetYaw = 0.24;
-          targetPitch = -0.34; // Tuck chin peacefully downward
+          targetYaw = 0.22;
+          targetPitch = 0.28; // Chin tucked peacefully downward for a cozy nap
         }
 
         curHeadYaw = THREE.MathUtils.lerp(curHeadYaw, targetYaw, clampedDt * 3.4);
         curHeadPitch = THREE.MathUtils.lerp(curHeadPitch, targetPitch, clampedDt * 3.4);
-        const purrRoll = purrTimer > 0 ? Math.sin(time * 4.8) * 0.14 : 0;
+        const purrRoll = purrTimer > 0 ? Math.sin(time * 4.6) * 0.18 : 0;
 
-        // Apply cleanly around verified local bone axes: X=roll, Y=yaw, Z=pitch
-        applyAdditiveBoneDelta(boneNeck, purrRoll * 0.35, curHeadYaw * 0.4, curHeadPitch * 0.4);
-        applyAdditiveBoneDelta(boneHead, purrRoll * 0.65, curHeadYaw * 0.6, curHeadPitch * 0.6);
+        applyAdditiveBoneDelta(boneNeck1, curHeadPitch * 0.45, curHeadYaw * 0.45, purrRoll * 0.4);
+        applyAdditiveBoneDelta(boneNeck2, curHeadPitch * 0.55, curHeadYaw * 0.55, purrRoll * 0.6);
 
-        // Expressive gentle tail sway around tail local +X (side-to-side wag) + soft curl when napping
-        const tailSpeed = activity === 'watching' ? 1.55 : activity === 'napping' ? 0.45 : 1.05;
-        const tailAmp = activity === 'watching' ? 0.095 : activity === 'napping' ? 0.025 : 0.065;
+        // Tail bones verified axes: +X = -UP (side-to-side swish), +Z = RIGHT (tail lift/drop)
+        const tailSpeed = activity === 'watching' ? 1.55 : activity === 'napping' ? 0.5 : 1.2;
+        const tailAmp = activity === 'watching' ? 0.11 : activity === 'napping' ? 0.02 : 0.08;
         for (let t = 0; t < tailBones.length; t++) {
-          const wag = Math.sin(time * tailSpeed - t * 0.6) * tailAmp + 0.14 * napBlend;
-          applyAdditiveBoneDelta(tailBones[t], wag, 0, -0.06 * napBlend);
+          const wag = Math.sin(time * tailSpeed - t * 0.55) * tailAmp + 0.16 * napBlend;
+          const lift = activity === 'watching' ? -0.05 : 0.04 * napBlend;
+          applyAdditiveBoneDelta(tailBones[t], wag, 0, lift);
+        }
+
+        // Gentle synchronized 4-legged walking stride ONLY while strolling!
+        if (isWalking) {
+          const swingA = Math.sin(walkPhase) * 0.24;
+          const swingB = Math.sin(walkPhase + Math.PI) * 0.24;
+          const kneeA = Math.max(0, -Math.cos(walkPhase)) * 0.22;
+          const kneeB = Math.max(0, -Math.cos(walkPhase + Math.PI)) * 0.22;
+          // Front/Hind hips verified +X points left (-1,0,0), so ±X swings legs cleanly forward/back!
+          applyAdditiveBoneDelta(boneLFHip, swingA, 0, 0);
+          applyAdditiveBoneDelta(boneRHHip, swingA * 0.85, 0, 0);
+          applyAdditiveBoneDelta(boneRFHip, swingB, 0, 0);
+          applyAdditiveBoneDelta(boneLHHip, swingB * 0.85, 0, 0);
+          applyAdditiveBoneDelta(boneLFKnee, -kneeA, 0, 0);
+          applyAdditiveBoneDelta(boneRFKnee, -kneeB, 0, 0);
+          applyAdditiveBoneDelta(boneLHKnee, kneeB * 0.7, 0, 0);
+          applyAdditiveBoneDelta(boneRHKnee, kneeA * 0.7, 0, 0);
         }
       }
 
-      // 3. Occasional sleepy rising motes when Potato is napping
+      // 6. Occasional sleepy rising motes when Potato is napping
       if (activity === 'napping') {
         zzzTimer -= clampedDt;
         if (zzzTimer <= 0) {
@@ -644,7 +547,7 @@ export function createCozyCat(): CatRig {
         }
       }
 
-      // Update floating purr sparkles & sleepy motes
+      // 7. Update floating purr sparkles & sleepy motes
       for (const pm of purrMotes) {
         if (pm.life <= 0) continue;
         pm.life -= clampedDt * 0.65;
