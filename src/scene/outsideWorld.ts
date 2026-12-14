@@ -47,9 +47,9 @@ function createBlossomClusterTexture(): THREE.CanvasTexture {
     ctx.save();
     ctx.translate(lx, ly);
     ctx.rotate(rot);
-    ctx.fillStyle = '#6f9c52';
-    ctx.strokeStyle = 'rgba(54, 44, 32, 0.55)';
-    ctx.lineWidth = 2.2;
+    ctx.fillStyle = '#73a156';
+    ctx.strokeStyle = 'rgba(72, 64, 48, 0.24)';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.quadraticCurveTo(len * 0.5, -len * 0.42, len, 0);
@@ -88,8 +88,8 @@ function createBlossomClusterTexture(): THREE.CanvasTexture {
       grad.addColorStop(0.65, col);
       grad.addColorStop(1, '#efb8c6');
       ctx.fillStyle = grad;
-      ctx.strokeStyle = 'rgba(84, 52, 54, 0.46)';
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = 'rgba(132, 92, 98, 0.22)';
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.ellipse(rad * 0.52, 0, rad * 0.48, rad * 0.34, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -150,8 +150,8 @@ function createFoliageClusterTexture(): THREE.CanvasTexture {
     ctx.translate(lx, ly);
     ctx.rotate(ang + (rand() - 0.5) * 0.45);
     ctx.fillStyle = `rgb(${v},${g},${b})`;
-    ctx.strokeStyle = 'rgba(48, 42, 30, 0.52)';
-    ctx.lineWidth = 2.0;
+    ctx.strokeStyle = 'rgba(64, 62, 46, 0.22)';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(-len * 0.45, 0);
     ctx.quadraticCurveTo(0, -wid, len * 0.55, 0);
@@ -194,8 +194,8 @@ function createCypressSprayTexture(): THREE.CanvasTexture {
     ctx.rotate(ang);
     const bright = 0.72 + t * 0.25 + (rand() - 0.5) * 0.14;
     ctx.fillStyle = `rgb(${Math.round(74 * bright)}, ${Math.round(118 * bright)}, ${Math.round(64 * bright)})`;
-    ctx.strokeStyle = 'rgba(32, 46, 26, 0.45)';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(42, 60, 36, 0.20)';
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.quadraticCurveTo(len * 0.45, -13, len, 0);
@@ -228,8 +228,8 @@ function createIvySprigTexture(): THREE.CanvasTexture {
     ctx.translate(x, y);
     ctx.rotate(rot);
     ctx.fillStyle = col;
-    ctx.strokeStyle = 'rgba(36, 52, 28, 0.6)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(48, 66, 38, 0.26)';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(0, -s);
     ctx.lineTo(s * 0.35, -s * 0.25);
@@ -269,8 +269,8 @@ function createGrassTuftTexture(): THREE.CanvasTexture {
     const b = Math.round(74 * bright);
 
     ctx.fillStyle = `rgb(${r},${g},${b})`;
-    ctx.strokeStyle = 'rgba(44, 62, 30, 0.48)';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(58, 78, 42, 0.20)';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(bx - w * 0.5, 252);
     ctx.quadraticCurveTo(bx + lean * 0.45, 252 - h * 0.55, bx + lean, 252 - h);
@@ -316,8 +316,8 @@ function createWildflowerCardTexture(kind: 'daisy' | 'buttercup' | 'foxglove' | 
         ctx.fillStyle = isFox
           ? b % 3 === 0 ? '#e896b2' : '#d66e94'
           : b % 2 === 0 ? '#8a6ec4' : '#a48ad8';
-        ctx.strokeStyle = 'rgba(64, 34, 54, 0.5)';
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = 'rgba(86, 56, 74, 0.22)';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.ellipse(bx, by, br * (isFox ? 1.1 : 0.85), br * (isFox ? 0.72 : 1.1), side * 0.4, 0, Math.PI * 2);
         ctx.fill();
@@ -347,8 +347,8 @@ function createWildflowerCardTexture(kind: 'daisy' | 'buttercup' | 'foxglove' | 
         ctx.translate(bx, by);
         ctx.rotate(a);
         ctx.fillStyle = isDaisy ? '#fffaf0' : '#f7cc4d';
-        ctx.strokeStyle = 'rgba(72, 58, 42, 0.45)';
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(92, 78, 58, 0.20)';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.ellipse(rad * 0.55, 0, rad * 0.48, rad * (isDaisy ? 0.22 : 0.36), 0, 0, Math.PI * 2);
         ctx.fill();
@@ -641,46 +641,71 @@ export function createOutsideWorld(): OutsideWorldRig {
   // =========================================================================
   // 3. SHARED HIGH-DETAIL HAND-PAINTED MATERIALS
   // =========================================================================
-  const blossomTex = createBlossomClusterTexture();
-  const foliageTex = createFoliageClusterTexture();
-  const cypressTex = createCypressSprayTexture();
-  const ivyTex = createIvySprigTexture();
-  const grassTex = createGrassTuftTexture();
+  const prepFoliageTex = (tex: THREE.CanvasTexture) => {
+    tex.anisotropy = 4;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    return tex;
+  };
+  const blossomTex = prepFoliageTex(createBlossomClusterTexture());
+  const foliageTex = prepFoliageTex(createFoliageClusterTexture());
+  const cypressTex = prepFoliageTex(createCypressSprayTexture());
+  const ivyTex = prepFoliageTex(createIvySprigTexture());
+  const grassTex = prepFoliageTex(createGrassTuftTexture());
   const fieldstoneTex = createFieldstoneTexture();
+
+  // Soft rounded falling blossom-petal / autumn-leaf card texture (zero rectangular edges!)
+  const [petalCanvas, petalCtx] = makeCanvas(64, 64);
+  petalCtx.clearRect(0, 0, 64, 64);
+  const pGrad = petalCtx.createRadialGradient(32, 32, 3, 32, 32, 26);
+  pGrad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+  pGrad.addColorStop(0.75, 'rgba(255, 246, 248, 0.92)');
+  pGrad.addColorStop(1, 'rgba(255, 240, 244, 0)');
+  petalCtx.fillStyle = pGrad;
+  petalCtx.beginPath();
+  petalCtx.ellipse(32, 32, 26, 17, 0.2, 0, Math.PI * 2);
+  petalCtx.fill();
+  const petalSoftTex = new THREE.CanvasTexture(petalCanvas);
+  petalSoftTex.colorSpace = THREE.SRGBColorSpace;
 
   const blossomCardMat = new THREE.MeshStandardMaterial({
     map: blossomTex,
     color: '#ffffff',
-    alphaTest: 0.42,
-    roughness: 0.78,
+    alphaTest: 0.25,
+    alphaToCoverage: true,
+    roughness: 0.82,
     side: THREE.DoubleSide,
   });
   const foliageCardMat = new THREE.MeshStandardMaterial({
     map: foliageTex,
     color: '#79ad52',
-    alphaTest: 0.42,
-    roughness: 0.84,
+    alphaTest: 0.25,
+    alphaToCoverage: true,
+    roughness: 0.86,
     side: THREE.DoubleSide,
   });
   const cypressCardMat = new THREE.MeshStandardMaterial({
     map: cypressTex,
     color: '#ffffff',
-    alphaTest: 0.42,
+    alphaTest: 0.25,
+    alphaToCoverage: true,
     roughness: 0.88,
     side: THREE.DoubleSide,
   });
   const ivyCardMat = new THREE.MeshStandardMaterial({
     map: ivyTex,
     color: '#ffffff',
-    alphaTest: 0.42,
-    roughness: 0.82,
+    alphaTest: 0.25,
+    alphaToCoverage: true,
+    roughness: 0.84,
     side: THREE.DoubleSide,
   });
   const grassCardMat = new THREE.MeshStandardMaterial({
     map: grassTex,
     color: '#ffffff',
-    alphaTest: 0.4,
-    roughness: 0.86,
+    alphaTest: 0.24,
+    alphaToCoverage: true,
+    roughness: 0.88,
     side: THREE.DoubleSide,
   });
 
@@ -918,27 +943,31 @@ export function createOutsideWorld(): OutsideWorldRig {
   // =========================================================================
   const wfMats = {
     foxglove: new THREE.MeshStandardMaterial({
-      map: createWildflowerCardTexture('foxglove'),
-      alphaTest: 0.4,
-      roughness: 0.82,
-      side: THREE.DoubleSide,
-    }),
-    lavender: new THREE.MeshStandardMaterial({
-      map: createWildflowerCardTexture('lavender'),
-      alphaTest: 0.4,
+      map: prepFoliageTex(createWildflowerCardTexture('foxglove')),
+      alphaTest: 0.24,
+      alphaToCoverage: true,
       roughness: 0.84,
       side: THREE.DoubleSide,
     }),
+    lavender: new THREE.MeshStandardMaterial({
+      map: prepFoliageTex(createWildflowerCardTexture('lavender')),
+      alphaTest: 0.24,
+      alphaToCoverage: true,
+      roughness: 0.86,
+      side: THREE.DoubleSide,
+    }),
     daisy: new THREE.MeshStandardMaterial({
-      map: createWildflowerCardTexture('daisy'),
-      alphaTest: 0.4,
-      roughness: 0.8,
+      map: prepFoliageTex(createWildflowerCardTexture('daisy')),
+      alphaTest: 0.24,
+      alphaToCoverage: true,
+      roughness: 0.82,
       side: THREE.DoubleSide,
     }),
     buttercup: new THREE.MeshStandardMaterial({
-      map: createWildflowerCardTexture('buttercup'),
-      alphaTest: 0.4,
-      roughness: 0.8,
+      map: prepFoliageTex(createWildflowerCardTexture('buttercup')),
+      alphaTest: 0.24,
+      alphaToCoverage: true,
+      roughness: 0.82,
       side: THREE.DoubleSide,
     }),
   };
@@ -1471,9 +1500,15 @@ export function createOutsideWorld(): OutsideWorldRig {
   // 12. 3D DRIFTING PETALS / FALLING AUTUMN LEAVES / FALLING 3D RAIN STREAKS
   // =========================================================================
   const particleCount = 36;
-  const leafGeo = new THREE.PlaneGeometry(0.075, 0.048);
+  const leafGeo = new THREE.PlaneGeometry(0.085, 0.065);
   const rainGeo = new THREE.BoxGeometry(0.011, 0.36, 0.011);
-  const petalMat = new THREE.MeshBasicMaterial({ color: '#fce3e8', side: THREE.DoubleSide });
+  const petalMat = new THREE.MeshBasicMaterial({
+    map: petalSoftTex,
+    color: '#fce3e8',
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
   const rainMat = new THREE.MeshBasicMaterial({ color: '#d8ebf2', transparent: true, opacity: 0.45 });
 
   const weatherItems: Array<{ mesh: THREE.Mesh; x: number; y: number; z: number; sp: number; ph: number }> = [];

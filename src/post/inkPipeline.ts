@@ -32,21 +32,26 @@ export function createInkPipeline(
   depthTexture.type = THREE.UnsignedIntType;
   depthTexture.format = THREE.DepthFormat;
 
+  // 4x Hardware MSAA on the color pass (WebGL2) — gives silky anti-aliased edges on tank, Potato,
+  // AND enables alphaToCoverage feathered softening on all 3D outside foliage/blossom sprigs!
+  const msaaSamples = renderer.capabilities.isWebGL2 ? 4 : 0;
   const colorTarget = new THREE.WebGLRenderTarget(pw, ph, {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     format: THREE.RGBAFormat,
     type: THREE.HalfFloatType,
     depthBuffer: true,
-    depthTexture,
+    samples: msaaSamples,
   });
 
+  // DepthTexture attached cleanly to the non-multisampled normal/outline pass (WebGL2-safe!)
   const normalTarget = new THREE.WebGLRenderTarget(pw, ph, {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     format: THREE.RGBAFormat,
     type: THREE.HalfFloatType,
     depthBuffer: true,
+    depthTexture,
   });
 
   const normalMat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
@@ -147,6 +152,31 @@ export function createInkPipeline(
       void main() {
         vec2 texel = 1.0 / uResolution;
         vec3 baseCol = safeColor(texture2D(tColor, vUv).rgb);
+
+        // Depth-aware painterly soft-focus for the distant 3D garden outside the window
+        // (keeps foreground tank, Potato & wooden window frame razor-crisp while softening background edges!)
+        float centerD = linearDepth(vUv);
+        float bgBlurAmt = smoothstep(8.4, 15.5, centerD) * 0.52;
+        if (bgBlurAmt > 0.01) {
+          vec3 softAcc = baseCol;
+          float wSum = 1.0;
+          float r = 1.35 * bgBlurAmt + 0.55;
+          vec2 dirs[4];
+          dirs[0] = vec2( r,  r * 0.45);
+          dirs[1] = vec2(-r,  r * 0.45);
+          dirs[2] = vec2( r * 0.45, -r);
+          dirs[3] = vec2(-r * 0.45, -r);
+          for (int i = 0; i < 4; i++) {
+            vec2 suv = clamp(vUv + dirs[i] * texel, texel, 1.0 - texel);
+            float sd = linearDepth(suv);
+            // Never bleed foreground window frame/muntins into the background garden!
+            float depthMatch = smoothstep(2.2, 0.3, abs(sd - centerD));
+            float w = depthMatch * 0.65;
+            softAcc += safeColor(texture2D(tColor, suv).rgb) * w;
+            wSum += w;
+          }
+          baseCol = mix(baseCol, softAcc / wSum, bgBlurAmt);
+        }
 
         // Soft warm sunlit bloom-halation (fully sanitized)
         vec3 blur = (
