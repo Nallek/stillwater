@@ -230,12 +230,35 @@ export function createCozyCat(): CatRig {
   let currentActionName = '';
   let rigLoaded = false;
 
-  // Key rig bones for live fish-tracking, tail sway, and cozy napping curl!
+  // Key rig bones for live fish-tracking, tail sway, and cozy napping tuck
   let boneNeck: THREE.Object3D | null = null;
   let boneHead: THREE.Object3D | null = null;
-  let boneChest: THREE.Object3D | null = null;
-  let boneBelly: THREE.Object3D | null = null;
   const tailBones: THREE.Object3D[] = [];
+  const savedBoneQuats = new Map<THREE.Object3D, THREE.Quaternion>();
+
+  /**
+   * Fixes antipodal quaternion sign flips (q -> -q, dot < 0) in glTF animation tracks
+   * so Three.js slerp & crossfades NEVER spin legs or limbs the long way around!
+   */
+  function normalizeClipQuaternions(clip: THREE.AnimationClip) {
+    for (const track of clip.tracks) {
+      if (!(track instanceof THREE.QuaternionKeyframeTrack)) continue;
+      const v = track.values;
+      for (let i = 4; i < v.length; i += 4) {
+        const dot =
+          v[i - 4] * v[i] +
+          v[i - 3] * v[i + 1] +
+          v[i - 2] * v[i + 2] +
+          v[i - 1] * v[i + 3];
+        if (dot < 0) {
+          v[i] = -v[i];
+          v[i + 1] = -v[i + 1];
+          v[i + 2] = -v[i + 2];
+          v[i + 3] = -v[i + 3];
+        }
+      }
+    }
+  }
 
   function fadeToAction(name: string, fadeSec = 0.4, once = false) {
     const next = actions[name];
@@ -298,8 +321,6 @@ export function createCozyCat(): CatRig {
         }
         if (obj.name === 'Neck') boneNeck = obj;
         else if (obj.name === 'Head') boneHead = obj;
-        else if (obj.name === 'chest') boneChest = obj;
-        else if (obj.name === 'belly') boneBelly = obj;
         else if (obj.name === 'tail1' || obj.name === 'tail2' || obj.name === 'tail3' || obj.name === 'tail4') {
           tailBones.push(obj);
         }
@@ -311,6 +332,7 @@ export function createCozyCat(): CatRig {
       modelPivot.add(model);
       mixer = new THREE.AnimationMixer(model);
       for (const clip of gltf.animations) {
+        normalizeClipQuaternions(clip);
         actions[clip.name] = mixer.clipAction(clip);
       }
 
@@ -431,6 +453,22 @@ export function createCozyCat(): CatRig {
 
   const _localFish = new THREE.Vector3();
   const _invMat = new THREE.Matrix4();
+  const _deltaEuler = new THREE.Euler(0, 0, 0, 'YZX');
+  const _deltaQuat = new THREE.Quaternion();
+
+  function applyAdditiveBoneDelta(bone: THREE.Object3D | null, rotX: number, rotY: number, rotZ: number) {
+    if (!bone) return;
+    let saved = savedBoneQuats.get(bone);
+    if (!saved) {
+      saved = new THREE.Quaternion();
+      savedBoneQuats.set(bone, saved);
+    }
+    // Snapshot clean post-mixer quaternion, then post-multiply small local delta (ZERO accumulation!)
+    saved.copy(bone.quaternion);
+    _deltaEuler.set(rotX, rotY, rotZ, 'YZX');
+    _deltaQuat.setFromEuler(_deltaEuler);
+    bone.quaternion.multiply(_deltaQuat);
+  }
 
   return {
     group,
@@ -470,10 +508,15 @@ export function createCozyCat(): CatRig {
     update(time: number, dt: number, fishTarget: THREE.Vector3 | null) {
       const clampedDt = Math.min(dt, 0.05);
 
+      // Restore any previous-frame additive bone deltas BEFORE mixer evaluates (100% zero accumulation!)
+      for (const [bone, saved] of savedBoneQuats) {
+        bone.quaternion.copy(saved);
+      }
+
       // Advance Potato's skeletal animations
       if (mixer) {
-        const animSpeed = activity === 'napping' ? 0.22 : activity === 'strolling' ? 1.15 : 0.85;
-        mixer.update(clampedDt * animSpeed);
+        const animSpeed = activity === 'napping' ? 0.25 : activity === 'strolling' ? 1.1 : 0.85;
+        mixer.update(Math.max(clampedDt, 1e-4) * animSpeed);
       }
 
       // Return cleanly from one-shot Pounce/Flinch back to current pose
@@ -526,71 +569,56 @@ export function createCozyCat(): CatRig {
         }
       }
 
-      // Smoothly blend cozy napping curl posture
+      // Smoothly blend cozy napping loaf posture (gentle crouch + calm breathing, zero awkward tilt!)
       const targetNap = activity === 'napping' ? 1 : 0;
-      napBlend = THREE.MathUtils.lerp(napBlend, targetNap, clampedDt * 3.5);
+      napBlend = THREE.MathUtils.lerp(napBlend, targetNap, clampedDt * 3.2);
 
-      // Settle modelPivot snugly into cushion when napping (with gentle breathing!)
-      const breath = Math.sin(time * (activity === 'napping' ? 1.45 : 2.1));
-      modelPivot.position.y = -0.055 * napBlend;
-      modelPivot.rotation.z = 0.24 * napBlend;
+      const breath = Math.sin(time * (activity === 'napping' ? 1.45 : 2.0));
+      modelPivot.position.y = -0.035 * napBlend;
+      modelPivot.rotation.set(0, 0, 0);
       modelPivot.scale.set(
-        1.0 + 0.05 * napBlend + breath * 0.012,
-        1.0 - 0.16 * napBlend + breath * 0.016,
-        1.0 + 0.04 * napBlend
+        1.0 + 0.04 * napBlend + breath * 0.01,
+        1.0 - 0.12 * napBlend + breath * 0.014,
+        1.0 + 0.03 * napBlend
       );
 
-      // Additive Skeletal Bone Controls (applied AFTER mixer.update so real animations stay intact!)
+      // Additive Quaternion Bone Controls (verified local axes: +Y = yaw, +Z = pitch up/down, +X = roll!)
       if (rigLoaded && oneShotTimer <= 0) {
-        // 1. Live Fish-Tracking on Neck & Head bones!
-        let targetYaw = Math.sin(time * 0.45) * 0.18;
-        let targetPitch = Math.sin(time * 0.35) * 0.06;
+        let targetYaw = Math.sin(time * 0.45) * 0.16;
+        let targetPitch = Math.sin(time * 0.35) * 0.05;
 
         if (activity === 'watching' && fishTarget) {
           catRoot.updateMatrixWorld(true);
           _invMat.copy(catRoot.matrixWorld).invert();
           _localFish.copy(fishTarget).applyMatrix4(_invMat);
           // Model faces local -Z, so forward distance is -_localFish.z
-          const forwardD = Math.max(0.25, -_localFish.z);
+          const forwardD = Math.max(0.3, -_localFish.z);
           const dx = _localFish.x;
-          const dy = _localFish.y - 0.58;
-          targetYaw = THREE.MathUtils.clamp(Math.atan2(-dx, forwardD), -0.62, 0.62);
-          targetPitch = THREE.MathUtils.clamp(Math.atan2(dy, Math.hypot(dx, forwardD)), -0.28, 0.32);
+          const dy = _localFish.y - 0.56;
+          targetYaw = THREE.MathUtils.clamp(Math.atan2(-dx, forwardD), -0.46, 0.46);
+          targetPitch = THREE.MathUtils.clamp(Math.atan2(dy, Math.hypot(dx, forwardD)), -0.22, 0.24);
         } else if (activity === 'windowsill') {
-          targetYaw = Math.sin(time * 0.36) * 0.44;
-          targetPitch = 0.12 + Math.cos(time * 0.28) * 0.1;
+          targetYaw = Math.sin(time * 0.36) * 0.36;
+          targetPitch = 0.08 + Math.cos(time * 0.28) * 0.08;
         } else if (activity === 'napping') {
-          targetYaw = 0.42;
-          targetPitch = -0.42;
+          targetYaw = 0.24;
+          targetPitch = -0.34; // Tuck chin peacefully downward
         }
 
-        curHeadYaw = THREE.MathUtils.lerp(curHeadYaw, targetYaw, clampedDt * 3.6);
-        curHeadPitch = THREE.MathUtils.lerp(curHeadPitch, targetPitch, clampedDt * 3.6);
-        const purrTilt = purrTimer > 0 ? Math.sin(time * 5.0) * 0.14 : 0;
+        curHeadYaw = THREE.MathUtils.lerp(curHeadYaw, targetYaw, clampedDt * 3.4);
+        curHeadPitch = THREE.MathUtils.lerp(curHeadPitch, targetPitch, clampedDt * 3.4);
+        const purrRoll = purrTimer > 0 ? Math.sin(time * 4.8) * 0.14 : 0;
 
-        if (boneNeck) {
-          boneNeck.rotation.y += curHeadYaw * 0.42;
-          boneNeck.rotation.x += curHeadPitch * 0.4;
-        }
-        if (boneHead) {
-          boneHead.rotation.y += curHeadYaw * 0.58;
-          boneHead.rotation.x += curHeadPitch * 0.6;
-          boneHead.rotation.z += purrTilt + 0.18 * napBlend;
-        }
-        if (boneChest && napBlend > 0.01) {
-          boneChest.rotation.x -= 0.18 * napBlend;
-        }
-        if (boneBelly && napBlend > 0.01) {
-          boneBelly.rotation.y += 0.22 * napBlend;
-        }
+        // Apply cleanly around verified local bone axes: X=roll, Y=yaw, Z=pitch
+        applyAdditiveBoneDelta(boneNeck, purrRoll * 0.35, curHeadYaw * 0.4, curHeadPitch * 0.4);
+        applyAdditiveBoneDelta(boneHead, purrRoll * 0.65, curHeadYaw * 0.6, curHeadPitch * 0.6);
 
-        // 2. Expressive live tail curl / gentle fish-watching swish
-        const tailSpeed = activity === 'watching' ? 1.65 : activity === 'napping' ? 0.5 : 1.1;
-        const tailAmp = activity === 'watching' ? 0.14 : activity === 'napping' ? 0.03 : 0.09;
+        // Expressive gentle tail sway around tail local +X (side-to-side wag) + soft curl when napping
+        const tailSpeed = activity === 'watching' ? 1.55 : activity === 'napping' ? 0.45 : 1.05;
+        const tailAmp = activity === 'watching' ? 0.095 : activity === 'napping' ? 0.025 : 0.065;
         for (let t = 0; t < tailBones.length; t++) {
-          const tb = tailBones[t];
-          tb.rotation.z += Math.sin(time * tailSpeed - t * 0.65) * tailAmp + 0.22 * napBlend;
-          tb.rotation.x += 0.12 * napBlend;
+          const wag = Math.sin(time * tailSpeed - t * 0.6) * tailAmp + 0.14 * napBlend;
+          applyAdditiveBoneDelta(tailBones[t], wag, 0, -0.06 * napBlend);
         }
       }
 
