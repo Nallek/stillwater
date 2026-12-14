@@ -211,29 +211,39 @@ export function createCozyCat(): CatRig {
           }
 
           const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          for (const m of mats) {
+          const updatedMats = mats.map((m) => {
             const sm = m as THREE.MeshStandardMaterial;
-            if (!sm || !sm.isMeshStandardMaterial) continue;
-            // Apply real-life Potato's custom painted UV coat (includes sage-green eyes & freckled nose!)
+            if (!sm || !sm.isMeshStandardMaterial) return m;
+            if (isWhiskers) {
+              // Clone whisker material so setting transparency NEVER makes Potato's body translucent!
+              const wMat = sm.clone();
+              wMat.map = null;
+              wMat.color.set('#fff3de');
+              wMat.roughness = 0.7;
+              wMat.normalMap = null;
+              wMat.transparent = true;
+              wMat.opacity = 0.72;
+              wMat.needsUpdate = true;
+              return wMat;
+            }
+            // Body & eye materials: 100% solid opaque with Potato's painted golden-ginger coat & sage-green eyes!
             sm.map = potatoCoatTex;
+            sm.transparent = false;
+            sm.opacity = 1.0;
+            sm.depthWrite = true;
             if (sm.name.toLowerCase().includes('eye')) {
               sm.roughness = 0.08;
               sm.metalness = 0.05;
               sm.normalMap = null;
-            } else if (isWhiskers) {
-              sm.color.set('#fff3de');
-              sm.roughness = 0.7;
-              sm.normalMap = null;
-              sm.transparent = true;
-              sm.opacity = 0.78;
             } else {
-              // Clean hand-painted diorama gouache finish (removes gritty photo normal noise!)
               sm.roughness = 0.88;
               sm.metalness = 0.0;
               sm.normalMap = null;
             }
             sm.needsUpdate = true;
-          }
+            return sm;
+          });
+          mesh.material = Array.isArray(mesh.material) ? updatedMats : updatedMats[0];
         }
 
         if (obj.name === 'Wolf_Neck_01SHJnt') boneNeck1 = obj;
@@ -408,9 +418,9 @@ export function createCozyCat(): CatRig {
         return { message: 'Potato hops down to the cushion to watch the fish!', activity };
       }
       if (activity === 'napping') {
-        return { message: 'Potato purrs softly in his sleep beside the warm glass', activity };
+        return { message: 'Potato purrs softly in her sleep beside the warm glass', activity };
       }
-      return { message: 'Potato tilts his head and purrs happily while watching your fish!', activity };
+      return { message: 'Potato tilts her head and purrs happily while watching your fish!', activity };
     },
     cycleSpot() {
       const order: CatActivity[] = ['watching', 'strolling', 'napping', 'windowsill'];
@@ -418,7 +428,7 @@ export function createCozyCat(): CatRig {
       setActivity(next);
       spawnPurrBurst();
       const labels: Record<CatActivity, string> = {
-        watching: 'Potato watches the fish from his braided cushion',
+        watching: 'Potato watches the fish from her braided cushion',
         strolling: 'Potato goes for a calm little stroll beside the tank',
         napping: 'Potato settles in for a cozy doze beside the warm glass',
         windowsill: 'Potato perches on the sunlit windowsill to enjoy the view',
