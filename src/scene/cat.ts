@@ -87,9 +87,9 @@ export function createCozyCat(): CatRig {
   const group = new THREE.Group();
   const pickables: THREE.Object3D[] = [];
 
-  // 1. Cozy braided round cat cushion cleanly beside the right glass of the tank
-  //    Tank spans x in [-1.2, 1.2], Lamp is at (2.25, -1.55) -> (2.36, 0, 0.58) has wide clearance!
-  const matCenter = new THREE.Vector3(2.36, 0.0, 0.58);
+  // 1. Cozy braided round cat cushion sized cleanly for full house-cat Potato beside the tank!
+  //    Tank spans x in [-1.2, 1.2], Lamp is at (2.25, -1.55), Desk extends to x=+4.9, z=+2.9
+  const matCenter = new THREE.Vector3(2.84, 0.0, 0.86);
   const matMat = new THREE.MeshStandardMaterial({
     map: createWovenMatTexture(),
     roughness: 0.92,
@@ -98,19 +98,19 @@ export function createCozyCat(): CatRig {
 
   const cushionProfile = [
     new THREE.Vector2(0.002, 0.0),
-    new THREE.Vector2(0.56, 0.0),
-    new THREE.Vector2(0.59, 0.014),
-    new THREE.Vector2(0.58, 0.042),
-    new THREE.Vector2(0.51, 0.064),
-    new THREE.Vector2(0.36, 0.066),
-    new THREE.Vector2(0.18, 0.052),
-    new THREE.Vector2(0.002, 0.048),
+    new THREE.Vector2(0.86, 0.0),
+    new THREE.Vector2(0.90, 0.016),
+    new THREE.Vector2(0.88, 0.052),
+    new THREE.Vector2(0.78, 0.078),
+    new THREE.Vector2(0.54, 0.082),
+    new THREE.Vector2(0.28, 0.066),
+    new THREE.Vector2(0.002, 0.060),
   ];
-  const cushionGeo = new THREE.LatheGeometry(cushionProfile, 32);
+  const cushionGeo = new THREE.LatheGeometry(cushionProfile, 36);
   const cPos = cushionGeo.attributes.position;
   const cUv = cushionGeo.attributes.uv;
   for (let i = 0; i < cPos.count; i++) {
-    cUv.setXY(i, 0.5 + cPos.getX(i) / 1.22, 0.5 + cPos.getZ(i) / 1.22);
+    cUv.setXY(i, 0.5 + cPos.getX(i) / 1.84, 0.5 + cPos.getZ(i) / 1.84);
   }
   cUv.needsUpdate = true;
 
@@ -122,17 +122,17 @@ export function createCozyCat(): CatRig {
 
   // 2. Rigged Cat Root + Click Hitbox
   const catRoot = new THREE.Group();
-  catRoot.position.set(matCenter.x, 0.048, matCenter.z);
+  catRoot.position.set(matCenter.x, 0.062, matCenter.z);
   group.add(catRoot);
 
   const modelPivot = new THREE.Group();
   catRoot.add(modelPivot);
 
   const hitMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.48, 10, 8),
+    new THREE.SphereGeometry(0.78, 10, 8),
     new THREE.MeshBasicMaterial({ visible: false })
   );
-  hitMesh.position.set(0, 0.34, 0.08);
+  hitMesh.position.set(0, 0.58, 0.14);
   hitMesh.userData.cat = true;
   hitMesh.userData.skipOutline = true;
   catRoot.add(hitMesh);
@@ -180,6 +180,13 @@ export function createCozyCat(): CatRig {
     }
   }
 
+  // Load real-life Potato's hand-painted golden-ginger UV coat (sage-green eyes + freckled pink nose!)
+  const texLoader = new THREE.TextureLoader();
+  const potatoCoatTex = texLoader.load('./textures/potato_coat.jpg');
+  potatoCoatTex.colorSpace = THREE.SRGBColorSpace;
+  potatoCoatTex.flipY = false; // glTF UV orientation!
+  potatoCoatTex.anisotropy = 4;
+
   const gltfLoader = new GLTFLoader();
   gltfLoader.load(
     './models/potato_cat.glb',
@@ -189,35 +196,55 @@ export function createCozyCat(): CatRig {
       model.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
+          const isWhiskers =
+            !(mesh as THREE.SkinnedMesh).isSkinnedMesh ||
+            mesh.name.toLowerCase().includes('hair') ||
+            (mesh.parent?.name.toLowerCase().includes('hair') ?? false);
+
+          mesh.castShadow = !isWhiskers;
+          mesh.receiveShadow = !isWhiskers;
           mesh.frustumCulled = false;
 
-          // Keep fine whiskers delicate without heavy ink outlines
-          if (mesh.name.toLowerCase().includes('hair')) {
+          // Strictly skip ink outline on fine whiskers/brow hairs so zero dotted ink specks appear!
+          if (isWhiskers) {
             mesh.userData.skipOutline = true;
-            mesh.castShadow = false;
           }
 
           const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           for (const m of mats) {
             const sm = m as THREE.MeshStandardMaterial;
             if (!sm || !sm.isMeshStandardMaterial) continue;
+            // Apply real-life Potato's custom painted UV coat (includes sage-green eyes & freckled nose!)
+            sm.map = potatoCoatTex;
             if (sm.name.toLowerCase().includes('eye')) {
               sm.roughness = 0.08;
               sm.metalness = 0.05;
+              sm.normalMap = null;
+            } else if (isWhiskers) {
+              sm.color.set('#fff3de');
+              sm.roughness = 0.7;
+              sm.normalMap = null;
+              sm.transparent = true;
+              sm.opacity = 0.78;
             } else {
-              // Soft warm painterly fur shading (never plasticky!)
-              sm.roughness = 0.84;
+              // Clean hand-painted diorama gouache finish (removes gritty photo normal noise!)
+              sm.roughness = 0.88;
               sm.metalness = 0.0;
-              sm.normalScale?.set(0.45, 0.45);
+              sm.normalMap = null;
             }
+            sm.needsUpdate = true;
           }
         }
 
         if (obj.name === 'Wolf_Neck_01SHJnt') boneNeck1 = obj;
         else if (obj.name === 'Wolf_Neck_02SHJnt') boneNeck2 = obj;
-        else if (obj.name === 'Wolf_l_FrontLeg_HipSHJnt') boneLFHip = obj;
+        else if (obj.name === 'Wolf_Neck_TopSHJnt') {
+          // Subtly rounder, cuter head proportions to match Stillwater's charming diorama style!
+          obj.scale.set(1.11, 1.09, 1.11);
+        } else if (obj.name === 'Wolf_Spine_02SHJnt' || obj.name === 'Wolf_Spine_03SHJnt') {
+          // Gently plumper cozy torso worthy of the name Potato!
+          obj.scale.set(1.06, 1.08, 1.05);
+        } else if (obj.name === 'Wolf_l_FrontLeg_HipSHJnt') boneLFHip = obj;
         else if (obj.name === 'Wolf_r_FrontLeg_HipSHJnt') boneRFHip = obj;
         else if (obj.name === 'Wolf_l_HindLeg_HipSHJnt') boneLHHip = obj;
         else if (obj.name === 'Wolf_r_HindLeg_HipSHJnt') boneRHHip = obj;
@@ -240,7 +267,8 @@ export function createCozyCat(): CatRig {
       }
       mixer.update(0.01);
 
-      // Measure exact posed bounding box so Potato scales cleanly (~0.62 tall) with paws flush at y = 0!
+      // Measure exact posed bounding box -> proper adult house-cat scale (~1.18 tall, ~2.4x the mug!)
+      // with all four paws seated flush at y = 0!
       model.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(model);
       const size = new THREE.Vector3();
@@ -248,8 +276,8 @@ export function createCozyCat(): CatRig {
       box.getSize(size);
       box.getCenter(center);
 
-      const targetHeight = 0.62;
-      const sc = size.y > 1e-4 ? targetHeight / size.y : 1.65;
+      const targetHeight = 1.18;
+      const sc = size.y > 1e-4 ? targetHeight / size.y : 3.1;
       model.scale.multiplyScalar(sc);
       model.position.set(-center.x * sc, -box.min.y * sc, -center.z * sc);
 
@@ -282,29 +310,27 @@ export function createCozyCat(): CatRig {
       pm.life = 1.0;
       pm.mesh.visible = true;
       pm.mesh.position.set(
-        catRoot.position.x + (Math.random() - 0.5) * 0.36,
-        catRoot.position.y + 0.54 + Math.random() * 0.16,
-        catRoot.position.z + (Math.random() - 0.5) * 0.24
+        catRoot.position.x + (Math.random() - 0.5) * 0.55,
+        catRoot.position.y + 0.96 + Math.random() * 0.24,
+        catRoot.position.z + (Math.random() - 0.5) * 0.35
       );
       pm.vel.set((Math.random() - 0.5) * 0.16, 0.32 + Math.random() * 0.18, (Math.random() - 0.5) * 0.12);
     }
   }
 
-  // 4. Potato's Cozy Life State Machine
-  // Verified from rick.glb geometry: Potato faces local +Z!
-  // So yaw = Math.atan2(dx, dz) points Potato's face directly toward (dx, dz)!
-  const DESK_WATCH_POS = new THREE.Vector3(matCenter.x, 0.048, matCenter.z);
-  const DESK_WATCH_YAW = Math.atan2(0.0 - matCenter.x, 0.0 - matCenter.z); // Facing directly at the tank!
-  const DESK_NAP_YAW = DESK_WATCH_YAW + 0.38;
-  // Sunlit windowsill right side (well clear of succulent pot at x=1.48 and curtain at x=4.06!)
-  const SILL_POS = new THREE.Vector3(2.74, 1.235, -3.26);
-  const SILL_YAW = Math.PI - 0.32; // Facing out the sunlit window in charming 3/4 profile!
+  // 4. Potato's Cozy Life State Machine (Full House-Cat Scale — ZERO Clipping!)
+  const DESK_WATCH_POS = new THREE.Vector3(matCenter.x, 0.062, matCenter.z);
+  const DESK_WATCH_YAW = Math.atan2(0.0 - matCenter.x, 0.0 - matCenter.z); // Facing straight at the aquarium!
+  const DESK_NAP_YAW = DESK_WATCH_YAW + 0.34;
+  // On the sunlit oak windowsill, perch SIDEWAYS along the sill so all four paws sit 100% flush on wood!
+  const SILL_POS = new THREE.Vector3(2.86, 1.235, -3.26);
+  const SILL_YAW = -Math.PI * 0.5 + 0.06; // Body parallel to sill, head turned out toward the 3D garden!
 
-  // Safe clip-free stroll waypoints right around his cushion & the right side of the tank
+  // Safe clip-free desk stroll waypoints strictly clear of tank glass (x=1.2), lamp (z=-1.23) & edges
   const STROLL_POINTS = [
-    new THREE.Vector3(2.05, 0.004, 0.94),
-    new THREE.Vector3(2.74, 0.004, 0.68),
-    new THREE.Vector3(2.10, 0.004, 0.12),
+    new THREE.Vector3(2.65, 0.004, 1.48),
+    new THREE.Vector3(3.38, 0.004, 0.96),
+    new THREE.Vector3(2.74, 0.004, 0.22),
     DESK_WATCH_POS.clone(),
   ];
 
@@ -325,7 +351,7 @@ export function createCozyCat(): CatRig {
     if (next === 'watching') {
       catRoot.position.copy(DESK_WATCH_POS);
       catRoot.rotation.set(0, DESK_WATCH_YAW, 0);
-      hitMesh.position.set(0, 0.34, 0.08);
+      hitMesh.position.set(0, 0.58, 0.14);
       stateTimer = 28 + Math.random() * 16;
     } else if (next === 'strolling') {
       strollIdx = (strollIdx + 1) % STROLL_POINTS.length;
@@ -333,17 +359,17 @@ export function createCozyCat(): CatRig {
       if (catRoot.position.y > 0.5) {
         catRoot.position.copy(DESK_WATCH_POS);
       }
-      hitMesh.position.set(0, 0.34, 0.08);
+      hitMesh.position.set(0, 0.58, 0.14);
       stateTimer = 10;
     } else if (next === 'napping') {
       catRoot.position.copy(DESK_WATCH_POS);
       catRoot.rotation.set(0, DESK_NAP_YAW, 0);
-      hitMesh.position.set(0, 0.24, 0.06);
+      hitMesh.position.set(0, 0.42, 0.10);
       stateTimer = 34 + Math.random() * 18;
     } else {
       catRoot.position.copy(SILL_POS);
       catRoot.rotation.set(0, SILL_YAW, 0);
-      hitMesh.position.set(0, 0.34, 0.08);
+      hitMesh.position.set(0, 0.58, 0.14);
       stateTimer = 26 + Math.random() * 14;
     }
   }
@@ -434,7 +460,7 @@ export function createCozyCat(): CatRig {
           catRoot.position.x += (dx / dist) * step;
           catRoot.position.z += (dz / dist) * step;
           const distToMat = Math.hypot(catRoot.position.x - matCenter.x, catRoot.position.z - matCenter.z);
-          const targetY = distToMat < 0.54 ? 0.048 : 0.004;
+          const targetY = distToMat < 0.84 ? 0.062 : 0.004;
           catRoot.position.y = THREE.MathUtils.lerp(catRoot.position.y, targetY, clampedDt * 8.0);
           walkPhase += clampedDt * 6.2;
         } else {
@@ -477,15 +503,16 @@ export function createCozyCat(): CatRig {
           _invMat.copy(catRoot.matrixWorld).invert();
           _localFish.copy(fishTarget).applyMatrix4(_invMat);
           // Model faces local +Z
-          const forwardD = Math.max(0.32, _localFish.z);
+          const forwardD = Math.max(0.45, _localFish.z);
           const dx = _localFish.x;
-          const dy = _localFish.y - 0.48;
+          const dy = _localFish.y - 0.92;
           targetYaw = THREE.MathUtils.clamp(Math.atan2(dx, forwardD), -0.44, 0.44);
           // Positive X rotation tilts +Z down, so negate dy to look UP at high fish!
           targetPitch = THREE.MathUtils.clamp(-Math.atan2(dy, Math.hypot(dx, forwardD)), -0.24, 0.24);
         } else if (activity === 'windowsill') {
-          targetYaw = Math.sin(time * 0.36) * 0.36;
-          targetPitch = -0.06 + Math.cos(time * 0.28) * 0.08;
+          // Body sits sideways along the oak sill; turn head gracefully right (-Y) toward the open 3D window!
+          targetYaw = -0.42 + Math.sin(time * 0.36) * 0.16;
+          targetPitch = -0.04 + Math.cos(time * 0.28) * 0.07;
         } else if (activity === 'napping') {
           targetYaw = 0.22;
           targetPitch = 0.28; // Chin tucked peacefully downward for a cozy nap
@@ -537,8 +564,8 @@ export function createCozyCat(): CatRig {
               zm.mesh.visible = true;
               zm.mesh.position.set(
                 catRoot.position.x,
-                catRoot.position.y + 0.44,
-                catRoot.position.z + 0.06
+                catRoot.position.y + 0.84,
+                catRoot.position.z + 0.12
               );
               zm.vel.set(0.05, 0.16, 0.02);
               break;

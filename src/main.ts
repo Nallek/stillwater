@@ -11,6 +11,7 @@ import { CAMERA_PRESETS, INNER_HALF_D, INNER_HALF_W, MOODS, MoodId, WATER_Y, san
 import { SavedCreatureRecord, createCreatures } from './scene/creatures';
 import { createDecorSystem } from './scene/decor';
 import { WindowSceneId, createEnvironment } from './scene/environment';
+import { createOutsideWorld } from './scene/outsideWorld';
 import { createTankGlass } from './scene/tank';
 import { createWaterSystem } from './scene/water';
 import { createHud } from './ui/hud';
@@ -44,9 +45,9 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 // Scene & Camera
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(MOODS.afternoon.bgColor);
-scene.fog = new THREE.Fog(MOODS.afternoon.fogColor, 9.5, 22.0);
+scene.fog = new THREE.Fog(MOODS.afternoon.fogColor, 16.0, 54.0);
 
-const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.1, 45);
+const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.1, 90);
 camera.position.copy(CAMERA_PRESETS.diorama.position);
 
 const controls = new OrbitControls(camera, canvas);
@@ -91,6 +92,9 @@ const eco = createEcosystemEngine();
 
 const envRig = createEnvironment();
 scene.add(envRig.group);
+
+const outsideWorld = createOutsideWorld();
+scene.add(outsideWorld.group);
 
 const catRig = createCozyCat();
 scene.add(catRig.group);
@@ -417,6 +421,7 @@ const targetOrbit = new THREE.Vector3().copy(CAMERA_PRESETS.diorama.target);
 function applyWindowScene(ws: WindowSceneId, silent = false) {
   currentWindowScene = ws;
   envRig.setWindowScene(ws);
+  outsideWorld.setScene(ws);
   document.querySelectorAll<HTMLButtonElement>('.window-btn[data-window]').forEach((b) => {
     b.classList.toggle('active', b.dataset.window === ws);
   });
@@ -435,7 +440,7 @@ function applyMood(moodId: MoodId) {
   currentMood = moodId;
   const m = MOODS[moodId];
   scene.background = new THREE.Color(m.bgColor);
-  scene.fog = new THREE.Fog(m.fogColor, 9.5, 22.0);
+  scene.fog = new THREE.Fog(m.fogColor, 16.0, 54.0);
   sunLight.color.set(m.sunColor);
   sunLight.intensity = m.sunIntensity;
   sunLight.position.set(...m.sunPos);
@@ -837,6 +842,7 @@ function animate() {
 
   envRig.deskCausticUniforms.uTime.value = elapsed;
   envRig.update(elapsed);
+  outsideWorld.update(elapsed, dt);
   // Subtle green algae tint when an algae bloom builds past 46%
   waterRig.setAlgaeTint(Math.max(0, (eco.state.algae - 46) / 50));
   waterRig.update(elapsed, dt);

@@ -662,7 +662,7 @@ export function createEnvironment(): EnvironmentRig {
   group.add(deskGroup);
 
   // =========================================================================
-  // 2. COZY PLASTER WALLS & DETAILED SUNLIT WINDOW
+  // 2. COZY PLASTER WALLS WITH REAL OPEN WINDOW CUTOUT & TRANSLUCENT GLASS
   // =========================================================================
   const wallMat = new THREE.MeshStandardMaterial({
     color: '#efe3cf',
@@ -670,10 +670,18 @@ export function createEnvironment(): EnvironmentRig {
     metalness: 0.0,
   });
 
-  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(24, 14), wallMat);
-  backWall.position.set(0, 4.6, -3.55);
-  backWall.receiveShadow = true;
-  group.add(backWall);
+  // Real architectural window opening at x in [1.22, 3.68], y in [1.27, 4.23], z = -3.55
+  // Built from 4 flush plaster wall segments so the camera looks STRAIGHT OUT into the 3D garden!
+  const addBackWallPanel = (x0: number, x1: number, y0: number, y1: number) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, y1 - y0), wallMat);
+    m.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, -3.55);
+    m.receiveShadow = true;
+    group.add(m);
+  };
+  addBackWallPanel(-12.0, 1.22, -4.0, 12.0); // Left of window
+  addBackWallPanel(3.68, 12.0, -4.0, 12.0);  // Right of window
+  addBackWallPanel(1.22, 3.68, 4.23, 12.0);  // Above window
+  addBackWallPanel(1.22, 3.68, -4.0, 1.27);  // Below window
 
   const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(18, 14), wallMat);
   leftWall.rotation.y = Math.PI * 0.5;
@@ -699,30 +707,16 @@ export function createEnvironment(): EnvironmentRig {
   const windowGroup = new THREE.Group();
   windowGroup.position.set(2.45, 2.75, -3.48);
 
-  // Hand-Painted Nanobanana Storybook Window Landscapes + Subtle Live Atmosphere!
-  // 0 = Sunlit Garden, 1 = Autumn Maple, 2 = Rainy Afternoon, 3 = Lantern Twilight
-  const texLoader = new THREE.TextureLoader();
-  const baseUrl = './';
-  const loadWindowTex = (file: string) => {
-    const t = texLoader.load(`${baseUrl}textures/${file}`);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
-    return t;
-  };
-  const windowTextures: Record<WindowSceneId, THREE.Texture> = {
-    garden: loadWindowTex('window_garden.jpg'),
-    autumn: loadWindowTex('window_autumn.jpg'),
-    rain: loadWindowTex('window_rain.jpg'),
-    twilight: loadWindowTex('window_twilight.jpg'),
-  };
-
+  // Crystal-clear translucent sunroom window glass (lets the REAL 3D outside garden shine through
+  // with full 3D parallax, plus gentle sunlit sheen & live animated raindrops during Rainy Day!)
   const windowUniforms = {
     uTime: { value: 0 },
-    uScene: { value: 0 },
-    uTex: { value: windowTextures.garden },
+    uRain: { value: 0 },
   };
   const windowGlassMat = new THREE.ShaderMaterial({
     uniforms: windowUniforms,
+    transparent: true,
+    depthWrite: false,
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       void main() {
@@ -732,8 +726,7 @@ export function createEnvironment(): EnvironmentRig {
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
-      uniform float uScene;
-      uniform sampler2D uTex;
+      uniform float uRain;
       varying vec2 vUv;
 
       float hash21(vec2 p) {
@@ -743,64 +736,23 @@ export function createEnvironment(): EnvironmentRig {
       }
 
       void main() {
-        // Aspect-cover UV framing (3:4 painting onto 2.6 x 3.1 windowpane, zero stretching!)
-        vec2 uv = vec2(vUv.x, 0.05 + vUv.y * 0.90);
-        // Very gentle living breeze parallax breathing on sky/foliage
-        vec2 driftUv = uv + vec2(sin(uTime * 0.32 + uv.y * 2.4) * 0.0018, 0.0);
-        vec3 col = texture2D(uTex, clamp(driftUv, 0.002, 0.998)).rgb * 1.06;
+        // Whisper-soft sunlit glass sheen so you feel the real pane without hiding the 3D garden!
+        float sheen = smoothstep(0.08, 0.0, abs((vUv.x * 0.72 + vUv.y * 0.56) - 0.88)) * 0.14;
+        float rim = smoothstep(0.35, 0.5, max(abs(vUv.x - 0.5), abs(vUv.y - 0.5))) * 0.06;
+        vec3 col = vec3(1.0, 0.99, 0.95);
+        float alpha = 0.045 + sheen + rim;
 
-        if (uScene < 0.5) {
-          // Sunlit Garden: warm morning sun shimmer + drifting golden pollen motes
-          float sunPulse = 0.035 * (0.5 + 0.5 * sin(uTime * 0.65));
-          col += vec3(0.08, 0.06, 0.02) * smoothstep(0.65, 0.0, length(vUv - vec2(0.32, 0.78))) + sunPulse * 0.25;
-          for (int i = 0; i < 4; i++) {
-            float fi = float(i);
-            vec2 mp = vec2(fract(fi * 0.27 + uTime * (0.016 + fi * 0.004)), fract(0.25 + fi * 0.19 + sin(uTime * 0.7 + fi) * 0.07));
-            float mote = smoothstep(0.014, 0.002, length(vUv - mp));
-            col += vec3(1.0, 0.96, 0.78) * mote * 0.55;
-          }
-        } else if (uScene < 1.5) {
-          // Autumn Maple: warm golden sunbeams + gently falling maple leaves
-          for (int i = 0; i < 5; i++) {
-            float fi = float(i);
-            float lx = fract(fi * 0.21 + 0.08 + sin(uTime * 0.75 + fi * 2.3) * 0.055 + uTime * 0.010);
-            float ly = fract(1.0 - (uTime * (0.042 + fi * 0.005) + fi * 0.24));
-            float leaf = smoothstep(0.018, 0.005, length((vUv - vec2(lx, ly)) * vec2(1.0, 1.45)));
-            vec3 lCol = mod(fi, 2.0) < 0.5 ? vec3(0.92, 0.30, 0.14) : vec3(0.98, 0.68, 0.20);
-            col = mix(col, lCol, leaf * 0.82);
-          }
-        } else if (uScene < 2.5) {
-          // Rainy Afternoon: soft animated diagonal rain streaks + slow windowpane droplets
-          vec2 rUv = vec2(vUv.x * 28.0 + vUv.y * 5.0, vUv.y * 9.0 + uTime * 4.8);
-          vec2 cell = floor(rUv);
-          vec2 f = fract(rUv);
-          float rnd = hash21(cell);
-          float streak = smoothstep(0.10, 0.0, abs(f.x - rnd)) * smoothstep(0.0, 0.3, f.y) * smoothstep(1.0, 0.4, f.y);
-          col += vec3(0.86, 0.93, 0.97) * streak * 0.24;
-
-          vec2 dUv = vec2(vUv.x * 11.0, vUv.y * 7.0 + uTime * 0.26);
+        if (uRain > 0.05) {
+          // Animated slow raindrops gliding down the glass pane in Rainy Day mood!
+          vec2 dUv = vec2(vUv.x * 12.0, vUv.y * 8.0 + uTime * 0.34);
           vec2 dCell = floor(dUv);
           vec2 df = fract(dUv) - vec2(hash21(dCell) * 0.6 + 0.2, 0.5);
-          float drop = smoothstep(0.13, 0.035, length(df * vec2(1.3, 0.85)));
-          col += vec3(0.20, 0.24, 0.26) * drop * step(0.45, hash21(dCell + 7.3));
-        } else {
-          // Lantern Twilight: gentle warm lantern glow flicker + subtle twinkling upper stars
-          float flicker = 0.92 + 0.08 * sin(uTime * 3.1) * cos(uTime * 1.7);
-          col += vec3(0.09, 0.05, 0.01) * smoothstep(0.45, 0.0, length(vUv - vec2(0.32, 0.72))) * flicker;
-          vec2 sUv = vUv * vec2(18.0, 22.0);
-          vec2 sc = floor(sUv);
-          vec2 sf = fract(sUv) - 0.5;
-          float sr = hash21(sc);
-          float twinkle = 0.5 + 0.5 * sin(uTime * 2.6 + sr * 25.0);
-          float star = step(0.92, sr) * step(0.58, vUv.y) * smoothstep(0.12, 0.02, length(sf)) * twinkle;
-          col += vec3(1.0, 0.96, 0.84) * star * 0.65;
+          float drop = smoothstep(0.14, 0.035, length(df * vec2(1.3, 0.85))) * step(0.45, hash21(dCell + 7.3));
+          alpha += drop * 0.28 * uRain;
+          col = mix(col, vec3(0.86, 0.93, 0.96), drop * uRain);
         }
 
-        // Subtle diagonal glass pane reflection sheen
-        float sheen = smoothstep(0.06, 0.0, abs((vUv.x * 0.75 + vUv.y * 0.55) - 0.86)) * 0.065;
-        col += vec3(1.0, 0.99, 0.95) * sheen;
-
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(col, alpha);
       }
     `,
   });
@@ -1880,9 +1832,9 @@ export function createEnvironment(): EnvironmentRig {
   leftPrint2.rotation.y = Math.PI * 0.5;
   group.add(leftPrint2);
 
-  // Stacked Aquarium Field Guides (back-right corner of desk, well clear of lamp & cat cushion!)
+  // Stacked Aquarium Field Guides (shifted neatly to back-right corner so full-size Potato has tons of space!)
   const deskBooks = new THREE.Group();
-  deskBooks.position.set(3.55, 0.0, -1.62);
+  deskBooks.position.set(3.98, 0.0, -1.78);
   deskBooks.rotation.y = -0.28;
   const db1 = new THREE.Mesh(
     new THREE.BoxGeometry(0.76, 0.12, 0.56),
@@ -1929,21 +1881,13 @@ export function createEnvironment(): EnvironmentRig {
   jarGroup.add(jarCork);
   group.add(jarGroup);
 
-  const SCENE_INDEX: Record<WindowSceneId, number> = {
-    garden: 0,
-    autumn: 1,
-    rain: 2,
-    twilight: 3,
-  };
-
   return {
     group,
     deskCausticUniforms,
     lampLight,
     lampBulbMat,
     setWindowScene(sceneId: WindowSceneId) {
-      windowUniforms.uScene.value = SCENE_INDEX[sceneId];
-      windowUniforms.uTex.value = windowTextures[sceneId];
+      windowUniforms.uRain.value = sceneId === 'rain' ? 1.0 : 0.0;
     },
     update(time: number) {
       windowUniforms.uTime.value = time;

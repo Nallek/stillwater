@@ -60,7 +60,7 @@ export function createInkPipeline(
     tNormal: { value: normalTarget.texture },
     uResolution: { value: new THREE.Vector2(pw, ph) },
     uCameraNear: { value: 0.1 },
-    uCameraFar: { value: 45.0 },
+    uCameraFar: { value: 90.0 },
     uTime: { value: 0 },
     uInkStrength: { value: 0.45 },
     uInkWobble: { value: 0.35 },
