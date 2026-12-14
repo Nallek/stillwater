@@ -1,6 +1,7 @@
 import { CATALOG, CatalogCategory, CatalogItem, PlaceableItemId, STARTER_CHOICES } from '../game/catalog';
 import { EcosystemEngine } from '../game/ecosystem';
 import { PlantSnapshot } from '../game/plants';
+import { CatActivity } from '../scene/cat';
 import { MoodId } from '../scene/constants';
 import { CreatureSnapshot } from '../scene/creatures';
 import { WindowSceneId } from '../scene/environment';
@@ -18,7 +19,8 @@ export interface HudCallbacks {
   onCycleCamera: () => string;
   onMoodChange: (mood: MoodId) => void;
   onWindowSceneChange: (scene: WindowSceneId) => void;
-  onCycleCatSpot: () => void;
+  onSelectCatPose: (pose: CatActivity) => void;
+  onToggleCatAuto: (enabled: boolean) => void;
   onToggleAging: (enabled: boolean) => void;
   onToggleHealthDeath: (enabled: boolean) => void;
   onNewTank: () => void;
@@ -178,7 +180,21 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
     });
   });
 
-  document.getElementById('btn-cat-spot')?.addEventListener('click', () => cb.onCycleCatSpot());
+  // Potato pose selector (smooth transitions + manual/auto test toggle)
+  const catPoseBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.cat-pose-btn[data-pose]'));
+  const catAutoToggle = document.getElementById('toggle-cat-auto') as HTMLInputElement | null;
+  catPoseBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pose = btn.dataset.pose as CatActivity | undefined;
+      if (!pose) return;
+      catPoseBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      if (catAutoToggle) catAutoToggle.checked = false;
+      cb.onSelectCatPose(pose);
+    });
+  });
+  catAutoToggle?.addEventListener('change', () => {
+    cb.onToggleCatAuto(catAutoToggle.checked);
+  });
 
   // Look-Dev sliders
   const bindSlider = (id: string, outId: string, fn: (v: number) => void) => {

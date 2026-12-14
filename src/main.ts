@@ -542,10 +542,14 @@ const hud = createHud(eco, {
     applyWindowScene(ws);
     saveGameNow();
   },
-  onCycleCatSpot() {
-    const res = catRig.cycleSpot();
-    hud.showToast(res.message);
+  onSelectCatPose(pose) {
+    const msg = catRig.setPose(pose, true);
+    hud.showToast(msg);
     renderer.shadowMap.needsUpdate = true;
+  },
+  onToggleCatAuto(enabled) {
+    catRig.setAutoMode(enabled);
+    hud.showToast(enabled ? 'Potato auto routine enabled' : 'Potato locked to selected pose');
   },
   onToggleAging(enabled) {
     eco.state.settings.agingEnabled = enabled;
@@ -856,6 +860,10 @@ function animate() {
   if (hudTickAccum >= 0.25) {
     hudTickAccum = 0;
     hud.refreshEcosystem(eco);
+    const activeCatPose = catRig.getActivity();
+    document.querySelectorAll<HTMLButtonElement>('.cat-pose-btn[data-pose]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.pose === activeCatPose);
+    });
     if (selectedCreatureId) {
       hud.renderCreatureCard(
         creaturesRig.getCreatureSnapshot(selectedCreatureId, eco.state),
