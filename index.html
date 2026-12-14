@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Stillwater — Living Aquarium</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,400&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="./assets/index-xdgMLH73.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Chxv6fFl.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene-canvas"></canvas>
+
+      <!-- Top-Left: Quiet brand + clickable Ecosystem Pill -->
+      <div class="top-left-cluster">
+        <header class="brand-badge">
+          <h1>Stillwater</h1>
+        </header>
+
+        <button id="btn-eco-pill" class="eco-pill" title="Dip Water Test Strip">
+          <span class="eco-stat vitality">
+            <span class="sym">✦</span>
+            <strong id="hud-vitality">20</strong>
+            <span id="hud-rate" class="rate">+0.0/s</span>
+          </span>
+          <span class="sep"></span>
+          <span class="eco-stat harmony">
+            <span class="sym">❀</span>
+            <strong id="hud-harmony">48%</strong>
+          </span>
+          <span class="sep"></span>
+          <span id="hud-day" class="eco-vessel">Day 1</span>
+          <span id="hud-alert-dot" class="alert-dot hidden" title="Ecosystem needs attention">!</span>
+        </button>
+
+        <!-- Popover: Watercolor Water Test Strip -->
+        <aside id="eco-popover" class="paper-card eco-popover hidden">
+          <div class="card-head">
+            <span class="card-title">Water Test Strip</span>
+            <span id="eco-bioload" class="badge-soft" title="Animal bioload vs. safe filtration capacity">0.0 / 10 cap</span>
+          </div>
+
+          <div class="eco-legend">
+            <span><strong>✦ Vitality</strong> lets you add life · <strong>❀ Harmony</strong> speeds it up &amp; unlocks species.</span>
+          </div>
+
+          <div id="eco-imbalance" class="eco-imbalance hidden"></div>
+
+          <div class="meter-list">
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>Oxygen (O₂) <em id="tag-o2" class="status-tag">Low</em></span>
+                <output id="val-o2">52%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 60%; width: 40%" title="Target: 60–100%"></div>
+                <div id="bar-o2" class="meter-fill o2"></div>
+              </div>
+              <div class="meter-hint">Made by plants &amp; ripples · Needed by fish (60%+ unlocks Tetras)</div>
+            </div>
+
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>Water Clarity <em id="tag-clarity" class="status-tag">Good</em></span>
+                <output id="val-clarity">84%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 72%; width: 28%" title="Target: 72–100%"></div>
+                <div id="bar-clarity" class="meter-fill clarity"></div>
+              </div>
+              <div class="meter-hint">Boosted by Lava Rock, Frogbit &amp; Polish · Keeps fauna healthy</div>
+            </div>
+
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>Biofilm &amp; Algae <em id="tag-algae" class="status-tag">Low</em></span>
+                <output id="val-algae">8%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 15%; width: 28%" title="Sweet spot: 15–43%"></div>
+                <div id="bar-algae" class="meter-fill algae"></div>
+              </div>
+              <div class="meter-hint">Sweet spot 15–43% · Feeds Snails &amp; Shrimp · Too high clouds water</div>
+            </div>
+
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>Plant Nutrients <em id="tag-nutrients" class="status-tag">Low</em></span>
+                <output id="val-nutrients">14%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 25%; width: 42%" title="Sweet spot: 25–67%"></div>
+                <div id="bar-nutrients" class="meter-fill nutrients"></div>
+              </div>
+              <div class="meter-hint">Made by fauna &amp; feeding · Fuels lush plant growth &amp; O₂ pearling</div>
+            </div>
+
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>Plant Health <em id="tag-plant-health" class="status-tag">Lush</em></span>
+                <output id="val-plant-health">90%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 70%; width: 30%" title="Target: 70–100%"></div>
+                <div id="bar-plant-health" class="meter-fill health"></div>
+              </div>
+              <div class="meter-hint">Drops if hungry shrimp/snails overgraze or heavy algae shades leaves</div>
+            </div>
+          </div>
+
+          <div id="eco-next-goal" class="eco-next-goal"></div>
+          <div id="eco-generations" class="eco-gen-note">18L Cube · 0 born · 0 passed</div>
+
+          <div id="vessel-upgrade-box" class="vessel-upgrade">
+            <div class="upgrade-info">
+              <strong>Expand to 30L Studio Vessel</strong>
+              <span>Needs 76% Harmony · ✦ 120 Vitality · Doubles capacity</span>
+            </div>
+            <button id="btn-upgrade-vessel" class="mini-btn" disabled>Expand</button>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Top-Center: Gentle toast whisper -->
+      <div id="toast-whisper" class="toast-whisper hidden" aria-live="polite"></div>
+
+      <!-- Top-Right: Minimalist View & Style/Rules controls -->
+      <div class="top-right-cluster">
+        <button id="btn-cycle-cam" class="icon-pill" title="Switch camera view">
+          <span class="sym">◎</span>
+          <span id="cam-label">Diorama</span>
+        </button>
+        <button id="btn-toggle-style" class="icon-pill" aria-expanded="false" title="Style & Lifecycle Rules">
+          <span class="dot"></span>
+          <span>Style &amp; Rules</span>
+        </button>
+      </div>
+
+      <aside id="style-panel" class="paper-card style-panel hidden">
+        <div class="section-label">Lighting Mood</div>
+        <div class="mood-grid">
+          <button class="mood-btn" data-mood="morning">Morning</button>
+          <button class="mood-btn active" data-mood="afternoon">Afternoon</button>
+          <button class="mood-btn" data-mood="golden">Golden</button>
+          <button class="mood-btn" data-mood="lamp">Desk Lamp</button>
+        </div>
+
+        <div class="section-label" style="margin-top: 4px">Window Scene</div>
+        <div class="mood-grid">
+          <button class="window-btn mood-btn active" data-window="garden">Sunlit Garden</button>
+          <button class="window-btn mood-btn" data-window="autumn">Autumn Maple</button>
+          <button class="window-btn mood-btn" data-window="rain">Rainy Day</button>
+          <button class="window-btn mood-btn" data-window="twilight">Lantern Dusk</button>
+        </div>
+
+        <div class="section-label" style="margin-top: 4px">Potato Pose (Test)</div>
+        <div class="mood-grid">
+          <button class="cat-pose-btn mood-btn active" data-pose="watching">Watch Fish</button>
+          <button class="cat-pose-btn mood-btn" data-pose="sleeping">Sleeping</button>
+          <button class="cat-pose-btn mood-btn" data-pose="rolled">Rolled Over</button>
+          <button class="cat-pose-btn mood-btn" data-pose="windowsill">Window Sill</button>
+          <button class="cat-pose-btn mood-btn" data-pose="strolling">Desk Stroll</button>
+          <button class="cat-pose-btn mood-btn" data-pose="standing">Standing</button>
+        </div>
+        <label class="toggle-row" style="margin-top: 4px">
+          <span>Auto Routine (Potato)</span>
+          <input id="toggle-cat-auto" type="checkbox" checked />
+        </label>
+
+        <div class="section-label" style="margin-top: 4px">Ecosystem Rules</div>
+        <label class="toggle-row">
+          <span>Natural Aging &amp; Lifespan</span>
+          <input id="toggle-aging" type="checkbox" checked />
+        </label>
+        <label class="toggle-row">
+          <span>Mortality from Poor Health</span>
+          <input id="toggle-health-death" type="checkbox" checked />
+        </label>
+
+        <div class="section-label" style="margin-top: 4px">Ink &amp; Atmosphere</div>
+        <label class="slider-row">
+          <span class="slider-head"><span>Ink Outlines</span><output id="val-ink">45%</output></span>
+          <input id="slider-ink" type="range" min="0" max="1" step="0.01" value="0.45" />
+        </label>
+        <label class="slider-row">
+          <span class="slider-head"><span>Hand-Drawn Wobble</span><output id="val-wobble">35%</output></span>
+          <input id="slider-wobble" type="range" min="0" max="1" step="0.01" value="0.35" />
+        </label>
+        <label class="slider-row">
+          <span class="slider-head"><span>Paper Grain</span><output id="val-grain">28%</output></span>
+          <input id="slider-grain" type="range" min="0" max="1" step="0.01" value="0.28" />
+        </label>
+        <label class="slider-row">
+          <span class="slider-head"><span>Sunbeams &amp; Caustics</span><output id="val-sun">78%</output></span>
+          <input id="slider-sun" type="range" min="0" max="1.2" step="0.01" value="0.78" />
+        </label>
+
+        <div class="panel-footer">
+          <button id="btn-new-tank" class="mini-btn danger">New Empty Tank</button>
+        </div>
+      </aside>
+
+      <!-- Empty Tank Onboarding Card (1 Choice to Begin Your Ecosystem!) -->
+      <section id="starter-card" class="paper-card starter-card hidden" aria-label="Choose your first tank addition">
+        <div class="starter-head">
+          <h2>Begin Your Stillwater</h2>
+          <p>Your tank starts fresh and empty. Choose <strong>one living spark</strong> to place anywhere inside:</p>
+        </div>
+        <div id="starter-options" class="starter-grid"></div>
+      </section>
+
+      <!-- Interactive 3D Placement & Rotation Bar -->
+      <div id="placement-bar" class="placement-bar hidden" role="toolbar" aria-label="3D Placement Controls">
+        <span id="placement-name" class="placement-title">Placing Driftwood</span>
+        <div class="dock-sep"></div>
+        <button id="btn-rot-left" class="dock-btn" title="Rotate left (Q)">↺</button>
+        <button id="btn-rot-right" class="dock-btn" title="Rotate right (E / R)">↻</button>
+        <button id="btn-place-confirm" class="dock-btn primary" title="Place here (Click tank)">✓ Place</button>
+        <button id="btn-place-cancel" class="dock-btn" title="Cancel placement (Esc)">×</button>
+      </div>
+
+      <!-- Bottom-Left: Clickable Individual Creature / Botanical Field Card -->
+      <aside id="creature-card" class="paper-card creature-card hidden" aria-live="polite">
+        <div class="creature-head">
+          <div>
+            <div class="creature-name-row">
+              <h2 id="cc-name">Pip</h2>
+              <span id="cc-personality" class="badge-soft">Curious Explorer</span>
+            </div>
+            <div class="creature-species">
+              <span id="cc-species">Ember Tetra</span>
+              <em id="cc-latin">Hyphessobrycon amandae</em>
+            </div>
+            <div id="cc-lifecycle" class="creature-lifecycle"></div>
+          </div>
+          <div class="creature-head-actions">
+            <button id="btn-follow-creature" class="mini-btn" title="Follow with camera">Follow</button>
+            <button id="btn-close-card" class="close-btn" aria-label="Close">×</button>
+          </div>
+        </div>
+
+        <p id="cc-note" class="creature-note"></p>
+        <div id="cc-activity" class="creature-activity"></div>
+
+        <div class="creature-bars">
+          <div class="meter-row">
+            <div class="meter-label"><span id="cc-bar1-label">Health</span><output id="cc-health-val">95%</output></div>
+            <div class="meter-track"><div id="cc-health-bar" class="meter-fill health"></div></div>
+          </div>
+          <div class="meter-row">
+            <div class="meter-label"><span id="cc-bar2-label">Happiness</span><output id="cc-happy-val">88%</output></div>
+            <div class="meter-track"><div id="cc-happy-bar" class="meter-fill happy"></div></div>
+          </div>
+          <div class="meter-row">
+            <div class="meter-label"><span id="cc-bar3-label">Appetite</span><output id="cc-sat-val">72%</output></div>
+            <div class="meter-track"><div id="cc-sat-bar" class="meter-fill sat"></div></div>
+          </div>
+        </div>
+
+        <div id="cc-prefs-label" class="section-label" style="margin-top: 2px">Habitat &amp; Likes</div>
+        <div id="cc-prefs" class="pref-list"></div>
+      </aside>
+
+      <!-- Floating Grow Drawer (Plants · Decor · Fauna) -->
+      <aside id="grow-drawer" class="paper-card grow-drawer hidden">
+        <div class="grow-tabs">
+          <button class="grow-tab active" data-cat="plants">Plants</button>
+          <button class="grow-tab" data-cat="decor">Ornaments</button>
+          <button class="grow-tab" data-cat="fauna">Fauna</button>
+          <button id="btn-close-grow" class="close-btn" aria-label="Close">×</button>
+        </div>
+        <div id="grow-list" class="grow-list"></div>
+      </aside>
+
+      <!-- Bottom-Center: Minimalist Tactile Action Dock -->
+      <nav id="action-dock" class="action-dock" aria-label="Tank tending">
+        <button id="btn-feed" class="dock-btn primary" title="Sprinkle sinking food morsels (or double-click water)">
+          <span class="sym">✦</span><span>Feed</span>
+        </button>
+        <button id="btn-ripple" class="dock-btn" title="Ripple & oxygenate water (or click water surface)">
+          <span class="sym">≈</span><span>Ripple</span>
+        </button>
+        <button id="btn-polish" class="dock-btn" title="Gently polish glass & trim stray algae">
+          <span class="sym">✧</span><span>Polish</span>
+        </button>
+        <div class="dock-sep"></div>
+        <button id="btn-grow" class="dock-btn grow-trigger" title="Place plants, ornaments, and adopt fauna">
+          <span class="sym">✿</span><span>Grow</span>
+        </button>
+      </nav>
+    </div>
+
+  </body>
+</html>
