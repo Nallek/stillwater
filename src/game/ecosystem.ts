@@ -26,6 +26,12 @@ export interface ImbalanceAlert {
   advice: string;
 }
 
+export interface JournalEntry {
+  day: number;
+  kind: 'milestone' | 'birth' | 'passing' | 'upgrade' | 'species';
+  text: string;
+}
+
 export interface EcosystemState {
   hasStarted: boolean;
   dayCount: number; // In-game tank days (~1 day per 45 real seconds)
@@ -36,21 +42,24 @@ export interface EcosystemState {
   algae: number; // 0..100 (Biofilm & micro-algae)
   nutrients: number; // 0..100
   plantHealth: number; // 0..100 (drops under overgrazing, algae smothering, or nutrient starvation!)
+  bioMaturity: number; // 0..100 (Nitrogen cycle beneficial bacteria maturity!)
   grazingPressure: number; // ratio of grazer demand / available biofilm & plant food ( > 1.0 = overgrazing!)
   imbalance: ImbalanceAlert | null;
   harmony: number; // 0..100
   bioload: number;
   capacity: number;
-  tankTier: 1 | 2;
+  tankTier: 1 | 2 | 3;
   avgHappiness: number;
   birthsTotal: number;
   passingsTotal: number;
   settings: LifecycleSettings;
   counts: Record<CatalogItemId, number>;
   placedItems: PlacedItemRecord[];
+  journal: JournalEntry[];
   recentAeration: number;
   recentPolish: number;
   recentFeeding: number; // Supplemental food easing overgrazing pressure!
+  recentWaterChange: number;
 }
 
 export interface EcosystemEngine {
@@ -59,14 +68,19 @@ export interface EcosystemEngine {
   setAvgHappiness: (avg: number) => void;
   markStarterPlaced: (item: PlacedItemRecord) => void;
   recordPlacedItem: (item: PlacedItemRecord) => void;
+  removePlacedItemAt: (index: number, refundAmount: number) => PlacedItemRecord | null;
+  updatePlacedItemAt: (index: number, x: number, z: number, rotY: number) => void;
   syncFaunaCounts: (counts: Record<FaunaItemId, number>) => void;
+  addJournalEntry: (kind: JournalEntry['kind'], text: string) => void;
   onActiveRipple: () => void;
   onActiveFeed: () => void;
   onActivePolish: () => { vitalityGain: number };
-  onCreatureBirth: (species: FaunaItemId) => void;
-  onCreaturePassed: (species: FaunaItemId, reason: 'age' | 'health') => void;
+  onActiveWaterChange: () => { vitalityGain: number };
+  onCreatureBirth: (species: FaunaItemId, label?: string) => void;
+  onCreaturePassed: (species: FaunaItemId, reason: 'age' | 'health', label?: string) => void;
   canAfford: (item: CatalogItem) => boolean;
   isUnlocked: (item: CatalogItem) => boolean;
+  getNextUpgradeInfo: () => { tier: 2 | 3; name: string; cost: number; minHarmony: number; bonusText: string } | null;
   canUpgradeTank: () => boolean;
   upgradeTank: () => boolean;
   spendForPlacement: (item: CatalogItem) => boolean;
@@ -106,6 +120,8 @@ export function createEmptyCounts(): Record<CatalogItemId, number> {
     snail: 0,
     blueShrimp: 0,
     danio: 0,
+    corydoras: 0,
+    gourami: 0,
   };
 }
 
@@ -122,6 +138,7 @@ export function createEcosystemEngine(): EcosystemEngine {
     algae: 8, // Barely any biofilm yet — grows once sunlight + first spark are in!
     nutrients: 14, // Low nutrients until biofilm & clean-up crew start cycling
     plantHealth: 90,
+    bioMaturity: 18, // Beneficial nitrifying bacteria colonizes wood, stone & sand over time!
     grazingPressure: 0,
     imbalance: null,
     harmony: 48,
@@ -137,9 +154,11 @@ export function createEcosystemEngine(): EcosystemEngine {
     },
     counts: createEmptyCounts(),
     placedItems: [],
+    journal: [],
     recentAeration: 0.15,
     recentPolish: 0.2,
     recentFeeding: 0.0,
+    recentWaterChange: 0.0,
   };
 
   function totalPlants(): number {
@@ -161,23 +180,33 @@ export function createEcosystemEngine(): EcosystemEngine {
     return (
       state.counts.rasbora +
       state.counts.danio +
+      state.counts.corydoras +
+      state.counts.gourami +
       state.counts.shrimp +
       state.counts.blueShrimp +
       state.counts.snail
     );
   }
 
+  function addJournalEntry(kind: JournalEntry['kind'], text: string) {
+    state.journal.unshift({ day: Math.max(1, Math.floor(state.dayCount)), kind, text });
+    if (state.journal.length > 32) state.journal.length = 32;
+  }
+
   function recalcCapacityAndBioload() {
-    const baseCap = state.tankTier === 1 ? 10 : 22;
+    const baseCap = state.tankTier === 3 ? 36 : state.tankTier === 2 ? 22 : 10;
     const lavaBonus = state.counts.lavaRock * 3.0;
     const woodBonus = state.counts.driftwood * 1.4;
     const plantBonus = totalPlants() * 0.9;
-    state.capacity = Math.round((baseCap + lavaBonus + woodBonus + plantBonus) * 10) / 10;
+    const maturityBonus = (state.bioMaturity / 100) * 2.5;
+    state.capacity = Math.round((baseCap + lavaBonus + woodBonus + plantBonus + maturityBonus) * 10) / 10;
 
     state.bioload =
       Math.round(
         (state.counts.rasbora * 1.15 +
           state.counts.danio * 1.35 +
+          state.counts.corydoras * 0.9 +
+          state.counts.gourami * 1.85 +
           state.counts.shrimp * 0.45 +
           state.counts.blueShrimp * 0.5 +
           state.counts.snail * 0.4) *
@@ -196,6 +225,7 @@ export function createEcosystemEngine(): EcosystemEngine {
     if (r.minClarity !== undefined && state.clarity < r.minClarity) return false;
     if (r.minPlants !== undefined && totalPlants() < r.minPlants) return false;
     if (r.minMoss !== undefined && state.counts.mossCushion < r.minMoss) return false;
+    if (r.minTankTier !== undefined && state.tankTier < r.minTankTier) return false;
     return true;
   }
 
@@ -203,10 +233,41 @@ export function createEcosystemEngine(): EcosystemEngine {
     if (state.counts[item.id] >= item.maxCount) return false;
     if (!isUnlocked(item)) return false;
     if (item.category === 'fauna') {
-      const addedLoad = item.id === 'danio' ? 1.35 : item.id === 'rasbora' ? 1.15 : 0.45;
+      const addedLoad =
+        item.id === 'gourami'
+          ? 1.85
+          : item.id === 'danio'
+            ? 1.35
+            : item.id === 'rasbora'
+              ? 1.15
+              : item.id === 'corydoras'
+                ? 0.9
+                : 0.45;
       if (state.bioload + addedLoad > state.capacity + 0.05) return false;
     }
     return state.vitality >= item.cost;
+  }
+
+  function getNextUpgradeInfo() {
+    if (state.tankTier === 1) {
+      return {
+        tier: 2 as const,
+        name: '30L Studio Vessel',
+        cost: 120,
+        minHarmony: 76,
+        bonusText: 'Adds brass grow lamp, glass O₂ diffuser & unlocks Honey Gourami',
+      };
+    }
+    if (state.tankTier === 2) {
+      return {
+        tier: 3 as const,
+        name: '55L Botanical Gallery',
+        cost: 260,
+        minHarmony: 84,
+        bonusText: 'Adds walnut gallery plinth, glass lily-pipe circuit & 36+ cap',
+      };
+    }
+    return null;
   }
 
   recalcCapacityAndBioload();
@@ -226,6 +287,7 @@ export function createEcosystemEngine(): EcosystemEngine {
       // Kickstart gentle biofilm & oxygen so the tank wakes up right away!
       state.algae = Math.max(state.algae, 14);
       state.oxygen = Math.max(state.oxygen, 60);
+      addJournalEntry('milestone', `Placed first living spark to awaken your Stillwater tank.`);
       recalcCapacityAndBioload();
     },
     recordPlacedItem(item: PlacedItemRecord) {
@@ -233,14 +295,31 @@ export function createEcosystemEngine(): EcosystemEngine {
       state.counts[item.id] += 1;
       recalcCapacityAndBioload();
     },
+    removePlacedItemAt(index: number, refundAmount: number) {
+      if (index < 0 || index >= state.placedItems.length) return null;
+      const [removed] = state.placedItems.splice(index, 1);
+      state.counts[removed.id] = Math.max(0, state.counts[removed.id] - 1);
+      state.vitality += refundAmount;
+      recalcCapacityAndBioload();
+      return removed;
+    },
+    updatePlacedItemAt(index: number, x: number, z: number, rotY: number) {
+      if (index < 0 || index >= state.placedItems.length) return;
+      state.placedItems[index].x = x;
+      state.placedItems[index].z = z;
+      state.placedItems[index].rotY = rotY;
+    },
     syncFaunaCounts(counts: Record<FaunaItemId, number>) {
       state.counts.rasbora = counts.rasbora;
       state.counts.danio = counts.danio;
+      state.counts.corydoras = counts.corydoras;
+      state.counts.gourami = counts.gourami;
       state.counts.shrimp = counts.shrimp;
       state.counts.blueShrimp = counts.blueShrimp;
       state.counts.snail = counts.snail;
       recalcCapacityAndBioload();
     },
+    addJournalEntry,
     onActiveRipple() {
       state.recentAeration = Math.min(1.0, state.recentAeration + 0.35);
       state.oxygen = Math.min(100, state.oxygen + 5.5);
@@ -259,28 +338,46 @@ export function createEcosystemEngine(): EcosystemEngine {
       state.vitality += vitalityGain;
       return { vitalityGain };
     },
-    onCreatureBirth(species: FaunaItemId) {
+    onActiveWaterChange() {
+      state.recentWaterChange = 1.0;
+      state.clarity = Math.min(100, state.clarity + 12.0);
+      state.oxygen = Math.min(100, state.oxygen + 5.0);
+      // 25% gentle fresh-water dilution reduces excess algae blooms & high nutrient spikes
+      if (state.nutrients > 26) state.nutrients = Math.max(22, state.nutrients * 0.78);
+      if (state.algae > 24) state.algae = Math.max(16, state.algae * 0.80);
+      const vitalityGain = 1.5;
+      state.vitality += vitalityGain;
+      return { vitalityGain };
+    },
+    onCreatureBirth(species: FaunaItemId, label?: string) {
       state.birthsTotal += 1;
       state.counts[species] += 1;
       state.vitality += 6; // Joyful ecological milestone bonus!
+      if (label) addJournalEntry('birth', label);
       recalcCapacityAndBioload();
     },
-    onCreaturePassed(species: FaunaItemId, reason: 'age' | 'health') {
+    onCreaturePassed(species: FaunaItemId, reason: 'age' | 'health', label?: string) {
       state.passingsTotal += 1;
       state.counts[species] = Math.max(0, state.counts[species] - 1);
       // Organic decomposition briefly bumps nutrients slightly
       state.nutrients = Math.min(100, state.nutrients + (reason === 'health' ? 8 : 4));
+      if (label) addJournalEntry('passing', label);
       recalcCapacityAndBioload();
     },
     isUnlocked,
     canAfford,
+    getNextUpgradeInfo,
     canUpgradeTank() {
-      return state.hasStarted && state.tankTier === 1 && state.vitality >= 120 && state.harmony >= 76;
+      const next = getNextUpgradeInfo();
+      if (!next || !state.hasStarted) return false;
+      return state.vitality >= next.cost && state.harmony >= next.minHarmony;
     },
     upgradeTank() {
-      if (!this.canUpgradeTank()) return false;
-      state.vitality -= 120;
-      state.tankTier = 2;
+      const next = getNextUpgradeInfo();
+      if (!next || !this.canUpgradeTank()) return false;
+      state.vitality -= next.cost;
+      state.tankTier = next.tier;
+      addJournalEntry('upgrade', `Expanded into the ${next.name}!`);
       recalcCapacityAndBioload();
       return true;
     },
@@ -310,6 +407,19 @@ export function createEcosystemEngine(): EcosystemEngine {
       state.recentAeration = Math.max(0, state.recentAeration - clampedDt * 0.042);
       state.recentPolish = Math.max(0, state.recentPolish - clampedDt * 0.028);
       state.recentFeeding = Math.max(0, state.recentFeeding - clampedDt * 0.032);
+      state.recentWaterChange = Math.max(0, state.recentWaterChange - clampedDt * 0.024);
+
+      // Beneficial Nitrogen-Cycle Bacteria Maturity grows steadily on porous surfaces & plants!
+      if (state.hasStarted) {
+        const surfaceSeedRate =
+          0.16 +
+          state.counts.lavaRock * 0.28 +
+          state.counts.driftwood * 0.16 +
+          state.counts.almondLeaf * 0.10 +
+          totalPlants() * 0.06 +
+          (state.tankTier >= 2 ? 0.14 : 0);
+        state.bioMaturity = Math.min(100, state.bioMaturity + surfaceSeedRate * clampedDt);
+      }
 
       const rawPlantPower =
         state.counts.vallisneria * 1.8 +
@@ -379,12 +489,14 @@ export function createEcosystemEngine(): EcosystemEngine {
         state.plantHealth += (targetPH - state.plantHealth) * clampedDt * 0.25;
       }
 
-      // 3. Oxygen: surface gas exchange + healthy plant photosynthesis + ripples vs fauna respiration
+      // 3. Oxygen: surface gas exchange + healthy plant photosynthesis + Tier 2/3 diffuser + ripples vs fauna respiration
+      const tierO2Bonus = state.tankTier === 3 ? 11 : state.tankTier === 2 ? 6.5 : 0;
+      const effectiveLight = state.tankTier >= 2 ? Math.max(lightFactor, 0.88) : lightFactor;
       const targetO2 = Math.min(
         100,
         Math.max(
           20,
-          50 + plantPower * 5.2 * lightFactor + state.recentAeration * 22 - state.bioload * 2.7
+          50 + tierO2Bonus + plantPower * 5.2 * effectiveLight + state.recentAeration * 22 - state.bioload * 2.7
         )
       );
       state.oxygen += (targetO2 - state.oxygen) * clampedDt * 0.35;
@@ -397,14 +509,26 @@ export function createEcosystemEngine(): EcosystemEngine {
       );
       state.nutrients += (targetNutrients - state.nutrients) * clampedDt * 0.24;
 
-      // 5. Water Clarity: Bio-filtration + polish + frogbit vs excess algae & overload
+      // 5. Water Clarity: Bio-filtration + bacteria maturity + Pygmy Corydoras sand sifting + lily pipe + polish vs algae/overload
       const overloadPenalty = Math.max(0, state.bioload - state.capacity) * 9.5;
       const algaePenalty = Math.max(0, state.algae - 44) * 0.78;
+      const coryBonus = state.counts.corydoras * 1.65;
+      const tierClarityBonus = state.tankTier === 3 ? 9 : state.tankTier === 2 ? 4 : 0;
+      const maturityClarity = (state.bioMaturity / 100) * 6.5;
       const targetClarity = Math.min(
         100,
         Math.max(
           20,
-          66 + bioFilterPower * 4.2 + state.counts.frogbit * 4.5 + state.recentPolish * 14 - overloadPenalty - algaePenalty
+          64 +
+            bioFilterPower * 4.0 +
+            maturityClarity +
+            coryBonus +
+            tierClarityBonus +
+            state.counts.frogbit * 4.5 +
+            state.recentPolish * 14 +
+            state.recentWaterChange * 10 -
+            overloadPenalty -
+            algaePenalty
         )
       );
       state.clarity += (targetClarity - state.clarity) * clampedDt * 0.32;
@@ -470,8 +594,10 @@ export function createEcosystemEngine(): EcosystemEngine {
         state.counts.rasbora * 0.32 +
         state.counts.shrimp * 0.24 +
         state.counts.snail * 0.2 +
+        state.counts.corydoras * 0.44 +
         state.counts.blueShrimp * 0.52 +
-        state.counts.danio * 0.6;
+        state.counts.danio * 0.6 +
+        state.counts.gourami * 1.05;
       const plantOutput = totalPlants() * 0.18 * plantVitalityMult + state.counts.driftwood * 0.14 + state.counts.lavaRock * 0.12;
       const harmonyMult = 0.45 + (state.harmony / 100) * 1.15;
       state.vitalityRate = (0.3 + faunaOutput + plantOutput) * harmonyMult;
@@ -487,12 +613,14 @@ export function createEcosystemEngine(): EcosystemEngine {
         algae: state.algae,
         nutrients: state.nutrients,
         plantHealth: state.plantHealth,
+        bioMaturity: state.bioMaturity,
         harmony: state.harmony,
         tankTier: state.tankTier,
         birthsTotal: state.birthsTotal,
         passingsTotal: state.passingsTotal,
         settings: { ...state.settings },
         placedItems: state.placedItems.map((p) => ({ ...p })),
+        journal: state.journal.slice(0, 32),
       };
     },
     loadSaveData(data: Partial<EcosystemState>) {
@@ -504,10 +632,12 @@ export function createEcosystemEngine(): EcosystemEngine {
       if (data.algae !== undefined) state.algae = data.algae;
       if (data.nutrients !== undefined) state.nutrients = data.nutrients;
       if (data.plantHealth !== undefined) state.plantHealth = data.plantHealth;
+      if (data.bioMaturity !== undefined) state.bioMaturity = data.bioMaturity;
       if (data.harmony !== undefined) state.harmony = data.harmony;
-      if (data.tankTier === 1 || data.tankTier === 2) state.tankTier = data.tankTier;
+      if (data.tankTier === 1 || data.tankTier === 2 || data.tankTier === 3) state.tankTier = data.tankTier;
       if (data.birthsTotal !== undefined) state.birthsTotal = data.birthsTotal;
       if (data.passingsTotal !== undefined) state.passingsTotal = data.passingsTotal;
+      if (Array.isArray(data.journal)) state.journal = data.journal.slice(0, 32);
       if (data.settings) {
         state.settings.agingEnabled = data.settings.agingEnabled ?? true;
         state.settings.healthDeathEnabled = data.settings.healthDeathEnabled ?? true;

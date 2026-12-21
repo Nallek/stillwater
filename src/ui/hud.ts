@@ -11,11 +11,13 @@ export interface HudCallbacks {
   onFeed: () => void;
   onRipple: () => void;
   onPolish: () => void;
+  onWaterChange: () => void;
   onSelectCatalogItem: (item: CatalogItem) => void;
   onRotatePlacement: (deltaRad: number) => void;
   onConfirmPlacement: () => void;
   onCancelPlacement: () => void;
   onUpgradeVessel: () => void;
+  onToggleSound: () => boolean;
   onCycleCamera: () => string;
   onMoodChange: (mood: MoodId) => void;
   onWindowSceneChange: (scene: WindowSceneId) => void;
@@ -29,15 +31,21 @@ export interface HudCallbacks {
   onPaperGrain: (val: number) => void;
   onSunStrength: (val: number) => void;
   onToggleFollow: () => boolean;
+  onRenameCreature: (newName: string) => void;
+  onSpotFeedCreature: () => void;
+  onMovePlacedItem: (placedIndex: number) => void;
+  onRemovePlacedItem: (placedIndex: number) => void;
   onCloseCreatureCard: () => void;
 }
 
 export interface HudController {
   refreshEcosystem: (eco: EcosystemEngine) => void;
   renderCreatureCard: (snap: CreatureSnapshot | null, isFollowing: boolean) => void;
-  renderPlantCard: (snap: PlantSnapshot | null) => void;
+  renderPlantCard: (snap: PlantSnapshot | null, placedIndex?: number | null, refundCost?: number) => void;
+  renderDecorCard: (item: CatalogItem | null, placedIndex?: number | null, refundCost?: number) => void;
   setStarterVisible: (visible: boolean) => void;
   setPlacementMode: (active: boolean, itemName?: string) => void;
+  setSoundEnabled: (enabled: boolean) => void;
   closeGrowDrawer: () => void;
   showToast: (msg: string) => void;
   setCameraLabel: (label: string) => void;
@@ -49,6 +57,10 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
 
   const ecoPill = document.getElementById('btn-eco-pill')!;
   const ecoPopover = document.getElementById('eco-popover')!;
+  const journalBtn = document.getElementById('btn-journal')!;
+  const journalPanel = document.getElementById('journal-panel')!;
+  const soundBtn = document.getElementById('btn-sound')!;
+  const soundLabel = document.getElementById('sound-label')!;
   const styleBtn = document.getElementById('btn-toggle-style')!;
   const stylePanel = document.getElementById('style-panel')!;
   const growBtn = document.getElementById('btn-grow')!;
@@ -61,10 +73,19 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
   const placementName = document.getElementById('placement-name')!;
   const creatureCard = document.getElementById('creature-card')!;
   const followBtn = document.getElementById('btn-follow-creature')!;
+  const ccActions = document.getElementById('cc-actions')!;
+  const ccBars = document.getElementById('cc-bars')!;
+  const spotFeedBtn = document.getElementById('btn-spot-feed')!;
+  const renameBtn = document.getElementById('btn-rename-creature')!;
+  const movePlacedBtn = document.getElementById('btn-move-placed')!;
+  const removePlacedBtn = document.getElementById('btn-remove-placed')!;
   const toastEl = document.getElementById('toast-whisper')!;
   const camLabel = document.getElementById('cam-label')!;
   const toggleAging = document.getElementById('toggle-aging') as HTMLInputElement;
   const toggleHealthDeath = document.getElementById('toggle-health-death') as HTMLInputElement;
+
+  let activePlacedCardIndex: number | null = null;
+  let activeCreatureName = '';
 
   // Populate Empty-Tank Starter Choice Cards
   starterOptions.innerHTML = '';
@@ -95,9 +116,25 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
     ecoPopover.classList.toggle('hidden');
   });
 
+  journalBtn.addEventListener('click', () => {
+    const hidden = journalPanel.classList.toggle('hidden');
+    if (!hidden) {
+      stylePanel.classList.add('hidden');
+      styleBtn.setAttribute('aria-expanded', 'false');
+      renderJournal(eco);
+    }
+  });
+
+  soundBtn.addEventListener('click', () => {
+    const on = cb.onToggleSound();
+    soundLabel.textContent = on ? 'Sound' : 'Muted';
+    soundBtn.classList.toggle('muted', !on);
+  });
+
   styleBtn.addEventListener('click', () => {
     const hidden = stylePanel.classList.toggle('hidden');
     styleBtn.setAttribute('aria-expanded', hidden ? 'false' : 'true');
+    if (!hidden) journalPanel.classList.add('hidden');
   });
 
   growBtn.addEventListener('click', () => {
@@ -141,6 +178,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
   document.getElementById('btn-feed')?.addEventListener('click', () => cb.onFeed());
   document.getElementById('btn-ripple')?.addEventListener('click', () => cb.onRipple());
   document.getElementById('btn-polish')?.addEventListener('click', () => cb.onPolish());
+  document.getElementById('btn-water-change')?.addEventListener('click', () => cb.onWaterChange());
 
   document.getElementById('btn-cycle-cam')?.addEventListener('click', () => {
     const label = cb.onCycleCamera();
@@ -149,12 +187,29 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
 
   document.getElementById('btn-upgrade-vessel')?.addEventListener('click', () => cb.onUpgradeVessel());
 
-  // Creature Field Card buttons
+  // Creature / Aquascape Field Card buttons
   document.getElementById('btn-close-card')?.addEventListener('click', () => cb.onCloseCreatureCard());
   followBtn.addEventListener('click', () => {
     const following = cb.onToggleFollow();
     followBtn.classList.toggle('active', following);
     followBtn.textContent = following ? 'Following' : 'Follow';
+  });
+  spotFeedBtn.addEventListener('click', () => cb.onSpotFeedCreature());
+  renameBtn.addEventListener('click', () => {
+    const next = window.prompt('Rename this creature:', activeCreatureName);
+    if (next && next.trim()) {
+      cb.onRenameCreature(next.trim());
+    }
+  });
+  movePlacedBtn.addEventListener('click', () => {
+    if (activePlacedCardIndex !== null) {
+      cb.onMovePlacedItem(activePlacedCardIndex);
+    }
+  });
+  removePlacedBtn.addEventListener('click', () => {
+    if (activePlacedCardIndex !== null) {
+      cb.onRemovePlacedItem(activePlacedCardIndex);
+    }
   });
 
   // Lighting moods
@@ -279,6 +334,44 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
     }, 3400);
   }
 
+  function renderJournal(engine: EcosystemEngine) {
+    const faunaItems = CATALOG.filter((it) => it.category === 'fauna');
+    const grid = document.getElementById('journal-species-grid');
+    const countBadge = document.getElementById('journal-species-count');
+    const entriesEl = document.getElementById('journal-entries');
+    if (!grid || !countBadge || !entriesEl) return;
+
+    let discovered = 0;
+    grid.innerHTML = '';
+    for (const f of faunaItems) {
+      const cnt = engine.state.counts[f.id] || 0;
+      const unlocked = engine.isUnlocked(f);
+      if (cnt > 0) discovered += 1;
+      const chip = document.createElement('div');
+      chip.className = `species-chip${cnt > 0 ? '' : ' undiscovered'}`;
+      chip.title = cnt > 0 ? `${f.name} · ${f.effectText}` : f.unlockHint ?? 'Explore & grow to unlock';
+      chip.innerHTML = `
+        <span class="sp-dot" style="background:${f.accentColor}"></span>
+        <span>${cnt > 0 || unlocked ? f.name : '???'}</span>
+        <span class="sp-count">${cnt > 0 ? `×${cnt}` : unlocked ? 'Ready' : 'Locked'}</span>
+      `;
+      grid.append(chip);
+    }
+    countBadge.textContent = `${discovered} / ${faunaItems.length} Species`;
+
+    entriesEl.innerHTML = '';
+    if (engine.state.journal.length === 0) {
+      entriesEl.innerHTML = `<div class="journal-empty">Place your first living spark to begin recording your Stillwater chronicle.</div>`;
+      return;
+    }
+    for (const entry of engine.state.journal.slice(0, 18)) {
+      const row = document.createElement('div');
+      row.className = 'journal-entry';
+      row.innerHTML = `<span class="journal-day">D${entry.day}</span><span>${entry.text}</span>`;
+      entriesEl.append(row);
+    }
+  }
+
   let lastGrowRefresh = 0;
 
   return {
@@ -286,6 +379,10 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
     closeGrowDrawer,
     setCameraLabel(label: string) {
       camLabel.textContent = label;
+    },
+    setSoundEnabled(enabled: boolean) {
+      soundLabel.textContent = enabled ? 'Sound' : 'Muted';
+      soundBtn.classList.toggle('muted', !enabled);
     },
     setStarterVisible(visible: boolean) {
       starterCard.classList.toggle('hidden', !visible);
@@ -307,7 +404,8 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       (document.getElementById('hud-harmony')!).textContent = `${Math.round(s.harmony)}%`;
       (document.getElementById('hud-day')!).textContent = `Day ${Math.floor(s.dayCount)}`;
       (document.getElementById('eco-bioload')!).textContent = `${s.bioload.toFixed(1)} / ${s.capacity.toFixed(1)} cap`;
-      (document.getElementById('eco-generations')!).textContent = `${s.tankTier === 2 ? '30L Studio' : '18L Cube'} · ${s.birthsTotal} born · ${s.passingsTotal} passed`;
+      const tierLabel = s.tankTier === 3 ? '55L Gallery' : s.tankTier === 2 ? '30L Studio' : '18L Cube';
+      (document.getElementById('eco-generations')!).textContent = `${tierLabel} · ${s.birthsTotal} born · ${s.passingsTotal} passed`;
 
       toggleAging.checked = s.settings.agingEnabled;
       toggleHealthDeath.checked = s.settings.healthDeathEnabled;
@@ -386,6 +484,17 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
             ? { text: 'Stressed', cls: 'warn' }
             : { text: 'Overgrazed', cls: 'alert' }
       );
+      setBar(
+        'bar-maturity',
+        'val-maturity',
+        'tag-maturity',
+        s.bioMaturity,
+        s.bioMaturity >= 65
+          ? { text: 'Mature', cls: '' }
+          : s.bioMaturity >= 35
+            ? { text: 'Developing', cls: 'warn' }
+            : { text: 'Cycling', cls: 'warn' }
+      );
 
       // Active ecological imbalance warning banner & top-pill alert indicator
       const imbalanceEl = document.getElementById('eco-imbalance')!;
@@ -418,23 +527,43 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
           s.oxygen < 60 || s.placedItems.length < 2
             ? 'Next: Plant Vallisneria/Moss (2+ items) & Ripple water to reach 60% O₂ and unlock Ember Tetras!'
             : 'Next: Ember Tetras are unlocked! Open ✿ Grow → Fauna to welcome your first fish.';
+      } else if (s.counts.corydoras === 0) {
+        nextGoalEl.textContent = 'Next: Keep Clarity ≥ 66% to unlock whiskered Pygmy Corydoras bottom-sifters!';
       } else if (s.counts.blueShrimp === 0) {
         nextGoalEl.textContent = 'Next: Keep Clarity ≥ 76% + place Java Moss to unlock rare Blue Velvet Shrimp!';
       } else if (s.counts.danio === 0) {
-        nextGoalEl.textContent = 'Next: Reach 72% Harmony + 3 plants to unlock shimmering Pearl Danios!';
+        nextGoalEl.textContent =
+          totalPlants < 3
+            ? 'Next: Plant 3+ aquatic plants & reach 72% Harmony to unlock shimmering Pearl Danios!'
+            : 'Next: Reach 72% Harmony to unlock shimmering Pearl Danios!';
       } else if (s.tankTier === 1) {
         nextGoalEl.textContent = 'Next: Reach 76% Harmony & ✦ 120 Vitality to expand into the 30L Studio Vessel!';
+      } else if (s.counts.gourami === 0) {
+        nextGoalEl.textContent = 'Next: Keep 76% Harmony + 3+ plants in your 30L Studio Vessel to welcome a golden Honey Gourami!';
+      } else if (s.tankTier === 2) {
+        nextGoalEl.textContent = 'Next: Reach 84% Harmony & ✦ 260 Vitality to craft the 55L Botanical Gallery!';
       } else {
-        nextGoalEl.textContent = 'Thriving Studio Ecosystem! Keep fauna happy & well-fed to breed new generations.';
+        nextGoalEl.textContent = 'Thriving 55L Botanical Gallery! Keep fauna happy & well-fed to breed new generations.';
       }
 
-      const upBox = document.getElementById('vessel-upgrade-box')!;
+      const upTitle = document.getElementById('upgrade-title');
+      const upDesc = document.getElementById('upgrade-desc');
       const upBtn = document.getElementById('btn-upgrade-vessel') as HTMLButtonElement | null;
-      if (s.tankTier === 2) {
-        upBox.innerHTML = `<div class="upgrade-info"><strong>30L Studio Vessel Active</strong><span>Expanded filtration &amp; swimming comfort!</span></div>`;
-      } else if (upBtn) {
-        upBtn.disabled = !engine.canUpgradeTank();
-        upBtn.classList.toggle('buy', engine.canUpgradeTank());
+      const nextUpgrade = engine.getNextUpgradeInfo();
+      if (!nextUpgrade) {
+        if (upTitle) upTitle.textContent = '55L Botanical Gallery Active';
+        if (upDesc) upDesc.textContent = 'Walnut plinth, glass lily-pipe, grow lamp & O₂ diffuser installed!';
+        if (upBtn) {
+          upBtn.style.display = 'none';
+        }
+      } else {
+        if (upTitle) upTitle.textContent = `Expand to ${nextUpgrade.name}`;
+        if (upDesc) upDesc.textContent = `Needs ${nextUpgrade.minHarmony}% Harmony · ✦ ${nextUpgrade.cost} · ${nextUpgrade.bonusText}`;
+        if (upBtn) {
+          upBtn.style.display = '';
+          upBtn.disabled = !engine.canUpgradeTank();
+          upBtn.classList.toggle('buy', engine.canUpgradeTank());
+        }
       }
 
       const now = performance.now();
@@ -442,14 +571,26 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
         lastGrowRefresh = now;
         renderGrowList();
       }
+      if (!journalPanel.classList.contains('hidden') && now - lastGrowRefresh > 450) {
+        renderJournal(engine);
+      }
     },
     renderCreatureCard(snap: CreatureSnapshot | null, isFollowing: boolean) {
       if (!snap) {
         creatureCard.classList.add('hidden');
+        activePlacedCardIndex = null;
         return;
       }
+      activePlacedCardIndex = null;
+      activeCreatureName = snap.name;
       creatureCard.classList.remove('hidden');
       followBtn.style.display = '';
+      ccBars.classList.remove('hidden');
+      ccActions.classList.remove('hidden');
+      spotFeedBtn.style.display = '';
+      renameBtn.style.display = '';
+      movePlacedBtn.style.display = 'none';
+      removePlacedBtn.style.display = 'none';
       (document.getElementById('cc-bar1-label')!).textContent = 'Health';
       (document.getElementById('cc-bar2-label')!).textContent = 'Happiness';
       (document.getElementById('cc-bar3-label')!).textContent = 'Appetite';
@@ -503,13 +644,26 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
         prefsEl.append(item);
       }
     },
-    renderPlantCard(snap: PlantSnapshot | null) {
+    renderPlantCard(snap: PlantSnapshot | null, placedIndex: number | null = null, refundCost = 0) {
       if (!snap) {
         creatureCard.classList.add('hidden');
+        activePlacedCardIndex = null;
         return;
       }
+      activePlacedCardIndex = placedIndex;
       creatureCard.classList.remove('hidden');
       followBtn.style.display = 'none';
+      ccBars.classList.remove('hidden');
+      if (placedIndex !== null) {
+        ccActions.classList.remove('hidden');
+        spotFeedBtn.style.display = 'none';
+        renameBtn.style.display = 'none';
+        movePlacedBtn.style.display = '';
+        removePlacedBtn.style.display = '';
+        removePlacedBtn.textContent = refundCost > 0 ? `× Remove (+✦${refundCost})` : '× Remove';
+      } else {
+        ccActions.classList.add('hidden');
+      }
       (document.getElementById('cc-bar1-label')!).textContent = 'Lushness';
       (document.getElementById('cc-bar2-label')!).textContent = 'Photosynthesis (O₂)';
       (document.getElementById('cc-bar3-label')!).textContent = 'Nutrient Uptake';
@@ -545,6 +699,54 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
         `;
         prefsEl.append(item);
       }
+    },
+    renderDecorCard(item: CatalogItem | null, placedIndex: number | null = null, refundCost = 0) {
+      if (!item) {
+        creatureCard.classList.add('hidden');
+        activePlacedCardIndex = null;
+        return;
+      }
+      activePlacedCardIndex = placedIndex;
+      creatureCard.classList.remove('hidden');
+      followBtn.style.display = 'none';
+      ccBars.classList.add('hidden');
+      if (placedIndex !== null) {
+        ccActions.classList.remove('hidden');
+        spotFeedBtn.style.display = 'none';
+        renameBtn.style.display = 'none';
+        movePlacedBtn.style.display = '';
+        removePlacedBtn.style.display = '';
+        removePlacedBtn.textContent = refundCost > 0 ? `× Remove (+✦${refundCost})` : '× Remove';
+      } else {
+        ccActions.classList.add('hidden');
+      }
+
+      (document.getElementById('cc-name')!).textContent = item.name;
+      (document.getElementById('cc-personality')!).textContent = 'Hardscape & Decor';
+      (document.getElementById('cc-species')!).textContent = 'Aquascape Piece';
+      (document.getElementById('cc-latin')!).textContent = '';
+      (document.getElementById('cc-lifecycle')!).textContent = '';
+      (document.getElementById('cc-note')!).textContent = item.tagline;
+      (document.getElementById('cc-activity')!).textContent = `Ecological Role: ${item.effectText}`;
+      (document.getElementById('cc-prefs-label')!).textContent = 'Aquascape Tips';
+
+      const prefsEl = document.getElementById('cc-prefs')!;
+      prefsEl.innerHTML = `
+        <div class="pref-item thriving">
+          <span class="pref-dot">✓</span>
+          <div class="pref-text">
+            <strong>Solid 3D Habitat</strong>
+            <span>Creatures steer cleanly around it, rest atop it, and build beneficial biofilm on its surfaces.</span>
+          </div>
+        </div>
+        <div class="pref-item neutral">
+          <span class="pref-dot">✥</span>
+          <div class="pref-text">
+            <strong>Free Rearrangement</strong>
+            <span>Click Move to reposition or rotate freely with Q/E or Scroll, or Remove to reclaim Vitality.</span>
+          </div>
+        </div>
+      `;
     },
   };
 }

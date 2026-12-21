@@ -1,9 +1,13 @@
 import * as THREE from 'three';
-import { GLASS_THICK, TANK_D, TANK_H, TANK_W } from './constants';
+import { GLASS_THICK, INNER_HALF_D, INNER_HALF_W, TANK_D, TANK_H, TANK_W, WATER_Y, sandHeightAt } from './constants';
 
 export interface TankGlassRig {
   group: THREE.Group;
   edgeLines: THREE.LineSegments;
+  setTier: (tier: 1 | 2 | 3) => void;
+  setBiofilmHaze: (level: number) => void;
+  triggerPolishShimmer: () => void;
+  update: (dt: number) => void;
 }
 
 function createRoundedRectShape(width: number, height: number, radius: number): THREE.Shape {
@@ -113,6 +117,8 @@ export function createTankGlass(): TankGlassRig {
       uGlassColor: { value: new THREE.Color('#c8ece6') },
       uEdgeRefractColor: { value: new THREE.Color('#8cd9cc') },
       uHighlightColor: { value: new THREE.Color('#fffdf6') },
+      uBiofilm: { value: 0.0 },
+      uPolishWave: { value: -1.0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vNormalW;
@@ -130,6 +136,8 @@ export function createTankGlass(): TankGlassRig {
       uniform vec3 uGlassColor;
       uniform vec3 uEdgeRefractColor;
       uniform vec3 uHighlightColor;
+      uniform float uBiofilm;
+      uniform float uPolishWave;
       varying vec3 vNormalW;
       varying vec3 vViewDir;
       varying vec2 vUv;
@@ -155,13 +163,24 @@ export function createTankGlass(): TankGlassRig {
         float cornerSheen = smoothstep(0.18, 0.0, length(vUv - vec2(0.86, 0.84))) * 0.14;
         float streak = (streak1 + streak2) * 0.28 + cornerSheen;
 
+        // Visible soft painterly green-gold algae biofilm patina near lower/edge glass during blooms!
+        float bioNoise = 0.5 + 0.5 * sin(vUv.x * 19.0 + sin(vUv.y * 13.0) * 1.4) * cos(vUv.y * 17.0);
+        float lowerBio = (1.0 - smoothstep(0.06, 0.58, vUv.y)) * (0.45 + 0.55 * bioNoise);
+        float edgeBio = (1.0 - smoothstep(0.0, 0.16, minEdge)) * 0.65;
+        float bioMask = clamp((lowerBio + edgeBio) * uBiofilm, 0.0, 0.55);
+
+        // Shimmering wipe ribbon when player clicks Polish!
+        float polishDist = abs((vUv.x * 0.85 + vUv.y * 0.35) - uPolishWave);
+        float polishRibbon = uPolishWave >= -0.2 ? smoothstep(0.14, 0.0, polishDist) * 0.68 : 0.0;
+
         // Keep center almost optically invisible; edges & reflections catch crisp light
         vec3 baseTint = mix(uGlassColor, uEdgeRefractColor, clamp(border * 0.85 + topRimGlow * 0.5, 0.0, 1.0));
-        vec3 col = mix(baseTint, uHighlightColor, clamp(fresnel * 0.78 + streak * 1.45 + topRimGlow * 0.45, 0.0, 1.0));
+        baseTint = mix(baseTint, vec3(0.48, 0.64, 0.34), bioMask * 0.85);
+        vec3 col = mix(baseTint, uHighlightColor, clamp(fresnel * 0.78 + streak * 1.45 + topRimGlow * 0.45 + polishRibbon, 0.0, 1.0));
         float alpha = clamp(
-          0.004 + fresnel * 0.14 + border * 0.17 + topRimGlow * 0.14 + streak * 0.68,
+          0.004 + fresnel * 0.14 + border * 0.17 + topRimGlow * 0.14 + streak * 0.68 + bioMask * 0.36 + polishRibbon * 0.42,
           0.0,
-          0.38
+          0.54
         );
 
         gl_FragColor = vec4(col, alpha);
@@ -345,5 +364,182 @@ export function createTankGlass(): TankGlassRig {
   edgeLines.userData.skipOutline = true;
   group.add(edgeLines);
 
-  return { group, edgeLines };
+  // 6. Tier 2 Visual Upgrade: Brushed-Brass & Oak Clip-On Botanical Grow Lamp + Glass O2 Micro-Diffuser!
+  const tier2Group = new THREE.Group();
+  tier2Group.visible = false;
+  group.add(tier2Group);
+
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: '#c2974d',
+    roughness: 0.32,
+    metalness: 0.72,
+  });
+  const oakAccentMat = new THREE.MeshStandardMaterial({
+    color: '#8f5e36',
+    roughness: 0.68,
+    metalness: 0.04,
+  });
+  const ledStripMat = new THREE.MeshStandardMaterial({
+    color: '#fff6de',
+    emissive: new THREE.Color('#ffebb8'),
+    emissiveIntensity: 1.6,
+    roughness: 0.2,
+  });
+  const blownGlassMat = new THREE.MeshPhysicalMaterial({
+    color: '#def7f3',
+    roughness: 0.08,
+    metalness: 0.0,
+    transparent: true,
+    opacity: 0.56,
+    clearcoat: 1.0,
+    depthWrite: false,
+  });
+
+  // Back-rim brass clamp + arched gooseneck + sleek oak-backed LED lightbar centered over the aquarium
+  const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.11, 0.09), brassMat);
+  clamp.position.set(0, TANK_H - 0.02, -TANK_D * 0.5);
+  clamp.castShadow = true;
+  tier2Group.add(clamp);
+
+  const lampArmCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, TANK_H + 0.02, -TANK_D * 0.5 - 0.01),
+    new THREE.Vector3(0, TANK_H + 0.36, -TANK_D * 0.5 - 0.02),
+    new THREE.Vector3(0, TANK_H + 0.48, -0.32),
+    new THREE.Vector3(0, TANK_H + 0.46, 0.02),
+  ]);
+  const lampArm = new THREE.Mesh(new THREE.TubeGeometry(lampArmCurve, 18, 0.018, 8, false), brassMat);
+  lampArm.castShadow = true;
+  tier2Group.add(lampArm);
+
+  const lightBarOak = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.036, 0.16), oakAccentMat);
+  lightBarOak.position.set(0, TANK_H + 0.455, 0.02);
+  lightBarOak.castShadow = true;
+  tier2Group.add(lightBarOak);
+
+  const lightBarRim = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.012, 0.175), brassMat);
+  lightBarRim.position.set(0, TANK_H + 0.438, 0.02);
+  tier2Group.add(lightBarRim);
+
+  const ledPlate = new THREE.Mesh(new THREE.PlaneGeometry(1.32, 0.12), ledStripMat);
+  ledPlate.rotation.x = Math.PI * 0.5;
+  ledPlate.position.set(0, TANK_H + 0.431, 0.02);
+  ledPlate.userData.skipOutline = true;
+  tier2Group.add(ledPlate);
+
+  const growLight = new THREE.PointLight('#fff3d4', 1.45, 4.6, 1.6);
+  growLight.position.set(0, TANK_H + 0.34, 0.02);
+  tier2Group.add(growLight);
+
+  // Delicate blown-glass micro-bubbler diffuser in back-left corner matching creatures.ts diffuser stream!
+  const diffX = -INNER_HALF_W + 0.16;
+  const diffZ = -INNER_HALF_D + 0.18;
+  const diffY = sandHeightAt(diffX, diffZ) + 0.14;
+  const diffTubeCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(diffX, diffY, diffZ),
+    new THREE.Vector3(diffX - 0.06, diffY - 0.02, diffZ - 0.06),
+    new THREE.Vector3(diffX - 0.07, TANK_H + 0.04, diffZ - 0.08),
+    new THREE.Vector3(diffX - 0.07, TANK_H + 0.06, -TANK_D * 0.5 - 0.06),
+    new THREE.Vector3(diffX - 0.07, TANK_H - 0.35, -TANK_D * 0.5 - 0.07),
+  ]);
+  const diffTube = new THREE.Mesh(new THREE.TubeGeometry(diffTubeCurve, 22, 0.011, 7, false), blownGlassMat);
+  diffTube.userData.skipOutline = true;
+  tier2Group.add(diffTube);
+
+  const diffCup = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.030, 0.055, 14), blownGlassMat);
+  diffCup.position.set(diffX, diffY + 0.022, diffZ);
+  diffCup.userData.skipOutline = true;
+  tier2Group.add(diffCup);
+
+  const ceramicDisk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.036, 0.036, 0.012, 14),
+    new THREE.MeshStandardMaterial({ color: '#f4f1e8', roughness: 0.9 })
+  );
+  ceramicDisk.position.set(diffX, diffY + 0.045, diffZ);
+  tier2Group.add(ceramicDisk);
+
+  // 7. Tier 3 Visual Upgrade: Walnut Gallery Plinth Frame + Hand-Blown Glass Lily Pipe Outflow!
+  const tier3Group = new THREE.Group();
+  tier3Group.visible = false;
+  group.add(tier3Group);
+
+  const walnutMat = new THREE.MeshStandardMaterial({
+    color: '#4e3322',
+    roughness: 0.52,
+    metalness: 0.06,
+  });
+  const plinthH = 0.036;
+  const plinthRimT = 0.055;
+  const plinthFBGeo = new THREE.BoxGeometry(TANK_W + plinthRimT * 2 + 0.04, plinthH, plinthRimT);
+  const plinthLRGeo = new THREE.BoxGeometry(plinthRimT, plinthH, TANK_D + 0.04);
+  const pFront = new THREE.Mesh(plinthFBGeo, walnutMat);
+  pFront.position.set(0, plinthH * 0.5, TANK_D * 0.5 + plinthRimT * 0.5 + 0.018);
+  pFront.castShadow = true;
+  pFront.receiveShadow = true;
+  tier3Group.add(pFront);
+  const pBack = pFront.clone();
+  pBack.position.z = -(TANK_D * 0.5 + plinthRimT * 0.5 + 0.018);
+  tier3Group.add(pBack);
+  const pRight = new THREE.Mesh(plinthLRGeo, walnutMat);
+  pRight.position.set(TANK_W * 0.5 + plinthRimT * 0.5 + 0.018, plinthH * 0.5, 0);
+  pRight.castShadow = true;
+  pRight.receiveShadow = true;
+  tier3Group.add(pRight);
+  const pLeft = pRight.clone();
+  pLeft.position.x = -(TANK_W * 0.5 + plinthRimT * 0.5 + 0.018);
+  tier3Group.add(pLeft);
+
+  // Tiny brass corner brackets on the walnut gallery plinth
+  const bracketGeo = new THREE.BoxGeometry(0.065, plinthH + 0.004, 0.065);
+  for (const [sx, sz] of cornerOffsets) {
+    const br = new THREE.Mesh(bracketGeo, brassMat);
+    br.position.set(
+      sx * (TANK_W * 0.5 + plinthRimT * 0.5 + 0.018),
+      plinthH * 0.5,
+      sz * (TANK_D * 0.5 + plinthRimT * 0.5 + 0.018)
+    );
+    tier3Group.add(br);
+  }
+
+  // Graceful hand-blown glass Lily Pipe outflow curved over back-right glass rim!
+  const lilyX = INNER_HALF_W - 0.24;
+  const lilyCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(lilyX, TANK_H - 0.42, -TANK_D * 0.5 - 0.08),
+    new THREE.Vector3(lilyX, TANK_H + 0.07, -TANK_D * 0.5 - 0.07),
+    new THREE.Vector3(lilyX, TANK_H + 0.07, -INNER_HALF_D + 0.06),
+    new THREE.Vector3(lilyX, WATER_Y - 0.09, -INNER_HALF_D + 0.08),
+    new THREE.Vector3(lilyX - 0.04, WATER_Y - 0.08, -INNER_HALF_D + 0.20),
+  ]);
+  const lilyPipe = new THREE.Mesh(new THREE.TubeGeometry(lilyCurve, 24, 0.016, 8, false), blownGlassMat);
+  lilyPipe.userData.skipOutline = true;
+  tier3Group.add(lilyPipe);
+
+  const lilyBell = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.085, 14, 1, true), blownGlassMat);
+  lilyBell.position.set(lilyX - 0.055, WATER_Y - 0.08, -INNER_HALF_D + 0.23);
+  lilyBell.rotation.set(Math.PI * 0.5, 0, 0.28);
+  lilyBell.userData.skipOutline = true;
+  tier3Group.add(lilyBell);
+
+  let polishWave = -1.0;
+
+  return {
+    group,
+    edgeLines,
+    setTier(tier: 1 | 2 | 3) {
+      tier2Group.visible = tier >= 2;
+      tier3Group.visible = tier >= 3;
+    },
+    setBiofilmHaze(level: number) {
+      glassPaneMat.uniforms.uBiofilm.value = THREE.MathUtils.clamp(level, 0, 1);
+    },
+    triggerPolishShimmer() {
+      polishWave = -0.15;
+    },
+    update(dt: number) {
+      if (polishWave >= -0.2) {
+        polishWave += dt * 1.65;
+        if (polishWave > 1.45) polishWave = -1.0;
+        glassPaneMat.uniforms.uPolishWave.value = polishWave;
+      }
+    },
+  };
 }

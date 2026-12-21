@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DecorItemId, PlaceableItemId, PlantItemId } from '../game/catalog';
+import { PlacedItemRecord } from '../game/ecosystem';
 import { AquascapeRig } from './aquascape';
 import { INNER_HALF_D, INNER_HALF_W, WATER_Y, sandHeightAt } from './constants';
 import { createDriftwoodTexture, createMossTexture, createStoneTexture } from './textures';
@@ -12,8 +13,10 @@ export interface DecorRig {
     x: number,
     z: number,
     rotY: number,
-    animatePopIn?: boolean
+    animatePopIn?: boolean,
+    placedIndex?: number
   ) => THREE.Vector3 | null;
+  clearAndRebuild: (records: PlacedItemRecord[]) => void;
   createGhostPreview: (id: PlaceableItemId) => THREE.Group;
   update: (time: number, plantHealth?: number) => void;
 }
@@ -1583,18 +1586,23 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   const tinySprigGeo = createOvateLeafGeo(0.026, 0.011, 0.004, 0.002);
 
   let placementSerial = 0;
+  let currentPlacedIndex = 0;
 
   const plantHitMat = new THREE.MeshBasicMaterial({ visible: false });
   function addAddedPlantHit(plantSpeciesId: string, x: number, y: number, z: number, radius: number) {
     const hit = new THREE.Mesh(new THREE.SphereGeometry(radius, 8, 6), plantHitMat);
     hit.position.set(x, y, z);
     hit.userData.plantId = plantSpeciesId;
+    hit.userData.placedItemId = plantSpeciesId;
+    hit.userData.placedIndex = currentPlacedIndex;
     hit.userData.skipOutline = true;
     group.add(hit);
     aquascape.plantPickables.push(hit);
   }
 
   const _tmpBox = new THREE.Box3();
+  const _tmpCenter = new THREE.Vector3();
+  const _tmpSize = new THREE.Vector3();
   function recordPlacedBox(id: string, obj: THREE.Object3D, surfaceOnly = false, padXZ = 0.02) {
     obj.scale.setScalar(1);
     obj.updateMatrixWorld(true);
@@ -1605,6 +1613,25 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     box.min.z -= padXZ;
     box.max.z += padXZ;
     aquascape.placedBoxes.push({ id, box, surfaceOnly });
+
+    // Invisible click hitbox matching this placed plant or ornament for Move / Remove / Inspect!
+    _tmpBox.getCenter(_tmpCenter);
+    _tmpBox.getSize(_tmpSize);
+    const hitGeo = new THREE.BoxGeometry(
+      Math.max(0.16, _tmpSize.x),
+      Math.max(0.14, _tmpSize.y),
+      Math.max(0.16, _tmpSize.z)
+    );
+    const hitMesh = new THREE.Mesh(hitGeo, plantHitMat);
+    hitMesh.position.copy(_tmpCenter);
+    hitMesh.userData.placedIndex = currentPlacedIndex;
+    hitMesh.userData.placedItemId = id;
+    if (PLANT_IDS.has(id)) {
+      hitMesh.userData.plantId = id === 'mossCushion' ? 'moss' : id;
+    }
+    hitMesh.userData.skipOutline = true;
+    group.add(hitMesh);
+    aquascape.placedPickables.push(hitMesh);
   }
 
   function registerPopIn(obj: THREE.Object3D, targetScale = 1.0, animate = true, isLivingPlant = false) {
@@ -2754,13 +2781,45 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     x: number,
     z: number,
     rotY: number,
-    animatePopIn = true
+    animatePopIn = true,
+    placedIndex?: number
   ): THREE.Vector3 | null {
     const idx = placementSerial++;
+    currentPlacedIndex = placedIndex ?? idx;
     if (PLANT_IDS.has(id)) {
       return placePlant(id as PlantItemId, x, z, rotY, idx, animatePopIn);
     }
     return placeDecor(id as DecorItemId, x, z, rotY, idx, animatePopIn);
+  }
+
+  function clearAndRebuild(records: PlacedItemRecord[]) {
+    while (group.children.length > 0) {
+      group.remove(group.children[0]);
+    }
+    sways.length = 0;
+    floats.length = 0;
+    popIns.length = 0;
+    livingPlants.length = 0;
+    placementSerial = 0;
+
+    aquascape.placedBoxes.length = 0;
+    aquascape.plantPickables.length = 0;
+    aquascape.placedPickables.length = 0;
+    aquascape.shrimpPerches.length = 0;
+    aquascape.plantPearlPoints.length = 0;
+    aquascape.stonePerches.length = 0;
+    aquascape.colliders.capsules.length = 0;
+    aquascape.colliders.spheres.length = 0;
+    aquascape.colliders.plantCapsules.length = 0;
+    aquascape.habitat.driftwoodCount = 0;
+    aquascape.habitat.mossPatchCount = 0;
+    aquascape.habitat.plantClusterCount = 0;
+    aquascape.habitat.stoneCount = 0;
+
+    for (let i = 0; i < records.length; i++) {
+      const rec = records[i];
+      placeItemAt(rec.id, rec.x, rec.z, rec.rotY, false, i);
+    }
   }
 
   /**
@@ -2954,6 +3013,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   return {
     group,
     placeItemAt,
+    clearAndRebuild,
     createGhostPreview,
     update(time: number, plantHealth = 90) {
       // Visual lushness feedback: stressed plants stunt to 0.76x, healthy plants reach 1.0x (never outgrowing bounds!)

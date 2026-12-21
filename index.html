@@ -110,6 +110,18 @@
               </div>
               <div class="meter-hint">Drops if hungry shrimp/snails overgraze or heavy algae shades leaves</div>
             </div>
+
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>Bio-Filter Cycle <em id="tag-maturity" class="status-tag">Cycling</em></span>
+                <output id="val-maturity">18%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 65%; width: 35%" title="Mature: 65–100%"></div>
+                <div id="bar-maturity" class="meter-fill maturity"></div>
+              </div>
+              <div class="meter-hint">Beneficial bacteria colonizes Lava Rock, Driftwood &amp; sand over days (+clarity &amp; cap)</div>
+            </div>
           </div>
 
           <div id="eco-next-goal" class="eco-next-goal"></div>
@@ -117,8 +129,8 @@
 
           <div id="vessel-upgrade-box" class="vessel-upgrade">
             <div class="upgrade-info">
-              <strong>Expand to 30L Studio Vessel</strong>
-              <span>Needs 76% Harmony · ✦ 120 Vitality · Doubles capacity</span>
+              <strong id="upgrade-title">Expand to 30L Studio Vessel</strong>
+              <span id="upgrade-desc">Needs 76% Harmony · ✦ 120 Vitality · Brass grow lamp &amp; O₂ diffuser</span>
             </div>
             <button id="btn-upgrade-vessel" class="mini-btn" disabled>Expand</button>
           </div>
@@ -128,8 +140,16 @@
       <!-- Top-Center: Gentle toast whisper -->
       <div id="toast-whisper" class="toast-whisper hidden" aria-live="polite"></div>
 
-      <!-- Top-Right: Minimalist View & Style/Rules controls -->
+      <!-- Top-Right: Minimalist Journal, Sound, View & Style/Rules controls -->
       <div class="top-right-cluster">
+        <button id="btn-journal" class="icon-pill" title="Tank Field Journal & Species Guide">
+          <span class="sym">✎</span>
+          <span>Journal</span>
+        </button>
+        <button id="btn-sound" class="icon-pill" title="Toggle cozy water & chime sounds">
+          <span class="sym">♪</span>
+          <span id="sound-label">Sound</span>
+        </button>
         <button id="btn-cycle-cam" class="icon-pill" title="Switch camera view">
           <span class="sym">◎</span>
           <span id="cam-label">Diorama</span>
@@ -139,6 +159,17 @@
           <span>Style &amp; Rules</span>
         </button>
       </div>
+
+      <!-- Popover: Aquarium Field Journal & Species Checklist -->
+      <aside id="journal-panel" class="paper-card journal-panel hidden">
+        <div class="card-head">
+          <span class="card-title">Field Journal</span>
+          <span id="journal-species-count" class="badge-soft">0 / 7 Species</span>
+        </div>
+        <div id="journal-species-grid" class="journal-species-grid"></div>
+        <div class="section-label" style="margin-top: 4px">Tank Chronicle</div>
+        <div id="journal-entries" class="journal-entries"></div>
+      </aside>
 
       <aside id="style-panel" class="paper-card style-panel hidden">
         <div class="section-label">Lighting Mood</div>
@@ -246,7 +277,14 @@
         <p id="cc-note" class="creature-note"></p>
         <div id="cc-activity" class="creature-activity"></div>
 
-        <div class="creature-bars">
+        <div id="cc-actions" class="cc-action-row hidden">
+          <button id="btn-spot-feed" class="mini-btn" title="Drop a treat right beside this creature">✦ Spot Feed</button>
+          <button id="btn-rename-creature" class="mini-btn" title="Give this creature a custom name">✎ Rename</button>
+          <button id="btn-move-placed" class="mini-btn" title="Reposition & rotate in 3D">✥ Move</button>
+          <button id="btn-remove-placed" class="mini-btn danger" title="Remove and reclaim Vitality">× Remove</button>
+        </div>
+
+        <div id="cc-bars" class="creature-bars">
           <div class="meter-row">
             <div class="meter-label"><span id="cc-bar1-label">Health</span><output id="cc-health-val">95%</output></div>
             <div class="meter-track"><div id="cc-health-bar" class="meter-fill health"></div></div>
@@ -286,6 +324,9 @@
         </button>
         <button id="btn-polish" class="dock-btn" title="Gently polish glass & trim stray algae">
           <span class="sym">✧</span><span>Polish</span>
+        </button>
+        <button id="btn-water-change" class="dock-btn" title="25% gentle fresh-water refresh (+Clarity, +O₂, dilutes blooms)">
+          <span class="sym">⟳</span><span>Refresh</span>
         </button>
         <div class="dock-sep"></div>
         <button id="btn-grow" class="dock-btn grow-trigger" title="Place plants, ornaments, and adopt fauna">

@@ -11,6 +11,7 @@ export interface WaterRig {
   setMood: (tint: string, deep: string, beam: string, caustic: string) => void;
   setSunStrength: (strength: number) => void;
   setAlgaeTint: (bloomFactor: number) => void;
+  setTanninTint: (tanninFactor: number) => void;
   causticUniforms: {
     uTime: { value: number };
     uCausticIntensity: { value: number };
@@ -338,6 +339,23 @@ export function createWaterSystem(): WaterRig {
   const baseDeep = new THREE.Color('#3d7982');
   const algaeTint = new THREE.Color('#7aa356');
   const algaeDeep = new THREE.Color('#476b33');
+  const tanninTint = new THREE.Color('#c89c5e');
+  const tanninDeep = new THREE.Color('#7a552c');
+  let curAlgaeFactor = 0;
+  let curTanninFactor = 0;
+
+  function applyWaterColors() {
+    surfaceUniforms.uTint.value
+      .copy(baseTint)
+      .lerp(tanninTint, curTanninFactor)
+      .lerp(algaeTint, curAlgaeFactor);
+    surfaceUniforms.uDeep.value
+      .copy(baseDeep)
+      .lerp(tanninDeep, curTanninFactor)
+      .lerp(algaeDeep, curAlgaeFactor);
+    volUniforms.uTint.value.copy(surfaceUniforms.uTint.value);
+    volUniforms.uDeep.value.copy(surfaceUniforms.uDeep.value);
+  }
 
   return {
     group,
@@ -362,19 +380,17 @@ export function createWaterSystem(): WaterRig {
     setMood(tint: string, deep: string, beam: string, caustic: string) {
       baseTint.set(tint);
       baseDeep.set(deep);
-      surfaceUniforms.uTint.value.copy(baseTint);
-      surfaceUniforms.uDeep.value.copy(baseDeep);
-      volUniforms.uTint.value.copy(baseTint);
-      volUniforms.uDeep.value.copy(baseDeep);
+      applyWaterColors();
       beamUniforms.uColor.value.set(beam);
       causticUniforms.uCausticColor.value.set(caustic);
     },
     setAlgaeTint(bloomFactor: number) {
-      const f = THREE.MathUtils.clamp(bloomFactor, 0, 0.72);
-      surfaceUniforms.uTint.value.copy(baseTint).lerp(algaeTint, f);
-      surfaceUniforms.uDeep.value.copy(baseDeep).lerp(algaeDeep, f);
-      volUniforms.uTint.value.copy(baseTint).lerp(algaeTint, f);
-      volUniforms.uDeep.value.copy(baseDeep).lerp(algaeDeep, f);
+      curAlgaeFactor = THREE.MathUtils.clamp(bloomFactor, 0, 0.72);
+      applyWaterColors();
+    },
+    setTanninTint(tanninFactor: number) {
+      curTanninFactor = THREE.MathUtils.clamp(tanninFactor, 0, 0.34);
+      applyWaterColors();
     },
     setSunStrength(strength: number) {
       causticUniforms.uCausticIntensity.value = strength;

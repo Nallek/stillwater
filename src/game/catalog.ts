@@ -9,7 +9,7 @@ export type DecorItemId =
   | 'almondLeaf'
   | 'amphora'
   | 'quartzPebbles';
-export type FaunaItemId = 'rasbora' | 'shrimp' | 'snail' | 'blueShrimp' | 'danio';
+export type FaunaItemId = 'rasbora' | 'shrimp' | 'snail' | 'blueShrimp' | 'danio' | 'corydoras' | 'gourami';
 export type PlaceableItemId = PlantItemId | DecorItemId;
 export type CatalogItemId = PlaceableItemId | FaunaItemId;
 
@@ -35,6 +35,7 @@ export interface CatalogItem {
     minPlants?: number;
     minMoss?: number;
     minTotalPlaced?: number;
+    minTankTier?: number;
   };
 }
 
@@ -285,6 +286,30 @@ export const CATALOG: CatalogItem[] = [
     accentColor: '#c98bb0',
     unlockHint: 'Reach 72% Harmony & place 3 plants',
     requires: { minHarmony: 72, minPlants: 3 },
+  },
+  {
+    id: 'corydoras',
+    category: 'fauna',
+    name: 'Pygmy Corydoras',
+    tagline: 'Corydoras pygmaeus · Whiskered sand sifter',
+    effectText: '+Clarity · Sifts sandbed · Loves stones & shoals',
+    cost: 34,
+    maxCount: 8,
+    accentColor: '#9aa49e',
+    unlockHint: 'Reach 66% Clarity & place 2 items',
+    requires: { minClarity: 66, minTotalPlaced: 2 },
+  },
+  {
+    id: 'gourami',
+    category: 'fauna',
+    name: 'Honey Gourami',
+    tagline: 'Trichogaster chuna · Golden labyrinth centerpiece',
+    effectText: '++Vitality · Peaceful ambassador · Loves Frogbit',
+    cost: 68,
+    maxCount: 4,
+    accentColor: '#eba134',
+    unlockHint: 'Upgrade to 30L Vessel, 76% Harmony & 3 plants',
+    requires: { minTankTier: 2, minHarmony: 76, minPlants: 3 },
   },
 ];
 

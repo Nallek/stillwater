@@ -41,6 +41,7 @@ export interface AquascapeRig {
   plantPearlPoints: THREE.Vector3[];
   stonePerches: THREE.Vector3[];
   plantPickables: THREE.Object3D[];
+  placedPickables: THREE.Object3D[];
   placedBoxes: PlacedBoxRecord[];
   colliders: TankColliders;
   habitat: TankHabitatSummary;
@@ -151,6 +152,7 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     plantPearlPoints: [],
     stonePerches: [],
     plantPickables: [],
+    placedPickables: [],
     placedBoxes: [],
     colliders,
     habitat: {

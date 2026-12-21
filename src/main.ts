@@ -1,6 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { createSoundscape } from './audio/soundscape';
 import { CatalogItem, FaunaItemId, PlaceableItemId, getCatalogItem } from './game/catalog';
 import { EcosystemState, PlacedItemRecord, createEcosystemEngine } from './game/ecosystem';
 import { PlantSpeciesId, buildPlantSnapshot } from './game/plants';
@@ -88,6 +89,7 @@ fillLight.position.set(-4.5, 2.8, 3.2);
 scene.add(fillLight);
 
 // World & Ecosystem
+const soundscape = createSoundscape();
 const eco = createEcosystemEngine();
 
 const envRig = createEnvironment();
@@ -113,6 +115,8 @@ let currentMood: MoodId = 'afternoon';
 let currentWindowScene: WindowSceneId = 'garden';
 let selectedCreatureId: string | null = null;
 let selectedPlantId: PlantSpeciesId | null = null;
+let selectedPlacedIndex: number | null = null;
+let selectedDecorItem: CatalogItem | null = null;
 let followSelected = false;
 const followPos = new THREE.Vector3();
 
@@ -122,15 +126,21 @@ let clearCardIfSelected: (id: string) => void = () => {};
 
 const creaturesRig = createCreatures(aquascapeRig, waterRig, {
   onBirth(evt) {
-    eco.onCreatureBirth(evt.speciesId);
-    notifyToast(`✿ ${evt.parentName} welcomed ${evt.babyName} (${evt.speciesName}, Gen ${evt.generation})!`);
+    const msg = `${evt.parentName} welcomed ${evt.babyName} (${evt.speciesName}, Gen ${evt.generation})`;
+    eco.onCreatureBirth(evt.speciesId, msg);
+    soundscape.playChime();
+    notifyToast(`✿ ${msg}!`);
     saveGameNow();
   },
   onPassed(evt) {
-    eco.onCreaturePassed(evt.speciesId, evt.reason);
+    const msg =
+      evt.reason === 'age'
+        ? `${evt.name} passed peacefully of old age (Gen ${evt.generation}, ${evt.ageDays}d)`
+        : `${evt.name} passed from poor tank health`;
+    eco.onCreaturePassed(evt.speciesId, evt.reason, msg);
     clearCardIfSelected(evt.id);
     if (evt.reason === 'age') {
-      notifyToast(`${evt.name} passed peacefully of old age (Gen ${evt.generation}, ${evt.ageDays}d)`);
+      notifyToast(msg);
     } else {
       notifyToast(`${evt.name} passed from poor tank health — check your Water Test Strip`);
     }
@@ -150,6 +160,7 @@ const inkPipeline = createInkPipeline(renderer, window.innerWidth, window.innerH
 interface ActivePlacement {
   item: CatalogItem;
   isFreeStarter: boolean;
+  movingOriginal?: { record: PlacedItemRecord; index: number };
   ghost: THREE.Group;
   x: number;
   z: number;
@@ -235,7 +246,11 @@ function syncGhostTransform() {
   }
 }
 
-function beginPlacement(item: CatalogItem, isFreeStarter: boolean) {
+function beginPlacement(
+  item: CatalogItem,
+  isFreeStarter: boolean,
+  movingOriginal?: { record: PlacedItemRecord; index: number }
+) {
   cancelPlacement(true);
   const ghost = decorRig.createGhostPreview(item.id as PlaceableItemId);
   scene.add(ghost);
@@ -245,34 +260,42 @@ function beginPlacement(item: CatalogItem, isFreeStarter: boolean) {
   activePlacement = {
     item,
     isFreeStarter,
+    movingOriginal,
     ghost,
-    x: 0,
-    z: 0,
-    rotY: 0,
+    x: movingOriginal ? movingOriginal.record.x : 0,
+    z: movingOriginal ? movingOriginal.record.z : 0,
+    rotY: movingOriginal ? movingOriginal.record.rotY : 0,
     footprint,
     surfaceOnly,
     valid: true,
   };
   syncGhostTransform();
   controls.enableZoom = false; // Scroll wheel rotates the placement ghost while placing!
-  hud.setPlacementMode(true, item.name);
+  hud.setPlacementMode(true, movingOriginal ? `Moving ${item.name}` : item.name);
   hud.showToast(`Move over the tank to position · Q/E or Scroll to rotate · Click to place`);
 }
 
 function cancelPlacement(silent = false) {
   if (!activePlacement) return;
   scene.remove(activePlacement.ghost);
-  if (!activePlacement.isFreeStarter) {
+  if (activePlacement.movingOriginal) {
+    // Restore moved item to its previous spot cleanly
+    const { record, index } = activePlacement.movingOriginal;
+    eco.state.placedItems.splice(index, 0, record);
+    eco.state.counts[record.id] += 1;
+    decorRig.clearAndRebuild(eco.state.placedItems);
+  } else if (!activePlacement.isFreeStarter) {
     eco.refundPlacement(activePlacement.item);
   }
   const wasStarter = activePlacement.isFreeStarter;
+  const wasMoving = Boolean(activePlacement.movingOriginal);
   activePlacement = null;
   controls.enableZoom = true;
   hud.setPlacementMode(false);
   if (wasStarter && !eco.state.hasStarted) {
     hud.setStarterVisible(true);
   } else if (!silent) {
-    hud.showToast('Placement cancelled');
+    hud.showToast(wasMoving ? 'Move cancelled — restored to previous spot' : 'Placement cancelled');
   }
   hud.refreshEcosystem(eco);
 }
@@ -284,23 +307,28 @@ function confirmPlacement() {
     hud.showToast('Too close to another plant or ornament — move slightly to clear space');
     return;
   }
-  const { item, isFreeStarter, x, z, rotY } = activePlacement;
+  const { item, isFreeStarter, movingOriginal, x, z, rotY } = activePlacement;
   scene.remove(activePlacement.ghost);
   activePlacement = null;
   controls.enableZoom = true;
 
-  const pos = decorRig.placeItemAt(item.id as PlaceableItemId, x, z, rotY, true);
+  const newIndex = eco.state.placedItems.length;
+  const pos = decorRig.placeItemAt(item.id as PlaceableItemId, x, z, rotY, true, newIndex);
   const record: PlacedItemRecord = { id: item.id as PlaceableItemId, x, z, rotY };
 
   if (isFreeStarter) {
     eco.markStarterPlaced(record);
     hud.setStarterVisible(false);
     hud.showToast(`Placed ${item.name}! Biofilm & Vitality are beginning to grow.`);
+  } else if (movingOriginal) {
+    eco.recordPlacedItem(record);
+    hud.showToast(`Moved ${item.name}!`);
   } else {
     eco.recordPlacedItem(record);
     hud.showToast(`Placed ${item.name}!`);
   }
 
+  soundscape.playPlace();
   if (pos) {
     creaturesRig.spawnBubbleBurst(pos.x, Math.min(1.75, pos.y + 0.25), pos.z, 7);
     waterRig.triggerRipple(pos.x, pos.z, 0.8);
@@ -381,10 +409,12 @@ function tryLoadSavedGame(): boolean {
         }
 
         const cleanRec: PlacedItemRecord = { id: rec.id, x: chosen.x, z: chosen.z, rotY: rec.rotY };
-        decorRig.placeItemAt(cleanRec.id, cleanRec.x, cleanRec.z, cleanRec.rotY, false);
+        const idx = eco.state.placedItems.length;
+        decorRig.placeItemAt(cleanRec.id, cleanRec.x, cleanRec.z, cleanRec.rotY, false, idx);
         eco.recordPlacedItem(cleanRec);
       }
     }
+    tankRig.setTier(eco.state.tankTier);
     if (Array.isArray(parsed.creatures)) {
       for (const cr of parsed.creatures) {
         creaturesRig.addCreature(cr.speciesId, cr);
@@ -472,6 +502,7 @@ const hud = createHud(eco, {
   onFeed() {
     creaturesRig.dropFood((Math.random() - 0.5) * 0.65, (Math.random() - 0.5) * 0.65, 5);
     eco.onActiveFeed();
+    soundscape.playFeed();
   },
   onRipple() {
     const rx = (Math.random() - 0.5) * 0.9;
@@ -480,18 +511,46 @@ const hud = createHud(eco, {
     creaturesRig.spawnBubbleBurst(rx, 1.55, rz, 6);
     creaturesRig.notifyWaterAeration();
     eco.onActiveRipple();
+    soundscape.playRipple();
   },
   onPolish() {
     const res = eco.onActivePolish();
+    tankRig.triggerPolishShimmer();
     waterRig.triggerRipple(0, 0.35, 0.7);
     creaturesRig.spawnBubbleBurst(0, 1.25, 0.4, 8);
+    soundscape.playPolish();
     hud.showToast(`Polished the glass · Clarity boosted (+✦${res.vitalityGain})`);
+  },
+  onWaterChange() {
+    const res = eco.onActiveWaterChange();
+    waterRig.triggerRipple(-0.35, -0.2, 1.05);
+    waterRig.triggerRipple(0.32, 0.25, 0.95);
+    waterRig.triggerRipple(0.0, 0.0, 1.1);
+    creaturesRig.spawnBubbleBurst(-0.2, 1.45, -0.1, 7);
+    creaturesRig.spawnBubbleBurst(0.25, 1.4, 0.15, 7);
+    creaturesRig.notifyWaterAeration();
+    soundscape.playWaterChange();
+    hud.showToast(`25% Fresh Water Refresh · Clarity & O₂ restored (+✦${res.vitalityGain})`);
+  },
+  onToggleSound() {
+    const on = soundscape.toggle();
+    hud.showToast(on ? 'Cozy water & chime sounds on' : 'Sound muted');
+    return on;
   },
   onSelectCatalogItem(item) {
     if (item.category === 'fauna') {
+      const wasFirstOfSpecies = eco.state.counts[item.id] === 0;
       if (!eco.purchaseFauna(item)) return;
       const welcomed = creaturesRig.addCreature(item.id as FaunaItemId);
+      if (wasFirstOfSpecies) {
+        eco.addJournalEntry('species', `Welcomed your first ${item.name} (${welcomed.name})!`);
+        soundscape.playChime();
+      } else {
+        soundscape.playRipple();
+      }
       selectedPlantId = null;
+      selectedPlacedIndex = null;
+      selectedDecorItem = null;
       selectedCreatureId = welcomed.id;
       followSelected = false;
       creaturesRig.setSelectedCreature(welcomed.id);
@@ -517,10 +576,14 @@ const hud = createHud(eco, {
     cancelPlacement();
   },
   onUpgradeVessel() {
-    if (!eco.upgradeTank()) return;
-    waterRig.triggerRipple(0, 0, 1.2);
-    creaturesRig.spawnBubbleBurst(0, 1.1, 0, 12);
-    hud.showToast('Expanded to the 30L Studio Vessel · Higher bioload & happy swimmers!');
+    const next = eco.getNextUpgradeInfo();
+    if (!next || !eco.upgradeTank()) return;
+    tankRig.setTier(eco.state.tankTier);
+    waterRig.triggerRipple(0, 0, 1.3);
+    creaturesRig.spawnBubbleBurst(0, 1.1, 0, 14);
+    soundscape.playChime();
+    renderer.shadowMap.needsUpdate = true;
+    hud.showToast(`Expanded to the ${next.name}! ${next.bonusText}`);
     hud.refreshEcosystem(eco);
     saveGameNow();
   },
@@ -586,9 +649,70 @@ const hud = createHud(eco, {
     if (followSelected) cameraLerpActive = false;
     return followSelected;
   },
+  onRenameCreature(newName) {
+    if (!selectedCreatureId) return;
+    if (creaturesRig.renameCreature(selectedCreatureId, newName)) {
+      hud.renderCreatureCard(creaturesRig.getCreatureSnapshot(selectedCreatureId, eco.state), followSelected);
+      hud.showToast(`Renamed to ${newName}`);
+      saveGameNow();
+    }
+  },
+  onSpotFeedCreature() {
+    if (!selectedCreatureId) return;
+    if (creaturesRig.feedNearCreature(selectedCreatureId)) {
+      eco.onActiveFeed();
+      soundscape.playFeed();
+      hud.showToast('Dropped a tasty treat right beside them!');
+    }
+  },
+  onMovePlacedItem(placedIndex) {
+    const rec = eco.state.placedItems[placedIndex];
+    if (!rec) return;
+    const item = getCatalogItem(rec.id);
+    if (!item) return;
+
+    // Close card & lift the piece out cleanly so its old box does not block placement
+    selectedPlantId = null;
+    selectedPlacedIndex = null;
+    selectedDecorItem = null;
+    hud.renderCreatureCard(null, false);
+
+    const removed = eco.removePlacedItemAt(placedIndex, 0);
+    if (!removed) return;
+    decorRig.clearAndRebuild(eco.state.placedItems);
+    beginPlacement(item, false, { record: removed, index: placedIndex });
+  },
+  onRemovePlacedItem(placedIndex) {
+    if (eco.state.placedItems.length <= 1) {
+      hud.showToast('Keep at least one piece in your tank — use Move to reposition it!');
+      return;
+    }
+    const rec = eco.state.placedItems[placedIndex];
+    if (!rec) return;
+    const item = getCatalogItem(rec.id);
+    const refund = item ? Math.round(item.cost * 0.8) : 0;
+
+    eco.removePlacedItemAt(placedIndex, refund);
+    decorRig.clearAndRebuild(eco.state.placedItems);
+    selectedPlantId = null;
+    selectedPlacedIndex = null;
+    selectedDecorItem = null;
+    hud.renderCreatureCard(null, false);
+    soundscape.playRemove();
+    renderer.shadowMap.needsUpdate = true;
+    hud.showToast(
+      refund > 0
+        ? `Removed ${item?.name ?? 'item'} (+✦${refund} Vitality reclaimed)`
+        : `Removed ${item?.name ?? 'item'}`
+    );
+    hud.refreshEcosystem(eco);
+    saveGameNow();
+  },
   onCloseCreatureCard() {
     selectedCreatureId = null;
     selectedPlantId = null;
+    selectedPlacedIndex = null;
+    selectedDecorItem = null;
     followSelected = false;
     creaturesRig.setSelectedCreature(null);
     hud.renderCreatureCard(null, false);
@@ -680,6 +804,8 @@ canvas.addEventListener('pointerup', (e) => {
     const cid = creatureHits[0].object.userData.creatureId as string | undefined;
     if (cid) {
       selectedPlantId = null;
+      selectedPlacedIndex = null;
+      selectedDecorItem = null;
       selectedCreatureId = cid;
       followSelected = false;
       creaturesRig.setSelectedCreature(cid);
@@ -688,16 +814,48 @@ canvas.addEventListener('pointerup', (e) => {
     }
   }
 
-  // 2. Check aquatic plants for Botanical Field Cards
+  // 2. Check aquatic plants for Botanical Field Cards (with Move / Remove)
   const plantHits = raycaster.intersectObjects(aquascapeRig.plantPickables, false);
   if (plantHits.length > 0) {
     const pid = plantHits[0].object.userData.plantId as PlantSpeciesId | undefined;
+    const pIdx = plantHits[0].object.userData.placedIndex as number | undefined;
     if (pid) {
+      const catId: PlaceableItemId = pid === 'moss' ? 'mossCushion' : pid;
+      const item = getCatalogItem(catId);
+      const refund = item ? Math.round(item.cost * 0.8) : 0;
       selectedCreatureId = null;
+      selectedDecorItem = null;
       selectedPlantId = pid;
+      selectedPlacedIndex = pIdx ?? null;
       followSelected = false;
       creaturesRig.setSelectedCreature(null);
-      hud.renderPlantCard(buildPlantSnapshot(pid, eco.state, currentMood));
+      hud.renderPlantCard(buildPlantSnapshot(pid, eco.state, currentMood), selectedPlacedIndex, refund);
+      return;
+    }
+  }
+
+  // 2a. Check ALL placed ornaments & plants via bounding hitboxes for Move / Remove / Inspect!
+  const placedHits = raycaster.intersectObjects(aquascapeRig.placedPickables, false);
+  if (placedHits.length > 0) {
+    const placedId = placedHits[0].object.userData.placedItemId as PlaceableItemId | undefined;
+    const pIdx = placedHits[0].object.userData.placedIndex as number | undefined;
+    if (placedId) {
+      const item = getCatalogItem(placedId);
+      const refund = item ? Math.round(item.cost * 0.8) : 0;
+      selectedCreatureId = null;
+      followSelected = false;
+      creaturesRig.setSelectedCreature(null);
+      selectedPlacedIndex = pIdx ?? null;
+      const hitPlantId = placedHits[0].object.userData.plantId as PlantSpeciesId | undefined;
+      if (hitPlantId) {
+        selectedDecorItem = null;
+        selectedPlantId = hitPlantId;
+        hud.renderPlantCard(buildPlantSnapshot(hitPlantId, eco.state, currentMood), selectedPlacedIndex, refund);
+      } else if (item) {
+        selectedPlantId = null;
+        selectedDecorItem = item;
+        hud.renderDecorCard(item, selectedPlacedIndex, refund);
+      }
       return;
     }
   }
@@ -718,13 +876,16 @@ canvas.addEventListener('pointerup', (e) => {
     creaturesRig.spawnBubbleBurst(pt.x, pt.y - 0.14, pt.z, 4);
     creaturesRig.notifyWaterAeration();
     eco.onActiveRipple();
+    soundscape.playRipple();
     return;
   }
 
   // 4. Clicking empty desk dismisses any open Field Card
-  if (selectedCreatureId || selectedPlantId) {
+  if (selectedCreatureId || selectedPlantId || selectedDecorItem) {
     selectedCreatureId = null;
     selectedPlantId = null;
+    selectedPlacedIndex = null;
+    selectedDecorItem = null;
     followSelected = false;
     creaturesRig.setSelectedCreature(null);
     hud.renderCreatureCard(null, false);
@@ -742,6 +903,7 @@ canvas.addEventListener('dblclick', (e) => {
     creaturesRig.dropFood(0.05, 0.05, 5);
   }
   eco.onActiveFeed();
+  soundscape.playFeed();
 });
 
 window.addEventListener('keydown', (e) => {
@@ -758,9 +920,11 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
-  if (k === 'escape' && (selectedCreatureId || selectedPlantId)) {
+  if (k === 'escape' && (selectedCreatureId || selectedPlantId || selectedDecorItem)) {
     selectedCreatureId = null;
     selectedPlantId = null;
+    selectedPlacedIndex = null;
+    selectedDecorItem = null;
     followSelected = false;
     creaturesRig.setSelectedCreature(null);
     hud.renderCreatureCard(null, false);
@@ -785,6 +949,8 @@ window.addEventListener('resize', () => {
 // Initialize Mood & Load Save or Fresh Empty Tank!
 applyMood('afternoon');
 const loaded = tryLoadSavedGame();
+tankRig.setTier(eco.state.tankTier);
+hud.setSoundEnabled(soundscape.isEnabled());
 hud.setStarterVisible(!loaded);
 hud.refreshEcosystem(eco);
 
@@ -847,9 +1013,12 @@ function animate() {
   envRig.deskCausticUniforms.uTime.value = elapsed;
   envRig.update(elapsed);
   outsideWorld.update(elapsed, dt);
-  // Subtle green algae tint when an algae bloom builds past 46%
+  // Subtle green algae tint & warm golden-amber botanical tea tannin tint from Almond Leaves
   waterRig.setAlgaeTint(Math.max(0, (eco.state.algae - 46) / 50));
+  waterRig.setTanninTint(Math.min(0.34, eco.state.counts.almondLeaf * 0.085));
   waterRig.update(elapsed, dt);
+  tankRig.setBiofilmHaze(Math.max(0, (eco.state.algae - 38) / 48));
+  tankRig.update(dt);
   aquascapeRig.update(elapsed);
   decorRig.update(elapsed, eco.state.plantHealth);
   creaturesRig.update(elapsed, dt, eco.state);
@@ -870,7 +1039,10 @@ function animate() {
         followSelected
       );
     } else if (selectedPlantId) {
-      hud.renderPlantCard(buildPlantSnapshot(selectedPlantId, eco.state, currentMood));
+      const catId: PlaceableItemId = selectedPlantId === 'moss' ? 'mossCushion' : selectedPlantId;
+      const item = getCatalogItem(catId);
+      const refund = item ? Math.round(item.cost * 0.8) : 0;
+      hud.renderPlantCard(buildPlantSnapshot(selectedPlantId, eco.state, currentMood), selectedPlacedIndex, refund);
     }
   }
 
