@@ -3,6 +3,7 @@ import { DecorItemId, PlaceableItemId, PlantItemId } from '../game/catalog';
 import { PlacedItemRecord } from '../game/ecosystem';
 import { AquascapeRig } from './aquascape';
 import { INNER_HALF_D, INNER_HALF_W, WATER_Y, sandHeightAt } from './constants';
+import { disposeSubtreeGeometries, mergeGroupByMaterial } from './mergeUtils';
 import { createDriftwoodTexture, createMossTexture, createStoneTexture } from './textures';
 import { WaterRig, enhanceUnderwaterMaterial, waterWaveOffset } from './water';
 
@@ -1237,6 +1238,10 @@ function createMossPuffGeo(radius: number, seed: number): THREE.BufferGeometry {
  */
 export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): DecorRig {
   const group = new THREE.Group();
+  // Cross-tank static & GPU-swaying aquascape batch container (collapses 50+ placed items into ~16 draw calls!)
+  const settledGroup = new THREE.Group();
+  group.add(settledGroup);
+  let batchDirty = false;
   const sways: DynamicSway[] = [];
   const floats: DynamicFloat[] = [];
   const popIns: PopInAnim[] = [];
@@ -1280,14 +1285,14 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   });
   enhanceUnderwaterMaterial(mossBrightMat, waterRig.causticUniforms, 0.98);
 
-  // Veined aquatic plant materials
+  // Veined aquatic plant materials (with lightweight GPU vertex-shader current sway!)
   const vallisMat = new THREE.MeshStandardMaterial({
     map: vallisTex,
     color: '#ffffff',
     roughness: 0.52,
     side: THREE.DoubleSide,
   });
-  enhanceUnderwaterMaterial(vallisMat, waterRig.causticUniforms, 0.58);
+  enhanceUnderwaterMaterial(vallisMat, waterRig.causticUniforms, 0.58, 0.036);
 
   const vallisYoungMat = new THREE.MeshStandardMaterial({
     map: vallisYoungTex,
@@ -1295,7 +1300,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     roughness: 0.48,
     side: THREE.DoubleSide,
   });
-  enhanceUnderwaterMaterial(vallisYoungMat, waterRig.causticUniforms, 0.65);
+  enhanceUnderwaterMaterial(vallisYoungMat, waterRig.causticUniforms, 0.65, 0.032);
 
   const crownMat = new THREE.MeshStandardMaterial({
     color: '#889a5c',
@@ -1309,7 +1314,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     roughness: 0.56,
     side: THREE.DoubleSide,
   });
-  enhanceUnderwaterMaterial(fernMat, waterRig.causticUniforms, 0.52);
+  enhanceUnderwaterMaterial(fernMat, waterRig.causticUniforms, 0.52, 0.026);
 
   const fernYoungMat = new THREE.MeshStandardMaterial({
     map: fernYoungTex,
@@ -1317,7 +1322,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     roughness: 0.5,
     side: THREE.DoubleSide,
   });
-  enhanceUnderwaterMaterial(fernYoungMat, waterRig.causticUniforms, 0.6);
+  enhanceUnderwaterMaterial(fernYoungMat, waterRig.causticUniforms, 0.6, 0.024);
 
   const rhizomeMat = new THREE.MeshStandardMaterial({
     color: '#4f412b',
@@ -1326,16 +1331,11 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   enhanceUnderwaterMaterial(rhizomeMat, waterRig.causticUniforms, 0.35);
 
   const ludwigiaStemMat = new THREE.MeshStandardMaterial({
-    color: '#915543',
-    roughness: 0.58,
+    color: '#955644',
+    roughness: 0.56,
   });
-  enhanceUnderwaterMaterial(ludwigiaStemMat, waterRig.causticUniforms, 0.5);
-
-  const ludwigiaNodeMat = new THREE.MeshStandardMaterial({
-    color: '#a65c4a',
-    roughness: 0.54,
-  });
-  enhanceUnderwaterMaterial(ludwigiaNodeMat, waterRig.causticUniforms, 0.55);
+  enhanceUnderwaterMaterial(ludwigiaStemMat, waterRig.causticUniforms, 0.52, 0.028);
+  const ludwigiaNodeMat = ludwigiaStemMat;
 
   const ludwigiaLowerMat = new THREE.MeshStandardMaterial({
     map: ludwigiaLowerTex,
@@ -1343,7 +1343,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     roughness: 0.46,
     side: THREE.DoubleSide,
   });
-  enhanceUnderwaterMaterial(ludwigiaLowerMat, waterRig.causticUniforms, 0.55);
+  enhanceUnderwaterMaterial(ludwigiaLowerMat, waterRig.causticUniforms, 0.55, 0.028);
 
   const ludwigiaMidMat = new THREE.MeshStandardMaterial({
     map: ludwigiaMidTex,
@@ -1351,7 +1351,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     roughness: 0.42,
     side: THREE.DoubleSide,
   });
-  enhanceUnderwaterMaterial(ludwigiaMidMat, waterRig.causticUniforms, 0.65);
+  enhanceUnderwaterMaterial(ludwigiaMidMat, waterRig.causticUniforms, 0.65, 0.028);
 
   const ludwigiaCrownMat = new THREE.MeshStandardMaterial({
     map: ludwigiaCrownTex,
@@ -1359,7 +1359,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     roughness: 0.36,
     side: THREE.DoubleSide,
   });
-  enhanceUnderwaterMaterial(ludwigiaCrownMat, waterRig.causticUniforms, 0.78);
+  enhanceUnderwaterMaterial(ludwigiaCrownMat, waterRig.causticUniforms, 0.78, 0.028);
 
   const frogbitPadMat = new THREE.MeshStandardMaterial({
     map: frogbitPadTex,
@@ -1380,12 +1380,6 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     roughness: 0.85,
     transparent: true,
     opacity: 0.72,
-  });
-
-  const frogbitHairMat = new THREE.MeshBasicMaterial({
-    color: '#ece5cd',
-    transparent: true,
-    opacity: 0.48,
   });
 
   // Upgraded decoration materials
@@ -1578,12 +1572,27 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     metalness: 0.04,
     side: THREE.DoubleSide,
   });
-  enhanceUnderwaterMaterial(anubiasMat, waterRig.causticUniforms, 0.58);
+  enhanceUnderwaterMaterial(anubiasMat, waterRig.causticUniforms, 0.58, 0.018);
+
+  function addSettledPiece(obj: THREE.Object3D, animate: boolean) {
+    settledGroup.add(obj);
+    batchDirty = true;
+    registerPopIn(obj, 1, animate, false);
+  }
+
+  function flushStaticBatch() {
+    if (!batchDirty || popIns.length > 0) return;
+    batchDirty = false;
+    mergeGroupByMaterial(settledGroup, { disposeSources: true });
+  }
 
   // Shared reusable thick terracotta & amphora geometries
   const thickTerracottaGeo = createThickTerracottaTunnelGeo(0.172, 0.032, 0.34);
+  thickTerracottaGeo.userData.shared = true;
   const thickAmphoraGeo = createThickAmphoraGeo();
+  thickAmphoraGeo.userData.shared = true;
   const tinySprigGeo = createOvateLeafGeo(0.026, 0.011, 0.004, 0.002);
+  tinySprigGeo.userData.shared = true;
 
   let placementSerial = 0;
   let currentPlacedIndex = 0;
@@ -1712,9 +1721,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         container.add(sprig);
       }
 
-      group.add(container);
+      mergeGroupByMaterial(container, { disposeSources: true });
+      addSettledPiece(container, animatePopIn);
       recordPlacedBox('mossCushion', container, false, 0.015);
-      registerPopIn(container, 1, animatePopIn, true);
       aquascape.colliders.spheres.push({
         center: new THREE.Vector3(x, sy + 0.015, z),
         radius: 0.125,
@@ -1760,6 +1769,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       cluster.add(babyCrown);
 
       // 6 outer mature + 2 inner young blades oriented strictly RADIALLY OUTWARD so zero blades ever cross!
+      const bladesGroup = new THREE.Group();
       const outerCount = 6;
       for (let i = 0; i < outerCount; i++) {
         const a = (i / outerCount) * Math.PI * 2 + index * 0.55;
@@ -1773,18 +1783,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
         const blade = new THREE.Mesh(createVallisneriaBladeGeo(h, w, curve, twist), vallisMat);
         blade.position.set(dx * rad, 0.012, dz * rad);
-        // Point local +Z (arch direction) strictly radially outward (dx, dz)!
         blade.rotation.y = Math.atan2(dx, dz);
         blade.castShadow = true;
-        cluster.add(blade);
-        sways.push({
-          obj: blade,
-          baseX: 0,
-          baseZ: 0,
-          amp: 0.036,
-          speed: 1.02 + (i % 3) * 0.1,
-          phase: x * 3 + i * 0.65,
-        });
+        bladesGroup.add(blade);
       }
 
       for (let i = 0; i < 2; i++) {
@@ -1796,16 +1797,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         const blade = new THREE.Mesh(createVallisneriaBladeGeo(h, 0.052, 0.055, i === 0 ? 0.18 : -0.18), vallisYoungMat);
         blade.position.set(dx * rad, 0.018, dz * rad);
         blade.rotation.y = Math.atan2(dx, dz);
-        blade.castShadow = true;
-        cluster.add(blade);
-        sways.push({
-          obj: blade,
-          baseX: 0,
-          baseZ: 0,
-          amp: 0.028,
-          speed: 1.15 + i * 0.12,
-          phase: x * 3 + 4.2 + i,
-        });
+        bladesGroup.add(blade);
       }
 
       // 2 delicate daughter-shoot blades fanning outward AWAY from parent crown
@@ -1819,21 +1811,13 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         );
         subBlade.position.set(sx + odx * 0.014, 0.012, sz + odz * 0.014);
         subBlade.rotation.y = Math.atan2(odx, odz);
-        subBlade.castShadow = true;
-        cluster.add(subBlade);
-        sways.push({
-          obj: subBlade,
-          baseX: 0,
-          baseZ: 0,
-          amp: 0.032,
-          speed: 1.2 + b * 0.12,
-          phase: z * 3 + b * 1.4,
-        });
+        bladesGroup.add(subBlade);
       }
 
-      group.add(cluster);
+      cluster.add(bladesGroup);
+      mergeGroupByMaterial(cluster, { disposeSources: true });
+      addSettledPiece(cluster, animatePopIn);
       recordPlacedBox('vallisneria', cluster, false, 0.025);
-      registerPopIn(cluster, 1, animatePopIn, true);
       aquascape.colliders.plantCapsules.push({
         a: new THREE.Vector3(x, sy + 0.05, z),
         b: new THREE.Vector3(x, Math.min(WATER_Y - 0.14, sy + maxH * 0.85), z),
@@ -1893,6 +1877,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         { t: 0.52, ang: -Math.PI * 0.06, pitch: 0.12, h: 0.42, w: 0.088, curve: 0.08, young: true },
       ];
 
+      const frondsGroup = new THREE.Group();
       frondSpecs.forEach((fs, f) => {
         const anchor = rhizomeCurve.getPointAt(fs.t);
         const dx = Math.cos(fs.ang);
@@ -1921,25 +1906,17 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
             const lt = 0.42 + (side > 0 ? 0.07 : 0);
             lobe.position.set(side * fs.w * 0.28, fh * lt, Math.pow(lt, 1.65) * fs.curve);
             lobe.rotation.set(0.04, 0, -side * 0.48);
-            lobe.castShadow = true;
             pivot.add(lobe);
           }
         }
 
-        fern.add(pivot);
-        sways.push({
-          obj: pivot,
-          baseX: fs.pitch,
-          baseZ: 0,
-          amp: 0.028,
-          speed: 0.9 + f * 0.08,
-          phase: z * 3 + f * 1.1,
-        });
+        frondsGroup.add(pivot);
       });
 
-      group.add(fern);
+      fern.add(frondsGroup);
+      mergeGroupByMaterial(fern, { disposeSources: true });
+      addSettledPiece(fern, animatePopIn);
       recordPlacedBox('javaFern', fern, false, 0.025);
-      registerPopIn(fern, 1, animatePopIn, true);
       aquascape.colliders.plantCapsules.push({
         a: new THREE.Vector3(x, sy + 0.04, z),
         b: new THREE.Vector3(x, Math.min(WATER_Y - 0.16, sy + 0.62), z),
@@ -1978,7 +1955,8 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         { ang: 5.24, tier: 1, sh: 0.178, so: 0.055, sc: 0.78 },
       ];
 
-      leafSpecs.forEach((ls, l) => {
+      const leavesGroup = new THREE.Group();
+      leafSpecs.forEach((ls) => {
         const dx = Math.cos(ls.ang);
         const dz = Math.sin(ls.ang);
         const pivot = new THREE.Group();
@@ -1999,13 +1977,13 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         lf.castShadow = true;
         pivot.add(lf);
 
-        tuft.add(pivot);
-        sways.push({ obj: pivot, baseX: 0, baseZ: 0, amp: 0.018, speed: 0.85 + l * 0.08, phase: x * 4 + l });
+        leavesGroup.add(pivot);
       });
-
-      group.add(tuft);
+      tuft.add(leavesGroup);
+      mergeGroupByMaterial(tuft, { disposeSources: true });
+      leafGeo.dispose();
+      addSettledPiece(tuft, animatePopIn);
       recordPlacedBox('anubias', tuft, false, 0.02);
-      registerPopIn(tuft, 1, animatePopIn, true);
       aquascape.colliders.plantCapsules.push({
         a: new THREE.Vector3(x, sy + 0.04, z),
         b: new THREE.Vector3(x, sy + 0.24, z),
@@ -2107,19 +2085,12 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         }
 
         stemGroup.add(stem);
-        sways.push({
-          obj: stem,
-          baseX: 0,
-          baseZ: 0,
-          amp: 0.032,
-          speed: 0.96 + s * 0.11,
-          phase: x * 4 + s * 1.15,
-        });
       });
 
-      group.add(stemGroup);
+      // Collapse all ~102 Ludwigia leaves, buds, nodes & stalks into 4 GPU-swaying meshes & fold into tank batch!
+      mergeGroupByMaterial(stemGroup, { disposeSources: true });
+      addSettledPiece(stemGroup, animatePopIn);
       recordPlacedBox('ludwigia', stemGroup, false, 0.025);
-      registerPopIn(stemGroup, 1, animatePopIn, true);
       aquascape.colliders.plantCapsules.push({
         a: new THREE.Vector3(x, sy + 0.05, z),
         b: new THREE.Vector3(x, Math.min(WATER_Y - 0.16, sy + maxH * 0.85), z),
@@ -2225,7 +2196,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
             hairGeo.translate(0, -hLen * 0.5, 0);
 
             for (const side of [-1, 1]) {
-              const hair = new THREE.Mesh(hairGeo, frogbitHairMat);
+              const hair = new THREE.Mesh(hairGeo, frogbitRootMat);
               hair.position.copy(hp);
               hair.rotation.set(
                 (h % 2 === 0 ? 1 : -1) * 0.22,
@@ -2238,6 +2209,8 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
           }
         }
 
+        // Collapse 44 rosette meshes (pads + petioles + roots + 32 root hairs) into 4 merged meshes!
+        mergeGroupByMaterial(pg, { disposeSources: true });
         pg.position.set(x + ox, WATER_Y + 0.007, z + oz);
         group.add(pg);
         // Add temporary clone marker to compute exact cluster Box3 before animation
@@ -2385,9 +2358,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         }
       }
 
-      group.add(woodGroup);
+      mergeGroupByMaterial(woodGroup, { disposeSources: true });
+      addSettledPiece(woodGroup, animatePopIn);
       recordPlacedBox('driftwood', woodGroup, false, 0.025);
-      registerPopIn(woodGroup, 1, animatePopIn);
       aquascape.habitat.driftwoodCount += 1;
       aquascape.habitat.mossPatchCount += 2;
       return woodGroup.position.clone();
@@ -2414,9 +2387,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       p2.receiveShadow = true;
       stoneGroup.add(p2);
 
-      group.add(stoneGroup);
+      mergeGroupByMaterial(stoneGroup, { disposeSources: true });
+      addSettledPiece(stoneGroup, animatePopIn);
       recordPlacedBox('riverStone', stoneGroup, false, 0.02);
-      registerPopIn(stoneGroup, 1, animatePopIn);
 
       const cosS = Math.cos(rotY);
       const sinS = Math.sin(rotY);
@@ -2493,9 +2466,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         hide.add(puff);
       });
 
-      group.add(hide);
+      mergeGroupByMaterial(hide, { disposeSources: true });
+      addSettledPiece(hide, animatePopIn);
       recordPlacedBox('terracottaHide', hide, false, 0.02);
-      registerPopIn(hide, 1, animatePopIn);
 
       // Exact rotated capsule covering full clay tunnel length & rims + elevated mossy roof perch!
       const rotH = new THREE.Matrix4().makeRotationY(rotY);
@@ -2514,9 +2487,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       rockGroup.position.set(x, sy + 0.12, z);
       rockGroup.rotation.y = rotY;
 
-      // 1. Primary sculpted volcanic basalt spire
+      // 1. Primary sculpted volcanic basalt spire (detail 2 = crisp craggy facets at 4x fewer triangles!)
       const primary = new THREE.Mesh(
-        createLavaRockGeo(0.20, 0.265, 0.18, index * 13 + 3, 3),
+        createLavaRockGeo(0.20, 0.265, 0.18, index * 13 + 3, 2),
         lavaMat
       );
       primary.position.set(0.01, 0.015, 0);
@@ -2527,7 +2500,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
       // 2. Secondary angular side outcrop buttress
       const secondary = new THREE.Mesh(
-        createLavaRockGeo(0.145, 0.155, 0.135, index * 17 + 11, 3),
+        createLavaRockGeo(0.145, 0.155, 0.135, index * 17 + 11, 2),
         lavaMat
       );
       secondary.position.set(-0.145, -0.045, 0.075);
@@ -2584,9 +2557,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         rockGroup.add(mossDot);
       });
 
-      group.add(rockGroup);
+      mergeGroupByMaterial(rockGroup, { disposeSources: true });
+      addSettledPiece(rockGroup, animatePopIn);
       recordPlacedBox('lavaRock', rockGroup, false, 0.02);
-      registerPopIn(rockGroup, 1, animatePopIn);
 
       // Exact rotated multi-sphere colliders covering primary spire, buttress, and shoulder!
       const rotL = new THREE.Matrix4().makeRotationY(rotY);
@@ -2638,9 +2611,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       stemCap.userData.skipOutline = true;
       leafGroup.add(stemCap);
 
-      group.add(leafGroup);
+      mergeGroupByMaterial(leafGroup, { disposeSources: true });
+      addSettledPiece(leafGroup, animatePopIn);
       recordPlacedBox('almondLeaf', leafGroup, false, 0.015);
-      registerPopIn(leafGroup, 1, animatePopIn);
 
       aquascape.shrimpPerches.push(new THREE.Vector3(x, sy + 0.068, z));
       return leafGroup.position.clone();
@@ -2705,9 +2678,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         jar.add(moss);
       });
 
-      group.add(jar);
+      mergeGroupByMaterial(jar, { disposeSources: true });
+      addSettledPiece(jar, animatePopIn);
       recordPlacedBox('amphora', jar, false, 0.02);
-      registerPopIn(jar, 1, animatePopIn);
 
       // Exact rotated capsule covering full tipped amphora from foot to collared rim!
       jar.updateMatrixWorld(true);
@@ -2753,9 +2726,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       pebbleMoss.receiveShadow = true;
       cluster.add(pebbleMoss);
 
-      group.add(cluster);
+      mergeGroupByMaterial(cluster, { disposeSources: true });
+      addSettledPiece(cluster, animatePopIn);
       recordPlacedBox('quartzPebbles', cluster, false, 0.015);
-      registerPopIn(cluster, 1, animatePopIn);
       aquascape.colliders.spheres.push({
         center: new THREE.Vector3(x, sy + 0.04, z),
         radius: 0.165,
@@ -2793,9 +2766,15 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   }
 
   function clearAndRebuild(records: PlacedItemRecord[]) {
+    disposeSubtreeGeometries(group);
     while (group.children.length > 0) {
       group.remove(group.children[0]);
     }
+    while (settledGroup.children.length > 0) {
+      settledGroup.remove(settledGroup.children[0]);
+    }
+    group.add(settledGroup);
+    batchDirty = false;
     sways.length = 0;
     floats.length = 0;
     popIns.length = 0;
@@ -2820,6 +2799,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       const rec = records[i];
       placeItemAt(rec.id, rec.x, rec.z, rec.rotY, false, i);
     }
+    flushStaticBatch();
   }
 
   /**
@@ -3016,8 +2996,12 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     clearAndRebuild,
     createGhostPreview,
     update(time: number, plantHealth = 90) {
-      // Visual lushness feedback: stressed plants stunt to 0.76x, healthy plants reach 1.0x (never outgrowing bounds!)
+      // Visual lushness feedback driven on GPU for batched plants + smooth pop-in batching
       const healthScale = THREE.MathUtils.lerp(0.76, 1.0, THREE.MathUtils.clamp((plantHealth - 15) / 85, 0, 1));
+      const curLush = waterRig.causticUniforms.uPlantLush.value;
+      waterRig.causticUniforms.uPlantLush.value = curLush + (healthScale - curLush) * 0.04;
+      flushStaticBatch();
+
       const poppingSet = new Set(popIns.map((p) => p.obj));
       for (const lp of livingPlants) {
         if (poppingSet.has(lp)) continue;

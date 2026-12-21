@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGroupByMaterial } from './mergeUtils';
 import { createSketchbookPageTexture, createWoodTexture } from './textures';
 
 export type WindowSceneId = 'garden' | 'autumn' | 'rain' | 'twilight';
@@ -1880,6 +1881,9 @@ export function createEnvironment(): EnvironmentRig {
   jarCork.castShadow = true;
   jarGroup.add(jarCork);
   group.add(jarGroup);
+
+  // Merge all static cozy room, desk, wall, shelf & prop meshes by material (cuts ~120+ draw calls -> ~28!)
+  mergeGroupByMaterial(group, { disposeSources: true });
 
   return {
     group,

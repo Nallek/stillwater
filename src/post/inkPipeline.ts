@@ -45,11 +45,12 @@ export function createInkPipeline(
   });
 
   // DepthTexture attached cleanly to the non-multisampled normal/outline pass (WebGL2-safe!)
+  // UnsignedByteType is exact for [0,1] view-space normals and halves normal-pass memory bandwidth!
   const normalTarget = new THREE.WebGLRenderTarget(pw, ph, {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     format: THREE.RGBAFormat,
-    type: THREE.HalfFloatType,
+    type: THREE.UnsignedByteType,
     depthBuffer: true,
     depthTexture,
   });
@@ -263,6 +264,20 @@ export function createInkPipeline(
 
   const hiddenList: THREE.Object3D[] = [];
 
+  // Fast recursive cull: stops descending into invisible or skipOutline subtrees immediately!
+  function hideSkipped(node: THREE.Object3D) {
+    if (!node.visible) return;
+    if (node.userData.skipOutline) {
+      node.visible = false;
+      hiddenList.push(node);
+      return;
+    }
+    const ch = node.children;
+    for (let i = 0; i < ch.length; i++) {
+      hideSkipped(ch[i]);
+    }
+  }
+
   return {
     render(scene: THREE.Scene, camera: THREE.PerspectiveCamera, time: number) {
       uniforms.uTime.value = time;
@@ -274,14 +289,9 @@ export function createInkPipeline(
       renderer.clear();
       renderer.render(scene, camera);
 
-      // Pass 2: Solid Geometry Normals (excluding transparent glass/water/sunbeams)
+      // Pass 2: Solid Geometry Normals (excluding transparent glass/water/sunbeams/distant outside world)
       hiddenList.length = 0;
-      scene.traverse((obj) => {
-        if (obj.visible && obj.userData.skipOutline) {
-          obj.visible = false;
-          hiddenList.push(obj);
-        }
-      });
+      hideSkipped(scene);
 
       const prevOverride = scene.overrideMaterial;
       const prevBg = scene.background;

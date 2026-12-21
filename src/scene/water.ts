@@ -16,6 +16,7 @@ export interface WaterRig {
     uTime: { value: number };
     uCausticIntensity: { value: number };
     uCausticColor: { value: THREE.Color };
+    uPlantLush: { value: number };
   };
 }
 
@@ -34,20 +35,43 @@ export function waterWaveOffset(x: number, z: number, t: number): number {
 export function enhanceUnderwaterMaterial(
   mat: THREE.MeshStandardMaterial,
   causticUniforms: WaterRig['causticUniforms'],
-  causticAmount = 1.0
+  causticAmount = 1.0,
+  swayAmp = 0.0
 ): void {
+  mat.customProgramCacheKey = () => `uw_v2_${swayAmp > 0 ? 'sway' : 'static'}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = causticUniforms.uTime;
     shader.uniforms.uCausticIntensity = causticUniforms.uCausticIntensity;
     shader.uniforms.uCausticColor = causticUniforms.uCausticColor;
+    shader.uniforms.uPlantLush = causticUniforms.uPlantLush;
     shader.uniforms.uCausticAmount = { value: causticAmount };
+    shader.uniforms.uSwayAmp = { value: swayAmp };
+
+    const swayDecl = swayAmp > 0 ? 'uniform float uTime;\nuniform float uSwayAmp;\nuniform float uPlantLush;\n' : '';
+    const swayCode =
+      swayAmp > 0
+        ? `
+        vec3 wp0 = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        float hMask = clamp((wp0.y - 0.24) / 1.12, 0.0, 1.0);
+        transformed.y -= max(0.0, wp0.y - 0.26) * (1.0 - uPlantLush) * 0.45;
+        float wBend = hMask * hMask * uSwayAmp;
+        transformed.x += sin(uTime * 1.18 + wp0.x * 2.9 + wp0.z * 1.8 + wp0.y * 1.6) * wBend;
+        transformed.z += cos(uTime * 0.94 + wp0.z * 2.5 - wp0.x * 1.7 + wp0.y * 1.3) * wBend * 0.85;
+      `
+        : '';
 
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
+        ${swayDecl}
         varying vec3 vUwWorldPos;
         varying vec3 vUwWorldNormal;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        ${swayCode}`
       )
       .replace(
         '#include <worldpos_vertex>',
@@ -114,6 +138,7 @@ export function createWaterSystem(): WaterRig {
     uTime: { value: 0 },
     uCausticIntensity: { value: 0.78 },
     uCausticColor: { value: new THREE.Color('#fff5d8') },
+    uPlantLush: { value: 1.0 },
   };
 
   // 1. Animated Interactive Water Surface

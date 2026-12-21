@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WindowSceneId } from './environment';
+import { mergeGroupByMaterial } from './mergeUtils';
 
 export interface OutsideWorldRig {
   group: THREE.Group;
@@ -620,11 +621,14 @@ export function createOutsideWorld(): OutsideWorldRig {
       cg.add(m);
     }
     cg.scale.setScalar(cs.sc);
+    mergeGroupByMaterial(cg);
+    cg.userData.noMerge = true;
     group.add(cg);
     clouds.push({ group: cg, speed: cs.sp });
   }
 
   const moonGroup = new THREE.Group();
+  moonGroup.userData.noMerge = true;
   moonGroup.position.set(6.4, 8.8, -28.0);
   const moonMat = new THREE.MeshBasicMaterial({ color: '#fff4cb', fog: false });
   const moonShape = new THREE.Shape();
@@ -1247,7 +1251,7 @@ export function createOutsideWorld(): OutsideWorldRig {
     }
   }
 
-  // Rising 3D translucent chimney smoke wisps
+  // Rising 3D translucent chimney smoke wisps (1 InstancedMesh draw call!)
   const chimneyWorld = cotToWorld(0.38, 3.44, -0.06);
   const smokeMat = new THREE.MeshBasicMaterial({
     color: '#fffaf0',
@@ -1255,13 +1259,13 @@ export function createOutsideWorld(): OutsideWorldRig {
     opacity: 0.34,
     depthWrite: false,
   });
-  const smokePuffs: Array<{ mesh: THREE.Mesh; phase: number }> = [];
-  for (let i = 0; i < 8; i++) {
-    const sp = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), smokeMat);
-    sp.userData.skipOutline = true;
-    group.add(sp);
-    smokePuffs.push({ mesh: sp, phase: i / 8 });
-  }
+  const smokeCount = 8;
+  const smokeInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.14, 8, 6), smokeMat, smokeCount);
+  smokeInst.userData.skipOutline = true;
+  smokeInst.userData.noMerge = true;
+  group.add(smokeInst);
+  const smokePhases = Array.from({ length: smokeCount }, (_, i) => i / smokeCount);
+  const _instDummy = new THREE.Object3D();
 
   // =========================================================================
   // 9. FEATHERY TUSCAN CYPRESSES & BRANCHING BLOSSOM/ORCHARD TREES (ZERO BLOBS!)
@@ -1438,6 +1442,8 @@ export function createOutsideWorld(): OutsideWorldRig {
       }
     }
 
+    mergeGroupByMaterial(bg);
+    bg.userData.noMerge = true;
     group.add(bg);
     return bg;
   }
@@ -1445,7 +1451,7 @@ export function createOutsideWorld(): OutsideWorldRig {
   swayBoughs.push({ group: buildForegroundBlossomBough(0.55, 4.42, -4.42, 1), phase: 0.3, amp: 0.028 });
   swayBoughs.push({ group: buildForegroundBlossomBough(4.42, 3.82, -4.72, -1), phase: 2.1, amp: 0.026 });
 
-  // Commit all GPU-instanced painted botanical cards (hundreds of detailed leaves/blossoms in 8 draw calls!)
+  // Commit all GPU-instanced painted botanical cards (hundreds of detailed leaves/blossoms in 9 draw calls!)
   buildInstancedCards(blossomCards, cardGeo, blossomCardMat);
   buildInstancedCards(foliageCards, cardGeo, foliageCardMat);
   buildInstancedCards(cypressCards, cardGeo, cypressCardMat);
@@ -1460,6 +1466,7 @@ export function createOutsideWorld(): OutsideWorldRig {
   // 11. TWILIGHT WARM HANGING PAPER LANTERNS OUTSIDE THE EAVE
   // =========================================================================
   const lanternsGroup = new THREE.Group();
+  lanternsGroup.userData.noMerge = true;
   lanternsGroup.visible = false;
   const lanternMat = new THREE.MeshStandardMaterial({
     color: '#ffcf76',
@@ -1491,6 +1498,7 @@ export function createOutsideWorld(): OutsideWorldRig {
     const capB = capT.clone();
     capB.position.y = -0.52 - lr * 1.15;
     pivot.add(capB);
+    mergeGroupByMaterial(pivot);
     lanternsGroup.add(pivot);
     lanterns.push({ pivot, phase: i * 1.9 });
   }
@@ -1498,6 +1506,7 @@ export function createOutsideWorld(): OutsideWorldRig {
 
   // =========================================================================
   // 12. 3D DRIFTING PETALS / FALLING AUTUMN LEAVES / FALLING 3D RAIN STREAKS
+  //     (Single InstancedMesh = 1 draw call instead of 36!)
   // =========================================================================
   const particleCount = 36;
   const leafGeo = new THREE.PlaneGeometry(0.085, 0.065);
@@ -1511,17 +1520,24 @@ export function createOutsideWorld(): OutsideWorldRig {
   });
   const rainMat = new THREE.MeshBasicMaterial({ color: '#d8ebf2', transparent: true, opacity: 0.45 });
 
-  const weatherItems: Array<{ mesh: THREE.Mesh; x: number; y: number; z: number; sp: number; ph: number }> = [];
+  const weatherInst = new THREE.InstancedMesh(leafGeo, petalMat, particleCount);
+  weatherInst.userData.skipOutline = true;
+  weatherInst.userData.noMerge = true;
+  group.add(weatherInst);
+
+  const weatherItems: Array<{ x: number; y: number; z: number; sp: number; ph: number }> = [];
   for (let i = 0; i < particleCount; i++) {
-    const m = new THREE.Mesh(leafGeo, petalMat);
-    m.userData.skipOutline = true;
     const wx = 0.4 + rand() * 4.4;
     const wy = 1.0 + rand() * 3.8;
     const wz = -4.2 - rand() * 4.8;
-    m.position.set(wx, wy, wz);
-    group.add(m);
-    weatherItems.push({ mesh: m, x: wx, y: wy, z: wz, sp: 0.30 + rand() * 0.24, ph: rand() * Math.PI * 2 });
+    weatherItems.push({ x: wx, y: wy, z: wz, sp: 0.30 + rand() * 0.24, ph: rand() * Math.PI * 2 });
   }
+
+  // Collapse all 250+ static dry-stone wall blocks, flagstones, cottage details, fences & trunks into ~12 merged draw calls!
+  skyDome.userData.noMerge = true;
+  mergeGroupByMaterial(group);
+  // Distant exterior world fades out of ink outlines cleanly anyway — skip entire subtree in Pass 2!
+  group.userData.skipOutline = true;
 
   let currentScene: WindowSceneId = 'garden';
 
@@ -1548,11 +1564,9 @@ export function createOutsideWorld(): OutsideWorldRig {
       grassCardMat.color.set('#ffffff');
       cottageWindowMat.emissiveIntensity = 0.22;
       petalMat.color.set('#fce3e8');
-      for (const w of weatherItems) {
-        w.mesh.geometry = leafGeo;
-        w.mesh.material = petalMat;
-        w.mesh.visible = true;
-      }
+      weatherInst.geometry = leafGeo;
+      weatherInst.material = petalMat;
+      weatherInst.visible = true;
     } else if (sceneId === 'autumn') {
       skyUniforms.uTop.value.set('#b4bdd4');
       skyUniforms.uMid.value.set('#f4cfa6');
@@ -1571,11 +1585,9 @@ export function createOutsideWorld(): OutsideWorldRig {
       grassCardMat.color.set('#d8be7c');
       cottageWindowMat.emissiveIntensity = 0.55;
       petalMat.color.set('#e45b2a');
-      for (const w of weatherItems) {
-        w.mesh.geometry = leafGeo;
-        w.mesh.material = petalMat;
-        w.mesh.visible = true;
-      }
+      weatherInst.geometry = leafGeo;
+      weatherInst.material = petalMat;
+      weatherInst.visible = true;
     } else if (sceneId === 'rain') {
       skyUniforms.uTop.value.set('#6f8594');
       skyUniforms.uMid.value.set('#96abb2');
@@ -1592,11 +1604,9 @@ export function createOutsideWorld(): OutsideWorldRig {
       cypressCardMat.color.set('#7c9884');
       grassCardMat.color.set('#82a27c');
       cottageWindowMat.emissiveIntensity = 1.55;
-      for (const w of weatherItems) {
-        w.mesh.geometry = rainGeo;
-        w.mesh.material = rainMat;
-        w.mesh.visible = true;
-      }
+      weatherInst.geometry = rainGeo;
+      weatherInst.material = rainMat;
+      weatherInst.visible = true;
     } else {
       // Lantern Twilight
       skyUniforms.uTop.value.set('#222a4e');
@@ -1614,9 +1624,7 @@ export function createOutsideWorld(): OutsideWorldRig {
       cypressCardMat.color.set('#4e6268');
       grassCardMat.color.set('#586c66');
       cottageWindowMat.emissiveIntensity = 2.0;
-      for (const w of weatherItems) {
-        w.mesh.visible = false;
-      }
+      weatherInst.visible = false;
     }
   }
 
@@ -1639,15 +1647,19 @@ export function createOutsideWorld(): OutsideWorldRig {
         sb.group.rotation.x = Math.cos(time * 0.85 + sb.phase) * (sb.amp * 0.65);
       }
 
-      for (const sp of smokePuffs) {
-        const life = (time * 0.22 + sp.phase) % 1.0;
-        sp.mesh.position.set(
-          chimneyWorld.x + life * 0.85 + Math.sin(time * 1.2 + sp.phase * 6) * 0.12,
+      for (let i = 0; i < smokeCount; i++) {
+        const life = (time * 0.22 + smokePhases[i]) % 1.0;
+        _instDummy.position.set(
+          chimneyWorld.x + life * 0.85 + Math.sin(time * 1.2 + smokePhases[i] * 6) * 0.12,
           chimneyWorld.y + life * 1.9,
           chimneyWorld.z - life * 0.25
         );
-        sp.mesh.scale.setScalar(0.45 + life * 1.65);
+        _instDummy.rotation.set(0, 0, 0);
+        _instDummy.scale.setScalar(0.45 + life * 1.65);
+        _instDummy.updateMatrix();
+        smokeInst.setMatrixAt(i, _instDummy.matrix);
       }
+      smokeInst.instanceMatrix.needsUpdate = true;
 
       if (lanternsGroup.visible) {
         for (const l of lanterns) {
@@ -1655,28 +1667,34 @@ export function createOutsideWorld(): OutsideWorldRig {
         }
       }
 
-      const isRain = currentScene === 'rain';
-      for (const w of weatherItems) {
-        if (!w.mesh.visible) continue;
-        if (isRain) {
-          w.y -= cdt * 5.8;
-          w.x -= cdt * 0.9;
-          if (w.y < 0.8) {
-            w.y = 4.9;
-            w.x = 0.6 + ((w.ph * 1.7) % 4.2);
+      if (weatherInst.visible) {
+        const isRain = currentScene === 'rain';
+        _instDummy.scale.set(1, 1, 1);
+        for (let i = 0; i < weatherItems.length; i++) {
+          const w = weatherItems[i];
+          if (isRain) {
+            w.y -= cdt * 5.8;
+            w.x -= cdt * 0.9;
+            if (w.y < 0.8) {
+              w.y = 4.9;
+              w.x = 0.6 + ((w.ph * 1.7) % 4.2);
+            }
+            _instDummy.position.set(w.x, w.y, w.z);
+            _instDummy.rotation.set(0, 0, -0.15);
+          } else {
+            w.y -= cdt * w.sp;
+            w.x += Math.sin(time * 1.4 + w.ph) * cdt * 0.35 + cdt * 0.12;
+            if (w.y < 0.9 || w.x > 5.2) {
+              w.y = 4.6 + (w.ph % 0.6);
+              w.x = 0.4 + ((w.ph * 2.1) % 3.8);
+            }
+            _instDummy.position.set(w.x, w.y, w.z);
+            _instDummy.rotation.set(time * 1.5 + w.ph, time * 1.1, Math.sin(time + w.ph));
           }
-          w.mesh.position.set(w.x, w.y, w.z);
-          w.mesh.rotation.set(0, 0, -0.15);
-        } else {
-          w.y -= cdt * w.sp;
-          w.x += Math.sin(time * 1.4 + w.ph) * cdt * 0.35 + cdt * 0.12;
-          if (w.y < 0.9 || w.x > 5.2) {
-            w.y = 4.6 + (w.ph % 0.6);
-            w.x = 0.4 + ((w.ph * 2.1) % 3.8);
-          }
-          w.mesh.position.set(w.x, w.y, w.z);
-          w.mesh.rotation.set(time * 1.5 + w.ph, time * 1.1, Math.sin(time + w.ph));
+          _instDummy.updateMatrix();
+          weatherInst.setMatrixAt(i, _instDummy.matrix);
         }
+        weatherInst.instanceMatrix.needsUpdate = true;
       }
     },
   };

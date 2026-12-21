@@ -968,13 +968,33 @@ let hudTickAccum = 0;
 let saveAccum = 0;
 let frameIndex = 0;
 
+// Lightweight rolling performance telemetry for stress testing (zero GC overhead)
+const perfStats = {
+  fps: 60,
+  frameMs: 16.6,
+  updateMs: 0,
+  renderMs: 0,
+  callsPerFrame: 0,
+  trianglesPerFrame: 0,
+  geometries: 0,
+  textures: 0,
+  placedItems: 0,
+  creatures: 0,
+  framesMeasured: 0,
+};
+(window as unknown as { __STILLWATER_PERF__?: typeof perfStats }).__STILLWATER_PERF__ = perfStats;
+let lastFrameStamp = performance.now();
+
 function animate() {
   requestAnimationFrame(animate);
+  const frameStart = performance.now();
+  const frameDeltaMs = frameStart - lastFrameStamp;
+  lastFrameStamp = frameStart;
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
   frameIndex += 1;
 
-  if (frameIndex % 2 === 0) {
+  if (frameIndex % 3 === 0) {
     renderer.shadowMap.needsUpdate = true;
   }
 
@@ -1053,7 +1073,27 @@ function animate() {
     saveGameNow();
   }
 
+  const renderStart = performance.now();
+  renderer.info.autoReset = false;
+  renderer.info.reset();
   inkPipeline.render(scene, camera, elapsed);
+  const renderEnd = performance.now();
+
+  const alpha = 0.08;
+  if (frameDeltaMs > 0 && frameDeltaMs < 1000) {
+    perfStats.frameMs = perfStats.frameMs * (1 - alpha) + frameDeltaMs * alpha;
+    perfStats.fps = 1000 / Math.max(1, perfStats.frameMs);
+  }
+  perfStats.updateMs = perfStats.updateMs * (1 - alpha) + (renderStart - frameStart) * alpha;
+  perfStats.renderMs = perfStats.renderMs * (1 - alpha) + (renderEnd - renderStart) * alpha;
+  perfStats.callsPerFrame = renderer.info.render.calls;
+  perfStats.trianglesPerFrame = renderer.info.render.triangles;
+  perfStats.geometries = renderer.info.memory.geometries;
+  perfStats.textures = renderer.info.memory.textures;
+  perfStats.placedItems = eco.state.placedItems.length;
+  const fc = creaturesRig.getFaunaCounts();
+  perfStats.creatures = fc.rasbora + fc.danio + fc.corydoras + fc.gourami + fc.shrimp + fc.blueShrimp + fc.snail;
+  perfStats.framesMeasured += 1;
 }
 
 animate();
