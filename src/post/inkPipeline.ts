@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { swayDeclarations, swayVertex } from '../scene/water';
 
 export interface InkPipeline {
   render: (scene: THREE.Scene, camera: THREE.PerspectiveCamera, time: number) => void;
@@ -171,7 +172,7 @@ export function createInkPipeline(
             vec2 suv = clamp(vUv + dirs[i] * texel, texel, 1.0 - texel);
             float sd = linearDepth(suv);
             // Never bleed foreground window frame/muntins into the background garden!
-            float depthMatch = smoothstep(2.2, 0.3, abs(sd - centerD));
+            float depthMatch = 1.0 - smoothstep(0.3, 2.2, abs(sd - centerD));
             float w = depthMatch * 0.65;
             softAcc += safeColor(texture2D(tColor, suv).rgb) * w;
             wSum += w;
@@ -197,7 +198,7 @@ export function createInkPipeline(
         vec2 sampleUv = clamp(vUv + wobbleNoise * texel * 1.55 * uInkWobble, texel, 1.0 - texel);
 
         // Fine pen-nib sampling radius (keeps lines crisp & refined, never chunky)
-        float radius = mix(0.85, 1.28, uInkStrength);
+        float radius = mix(0.47, 1.02, uInkStrength);
         vec2 off = texel * radius;
 
         // Roberts Cross on Depth (clean silhouettes)
@@ -207,7 +208,7 @@ export function createInkPipeline(
         float dBR = linearDepth(sampleUv + vec2( off.x, -off.y));
         float dCenter = (dTL + dTR + dBL + dBR) * 0.25;
 
-        float depthDiff = sqrt(pow(dTL - dBR, 2.0) + pow(dTR - dBL, 2.0)) / max(0.45, dCenter);
+        float depthDiff = length(vec2(dTL - dBR, dTR - dBL)) / max(0.45, dCenter);
         float depthEdge = smoothstep(0.036, 0.105, depthDiff);
 
         // Roberts Cross on View-Space Normals (subtle interior form accents, ignoring smooth facets)
@@ -225,16 +226,21 @@ export function createInkPipeline(
         float distFade = 1.0 - smoothstep(10.5, 18.5, dCenter);
         float nibBreak = mix(1.0, 0.72 + 0.28 * valueNoise(vUv * 135.0), uInkWobble);
 
-        float edge = max(depthEdge, normalEdge * 0.52) * distFade * nibBreak;
+        // Fine strokes keep distant leaves and slender fins readable.
+        float stroke = 1.0 - 0.38 * smoothstep(5.0, 11.0, centerD);
+        float edge = max(depthEdge, normalEdge * 0.46) * distFade * nibBreak * stroke;
         float inkMask = clamp(edge * uInkStrength * 0.92, 0.0, 0.78);
 
-        // Warm filmic color grading (vibrant sunlit diorama feel)
+        // Cyan in the shadows, ochre in the lights, like a transparent watercolor wash.
+        float shade = 1.0 - smoothstep(0.02, 0.46, dot(baseCol, vec3(0.27, 0.62, 0.11)));
+        baseCol = baseCol * mix(vec3(1.05, 1.01, 0.96), vec3(0.91, 1.01, 1.08), shade)
+                  + vec3(0.009, 0.014, 0.022) * shade;
         vec3 graded = ACESFilm(baseCol * 1.04);
         graded = pow(graded, vec3(1.0 / 2.2));
 
         // Gentle saturation lift so moss, amber fish, ruby shrimp & warm oak glow richly
         float luma = dot(graded, vec3(0.299, 0.587, 0.114));
-        graded = mix(vec3(luma), graded, 1.12);
+        graded = mix(vec3(luma), graded, 1.18);
 
         graded.r += uWarmth * 0.03;
         graded.g += uWarmth * 0.012;
@@ -243,11 +249,11 @@ export function createInkPipeline(
         // Subtle tactile cotton-paper watercolor grain
         float grainFine = valueNoise(gl_FragCoord.xy * 0.36);
         float grainCoarse = valueNoise(gl_FragCoord.xy * 0.08 + vec2(12.4, 5.2));
-        float paper = ((grainFine * 0.6 + grainCoarse * 0.4) - 0.5) * 0.07 * uPaperGrain;
+        float paper = ((grainFine * 0.6 + grainCoarse * 0.4) - 0.5) * 0.14 * uPaperGrain;
         graded += paper;
 
         // Blend warm espresso-sepia ink outlines gracefully
-        vec3 inkTone = mix(uInkColor, graded * 0.32, 0.26);
+        vec3 inkTone = mix(sqrt(uInkColor), graded * 0.28, 0.42);
         vec3 finalCol = mix(graded, inkTone, inkMask);
 
         // Soft warm vignette framing the diorama
@@ -265,6 +271,32 @@ export function createInkPipeline(
 
   const hiddenList: THREE.Object3D[] = [];
 
+  // A single scene override would leave ink silhouettes at the undeformed positions.
+  // Reuse one normal material per sway amplitude, and two scratch arrays every frame.
+  const currents = new Map<number, THREE.MeshNormalMaterial>();
+  const solids: THREE.Mesh[] = [];
+  const originals: THREE.Mesh['material'][] = [];
+
+  function inkMaterial(mat: THREE.Mesh['material']) {
+    const current = !Array.isArray(mat) && mat.userData.current;
+    if (!current) return normalMat;
+    const { amplitude, uniforms } = current;
+    let m = currents.get(amplitude);
+    if (!m) {
+      m = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
+      m.onBeforeCompile = shader => {
+        shader.uniforms.uTime = uniforms.uTime;
+        shader.uniforms.uPlantLush = uniforms.uPlantLush;
+        shader.uniforms.uSwayAmp = { value: amplitude };
+        shader.vertexShader = swayDeclarations + shader.vertexShader.replace(
+          '#include <begin_vertex>', '#include <begin_vertex>\n' + swayVertex
+        );
+      };
+      currents.set(amplitude, m);
+    }
+    return m;
+  }
+
   // Fast recursive cull: stops descending into invisible or skipOutline subtrees immediately!
   function hideSkipped(node: THREE.Object3D) {
     if (!node.visible) return;
@@ -272,6 +304,11 @@ export function createInkPipeline(
       node.visible = false;
       hiddenList.push(node);
       return;
+    }
+    if (node instanceof THREE.Mesh) {
+      solids.push(node);
+      originals.push(node.material);
+      node.material = inkMaterial(node.material);
     }
     const ch = node.children;
     for (let i = 0; i < ch.length; i++) {
@@ -294,9 +331,7 @@ export function createInkPipeline(
       hiddenList.length = 0;
       hideSkipped(scene);
 
-      const prevOverride = scene.overrideMaterial;
       const prevBg = scene.background;
-      scene.overrideMaterial = normalMat;
       scene.background = null;
 
       renderer.setRenderTarget(normalTarget);
@@ -304,7 +339,8 @@ export function createInkPipeline(
       renderer.clear();
       renderer.render(scene, camera);
 
-      scene.overrideMaterial = prevOverride;
+      for (let i = 0; i < solids.length; i++) solids[i].material = originals[i];
+      solids.length = originals.length = 0;
       scene.background = prevBg;
       for (const obj of hiddenList) {
         obj.visible = true;
@@ -333,6 +369,8 @@ export function createInkPipeline(
       normalTarget.dispose();
       depthTexture.dispose();
       normalMat.dispose();
+      for (const m of currents.values()) m.dispose();
+      quad.geometry.dispose();
       compositeMat.dispose();
     },
   };

@@ -3,6 +3,17 @@ import { CURRENT_TANK_TIER, INNER_HALF_D, INNER_HALF_W, WATER_Y } from './consta
 
 const MAX_RIPPLES = 6;
 
+// Shared by the color and linework passes so ink follows each moving leaf.
+export const swayDeclarations = 'uniform float uTime;\nuniform float uSwayAmp;\nuniform float uPlantLush;\n';
+export const swayVertex = `
+        vec3 wp0 = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        float hMask = clamp((wp0.y - 0.24) / 1.12, 0.0, 1.0);
+        transformed.y -= max(0.0, wp0.y - 0.26) * (1.0 - uPlantLush) * 0.45;
+        float wBend = hMask * hMask * uSwayAmp;
+        transformed.x += sin(uTime * 1.18 + wp0.x * 2.9 + wp0.z * 1.8 + wp0.y * 1.6) * wBend;
+        transformed.z += cos(uTime * 0.94 + wp0.z * 2.5 - wp0.x * 1.7 + wp0.y * 1.3) * wBend * 0.85;
+`;
+
 export interface WaterRig {
   group: THREE.Group;
   surfaceMesh: THREE.Mesh;
@@ -40,6 +51,7 @@ export function enhanceUnderwaterMaterial(
   causticAmount = 1.0,
   swayAmp = 0.0
 ): void {
+  if (swayAmp > 0) mat.userData.current = { amplitude: swayAmp, uniforms: causticUniforms };
   mat.customProgramCacheKey = () => `uw_v2_${swayAmp > 0 ? 'sway' : 'static'}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = causticUniforms.uTime;
@@ -50,18 +62,8 @@ export function enhanceUnderwaterMaterial(
     shader.uniforms.uCausticAmount = { value: causticAmount };
     shader.uniforms.uSwayAmp = { value: swayAmp };
 
-    const swayDecl = swayAmp > 0 ? 'uniform float uTime;\nuniform float uSwayAmp;\nuniform float uPlantLush;\n' : '';
-    const swayCode =
-      swayAmp > 0
-        ? `
-        vec3 wp0 = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        float hMask = clamp((wp0.y - 0.24) / 1.12, 0.0, 1.0);
-        transformed.y -= max(0.0, wp0.y - 0.26) * (1.0 - uPlantLush) * 0.45;
-        float wBend = hMask * hMask * uSwayAmp;
-        transformed.x += sin(uTime * 1.18 + wp0.x * 2.9 + wp0.z * 1.8 + wp0.y * 1.6) * wBend;
-        transformed.z += cos(uTime * 0.94 + wp0.z * 2.5 - wp0.x * 1.7 + wp0.y * 1.3) * wBend * 0.85;
-      `
-        : '';
+    const swayDecl = swayAmp > 0 ? swayDeclarations : '';
+    const swayCode = swayAmp > 0 ? swayVertex : '';
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -97,30 +99,31 @@ export function enhanceUnderwaterMaterial(
 
         // Smooth, singularity-free underwater caustic web (zero division-by-zero!)
         float uwCaustic(vec2 p, float t) {
-          vec2 uv = p + vec2(3.7, 5.1);
-          float v1 = sin(uv.x * 2.4 + t * 0.9 + cos(uv.y * 2.1 - t * 0.7));
-          float v2 = sin(uv.y * 2.7 - t * 0.8 + cos(uv.x * 2.3 + t * 0.6));
-          float v3 = sin((uv.x + uv.y) * 2.0 + t * 0.75 + sin((uv.x - uv.y) * 1.9 - t * 0.65));
-          float ridge1 = 1.0 - abs(v1);
-          float ridge2 = 1.0 - abs(v2);
-          float ridge3 = 1.0 - abs(v3);
-          float web = pow(clamp(ridge1 * ridge2 * 0.65 + ridge2 * ridge3 * 0.55, 0.0, 1.0), 2.4);
-          return clamp(web, 0.0, 1.0);
+          // Intersect three warped wave families. A soft skirt surrounds each hot core.
+          vec2 q = p + 0.54 * sin(p.yx * 1.7 + vec2(0.52,-0.64)*t)
+                     + 0.21 * cos(p.xy * 3.1 - t * 0.6);
+          vec3 phases = vec3(q.x * 3.5, q.y * 3.9, (q.x + q.y) * 2.45);
+          vec3 wave = sin(phases + vec3(0.72,-0.48,0.53)*t);
+          float d = min(abs(wave.x-wave.z), abs(wave.y+wave.z));
+          float glow = 1.0 - smoothstep(0.0, 0.34, d);
+          return glow * (0.22 + 0.58 * glow) * (0.65 + 0.35 * wave.y);
         }`
       )
       .replace(
         '#include <dithering_fragment>',
         `
-        float belowWater = smoothstep(uWaterY + 0.05, uWaterY - 0.12, vUwWorldPos.y);
-        float upFacing = smoothstep(0.05, 0.78, vUwWorldNormal.y);
-        vec2 cUv = vUwWorldPos.xz * 2.3 + vec2(vUwWorldPos.y * 0.24, -vUwWorldPos.y * 0.14);
+        float belowWater = 1.0 - smoothstep(uWaterY - 0.12, uWaterY + 0.05, vUwWorldPos.y);
+        float upFacing = 0.16 + 0.84 * smoothstep(-0.2, 0.78, vUwWorldNormal.y);
+        vec2 cUv = vUwWorldPos.xz * 1.9 + vec2(vUwWorldPos.y * 0.24, -vUwWorldPos.y * 0.14);
         float cVal = uwCaustic(cUv, uTime);
         float depthFade = mix(0.7, 1.0, clamp((vUwWorldPos.y - 0.15) / max(1.5, uWaterY - 0.15), 0.0, 1.0));
-        gl_FragColor.rgb += uCausticColor * cVal * upFacing * belowWater * depthFade * uCausticIntensity * uCausticAmount * 0.44;
+        gl_FragColor.rgb += uCausticColor * cVal * upFacing * belowWater * depthFade * uCausticIntensity * uCausticAmount * 0.36;
 
-        // Very subtle aqua depth tint (keeps wood, moss, shrimp & fish warm and vibrant)
-        float waterDepth = clamp((uWaterY - vUwWorldPos.y) / max(1.6, uWaterY), 0.0, 1.0);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * vec3(0.93, 0.99, 1.0), waterDepth * 0.14 * belowWater);
+        float depth = clamp((uWaterY - vUwWorldPos.y) / uWaterY, 0.0, 1.0);
+        gl_FragColor.rgb *= mix(vec3(1.0), vec3(0.66, 0.89, 0.96), depth * belowWater);
+        // Transmitted light through thin leaves, concentrated at the crown.
+        ${swayAmp > 0 ? `float rim = 1.0 - abs(dot(normalize(cameraPosition - vUwWorldPos), normalize(vUwWorldNormal)));
+        gl_FragColor.rgb += diffuseColor.rgb * (0.18 + 0.52 * rim * rim) * (1.18 - depth) * uCausticIntensity;` : ''}
 
         #include <dithering_fragment>
         `
@@ -184,7 +187,8 @@ export function createWaterSystem(): WaterRig {
           if (age > 0.0 && age < 3.4 && r.w > 0.001) {
             float d = length(p - r.xy);
             float radius = age * 0.92;
-            float ring = exp(-pow((d - radius) * 6.5, 2.0));
+            float delta = (d - radius) * 6.5;
+            float ring = exp(-delta * delta);
             float fade = exp(-age * 1.15) * r.w;
             float osc = sin((d - radius) * 26.0);
             h += osc * ring * fade * 0.026;
@@ -238,19 +242,23 @@ export function createWaterSystem(): WaterRig {
         vec3 normal = normalize(vec3((n1 - 0.5) * 0.28, 1.0, (n2 - 0.5) * 0.28));
 
         float ndv = abs(dot(normal, viewDir));
-        float fresnel = pow(1.0 - ndv, 2.4);
+        float fresnel = pow(max(0.0, 1.0 - ndv), 2.4);
 
-        float band = smoothstep(0.62, 0.72, n1 * 0.6 + n2 * 0.4);
+        // Long broken reflections of the lamp and window mullions.
+        vec2 ref = reflect(-viewDir, normal).xz + vec2(n1, n2) * 0.12;
+        float lite = sin(ref.x * 19.0 + ref.y * 8.0 + n2);
+        float band = smoothstep(0.46, 0.96, lite) * smoothstep(0.32, 0.68, n1);
+        float glint = smoothstep(0.94, 0.999, lite) * smoothstep(0.46, 0.59, n2);
         float rippleWhite = smoothstep(0.18, 0.65, vRippleCrest);
 
         vec2 edge = min(vUv, 1.0 - vUv);
-        float meniscus = 1.0 - smoothstep(0.0, 0.032, min(edge.x, edge.y));
+        float meniscus = 1.0 - smoothstep(0.0, 0.013, min(edge.x, edge.y));
 
         vec3 baseCol = mix(uDeep, uTint, 0.55 + fresnel * 0.45);
-        vec3 col = mix(baseCol, uSunColor, clamp(band * 0.38 * uSunStrength + rippleWhite * 0.78 + meniscus * 0.72, 0.0, 1.0));
+        vec3 col = mix(baseCol, uSunColor, clamp(band * 0.62 * uSunStrength + rippleWhite * 0.78 + meniscus * 0.72, 0.0, 1.0));
 
-        float alpha = clamp(0.24 + fresnel * 0.34 + band * 0.14 + rippleWhite * 0.38 + meniscus * 0.45, 0.0, 0.84);
-        gl_FragColor = vec4(col, alpha);
+        float alpha = clamp(0.30 + fresnel * 0.32 + band * 0.22 + rippleWhite * 0.38 + meniscus * 0.45, 0.0, 0.84);
+        gl_FragColor = vec4(col + uSunColor * glint * uSunStrength * 0.88, alpha);
       }
     `,
   });
@@ -261,8 +269,10 @@ export function createWaterSystem(): WaterRig {
   surfaceMesh.userData.skipOutline = true;
   group.add(surfaceMesh);
 
-  // 2. Crystal-clear subtle water-edge tint (light enough that wood/moss/fish stay super crisp!)
+  // Far walls absorb the room color under water. The near glass stays clear.
   const volUniforms = {
+    uHaze: { value: 0 },
+    uIllumination: { value: 1 },
     uTint: { value: new THREE.Color('#79bcc0') },
     uDeep: { value: new THREE.Color('#3d7982') },
     uTime: { value: 0 },
@@ -270,7 +280,7 @@ export function createWaterSystem(): WaterRig {
   const volMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    side: THREE.FrontSide,
+    side: THREE.BackSide,
     uniforms: volUniforms,
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -286,30 +296,39 @@ export function createWaterSystem(): WaterRig {
       uniform vec3 uTint;
       uniform vec3 uDeep;
       uniform float uTime;
+      uniform float uHaze;
+      uniform float uIllumination;
       varying vec2 vUv;
       varying vec3 vWorldPos;
 
       void main() {
-        vec3 col = mix(uDeep, uTint, vUv.y);
-        float wave = sin(vWorldPos.x * 4.0 + vWorldPos.z * 4.0 + uTime * 1.8) * 0.007;
-        float topLine = smoothstep(0.97 + wave, 0.996 + wave, vUv.y);
-        col = mix(col, vec3(0.96, 0.99, 0.98), topLine * 0.72);
-
-        // Keep center ultra-clear (0.04–0.07) while retaining a bright crisp meniscus!
-        float edgeGlow = 1.0 - smoothstep(0.0, 0.08, min(vUv.x, 1.0 - vUv.x));
-        float alpha = mix(0.075, 0.035, vUv.y) + edgeGlow * 0.06 + topLine * 0.28;
-        gl_FragColor = vec4(col, alpha);
+        float h = vUv.y;
+        float ray = vWorldPos.x + vWorldPos.z * 0.47 - vWorldPos.y * 0.36;
+        float shafts = sin(ray*8.0 + sin(ray*5.0 + uTime*0.38)) * 0.5 + 0.5;
+        float luster = sin(ray*21.0 - uTime*0.36) * 0.5 + 0.5;
+        float edge = smoothstep(0.0, 0.28, min(vUv.x, 1.0 - vUv.x));
+        vec3 bed = uDeep * vec3(0.23,0.44,0.56);
+        vec3 lagoon = mix(bed, uTint * vec3(0.50,1.04,0.91), h*h);
+        lagoon *= uIllumination * (0.82 + 0.15*edge + h*(0.24*shafts + 0.09*luster));
+        // Absorption is strongest along the bed. Leave the studio visible through the water.
+        gl_FragColor = vec4(lagoon, 0.55 - 0.29 * h + 0.16*uHaze);
       }
     `,
   });
 
+  // Only tint the submerged sides. Leave the interactive water surface unobstructed.
+  function immersionWalls(height: number) {
+    const walls = new THREE.BoxGeometry(INNER_HALF_W * 2, height, INNER_HALF_D * 2);
+    const idx = walls.index!.array;
+    walls.setIndex([...idx.slice(0, 12), ...idx.slice(24)]);
+    walls.clearGroups();
+    return walls;
+  }
   const waterHeight = WATER_Y - 0.18;
-  const volBox = new THREE.BoxGeometry(INNER_HALF_W * 1.995, waterHeight, INNER_HALF_D * 1.995);
-  const invisibleMat = new THREE.MeshBasicMaterial({ visible: false });
-  const volMesh = new THREE.Mesh(volBox, [volMat, volMat, invisibleMat, invisibleMat, volMat, volMat]);
-  volMesh.position.y = 0.18 + waterHeight * 0.5;
-  volMesh.renderOrder = 5;
+  const volMesh = new THREE.Mesh(immersionWalls(waterHeight), volMat);
   volMesh.userData.skipOutline = true;
+  volMesh.position.y = 0.18 + waterHeight * 0.5;
+  volMesh.renderOrder = -5;
   group.add(volMesh);
 
   // 3. Parallel Painterly Diagonal Sunbeams (all aligned harmoniously with the window sun — zero crossing X!)
@@ -340,11 +359,12 @@ export function createWaterSystem(): WaterRig {
       void main() {
         // Soft feathery Gaussian-like envelope across beam width and length
         float horiz = pow(sin(clamp(vUv.x, 0.0, 1.0) * 3.14159), 2.2);
-        float vert = smoothstep(0.0, 0.45, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
+        float vert = smoothstep(0.0, 0.68, vUv.y) * (1.0 - smoothstep(0.86, 0.97, vUv.y));
         float ray1 = 0.5 + 0.5 * sin(vUv.x * 14.0 + uTime * 0.65);
         float ray2 = 0.5 + 0.5 * sin(vUv.x * 7.5 - uTime * 0.42 + 1.2);
         float shimmer = mix(0.55, 1.0, ray1 * 0.55 + ray2 * 0.45);
-        float alpha = horiz * vert * shimmer * 0.105 * uStrength;
+        float threads = 0.5 + 0.5 * sin(vUv.x*33.0 + 2.0*ray1 + uTime*0.48);
+        float alpha = horiz * vert * shimmer * (0.13 + 0.07*threads) * uStrength;
         gl_FragColor = vec4(uColor, alpha);
       }
     `,
@@ -366,7 +386,7 @@ export function createWaterSystem(): WaterRig {
 
     // Rebuild translucent water-edge volume
     const wh = WATER_Y - 0.18;
-    const nextVolGeo = new THREE.BoxGeometry(INNER_HALF_W * 1.995, wh, INNER_HALF_D * 1.995);
+    const nextVolGeo = immersionWalls(wh);
     volMesh.geometry.dispose();
     volMesh.geometry = nextVolGeo;
     volMesh.position.y = 0.18 + wh * 0.5;
@@ -414,6 +434,7 @@ export function createWaterSystem(): WaterRig {
       .copy(baseDeep)
       .lerp(tanninDeep, curTanninFactor)
       .lerp(algaeDeep, curAlgaeFactor);
+    volUniforms.uHaze.value = Math.min(1, curAlgaeFactor + curTanninFactor);
     volUniforms.uTint.value.copy(surfaceUniforms.uTint.value);
     volUniforms.uDeep.value.copy(surfaceUniforms.uDeep.value);
   }
@@ -441,6 +462,7 @@ export function createWaterSystem(): WaterRig {
     },
     setMood(tint: string, deep: string, beam: string, caustic: string) {
       baseTint.set(tint);
+      volUniforms.uIllumination.value = 0.35 + 1.2 * baseTint.g;
       baseDeep.set(deep);
       applyWaterColors();
       beamUniforms.uColor.value.set(beam);

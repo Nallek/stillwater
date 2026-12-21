@@ -78,8 +78,8 @@ export function setTankDimensionsForTier(tier: TankTier): TankTierSpec {
   WATER_Y = spec.waterY;
 
   if (tier === 1) {
-    CAMERA_PRESETS.diorama.position.set(3.45, 2.75, 3.85);
-    CAMERA_PRESETS.diorama.target.set(0.0, 1.02, 0.0);
+    CAMERA_PRESETS.diorama.position.set(-1.88, 2.72, 5.72);
+    CAMERA_PRESETS.diorama.target.set(0.0, 1.03, 0.0);
     CAMERA_PRESETS.room.position.set(1.15, 2.85, 5.45);
     CAMERA_PRESETS.room.target.set(0.15, 1.35, -0.45);
     CAMERA_PRESETS.shrimp.position.set(1.55, 1.48, 1.82);
@@ -89,7 +89,7 @@ export function setTankDimensionsForTier(tier: TankTier): TankTierSpec {
     CAMERA_PRESETS.top.position.set(1.85, 3.85, 2.15);
     CAMERA_PRESETS.top.target.set(0.0, 1.2, 0.0);
   } else if (tier === 2) {
-    CAMERA_PRESETS.diorama.position.set(4.15, 3.15, 5.85);
+    CAMERA_PRESETS.diorama.position.set(-2.50, 3.15, 6.8);
     CAMERA_PRESETS.diorama.target.set(0.0, 1.22, 0.0);
     CAMERA_PRESETS.room.position.set(1.25, 3.35, 7.65);
     CAMERA_PRESETS.room.target.set(0.1, 1.45, -0.35);
@@ -101,7 +101,7 @@ export function setTankDimensionsForTier(tier: TankTier): TankTierSpec {
     CAMERA_PRESETS.top.target.set(0.0, 1.35, 0.0);
   } else {
     // Epic Full-Wall Living Gallery framing!
-    CAMERA_PRESETS.diorama.position.set(0.95, 2.45, 8.95);
+    CAMERA_PRESETS.diorama.position.set(0.95, 2.95, 10.4);
     CAMERA_PRESETS.diorama.target.set(0.0, 2.02, 0.0);
     CAMERA_PRESETS.room.position.set(2.65, 2.85, 11.4);
     CAMERA_PRESETS.room.target.set(0.0, 2.0, -0.35);
@@ -243,8 +243,8 @@ export interface CameraPreset {
 
 export const CAMERA_PRESETS: Record<string, CameraPreset> = {
   diorama: {
-    position: new THREE.Vector3(3.45, 2.75, 3.85),
-    target: new THREE.Vector3(0.0, 1.02, 0.0),
+    position: new THREE.Vector3(-1.88, 2.72, 5.72),
+    target: new THREE.Vector3(0.0, 1.03, 0.0),
   },
   room: {
     position: new THREE.Vector3(1.15, 2.85, 5.45),

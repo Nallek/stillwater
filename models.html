@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Stillwater · Specimen studies</title>
+  <style>
+    body { margin:0; background:#f7f0dc; color:#26463c; font:14px system-ui; overflow:hidden }
+    canvas { display:block; touch-action:none; cursor:grab }
+    header, nav { position:fixed; display:flex; justify-content:center; flex-wrap:wrap; gap:6px; width:100%; }
+    header { top:2vh; align-items:center; }
+    nav { bottom:2vh; }
+    strong { font: 24px Georgia, serif; margin-right:14px }
+    button { background:#fff9ea; color:inherit; border:1px solid #80634166; border-radius:20px; padding:8px 13px; cursor:pointer; }
+    button.active { background:#315f52; color:#fff8ea; }
+    header { width:max-content; left:50%; transform:translateX(-50%); padding:6px 9px 6px 20px; max-width:92%; border-radius:32px; background:#f7f1df; }
+    header, nav { z-index:1 }
+    figcaption { position:fixed; bottom:calc(3vh + 84px); left:50%; transform:translateX(-50%); font:italic 17px Georgia; color:#fff6dd; text-shadow:0 1px 3px #16281f; }
+    button:hover { background:#d6ecd6; color:#214238; }
+    @media(max-width:800px) {
+      header { width:94%; padding:5px; border-radius:18px; top:8px }
+      strong { display:none }
+      button { font:12px system-ui; padding:6px 7px }
+      nav { width:98%; left:1%; bottom:8px; gap:4px }
+      figcaption { bottom:auto; top:92px; white-space:nowrap; font-size:14px }
+    }
+    @media(max-height:560px) {
+      nav { flex-wrap:nowrap; overflow:auto; justify-content:start; }
+      nav button { white-space:nowrap }
+      figcaption { display:none }
+    }
+  </style>
+</head>
+<body>
+  <header><strong>Stillwater studies</strong></header>
+  <figcaption></figcaption>
+  <nav></nav>
+  <script type="module" src="./src/studies.ts"></script>
+</body>
+</html>

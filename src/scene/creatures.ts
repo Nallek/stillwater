@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bodies, bodyQuads } from './fishSculpts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FaunaItemId } from '../game/catalog';
 import { EcosystemState, SECONDS_PER_TANK_DAY } from '../game/ecosystem';
@@ -72,6 +73,7 @@ export interface CreatureSnapshot {
 }
 
 export interface CreaturesRig {
+  clearPreview: () => void;
   group: THREE.Group;
   addCreature: (
     species: FaunaItemId,
@@ -544,8 +546,6 @@ function resolveElongatedCollision(
 // ---------------------------------------------------------------------------
 type FishSpeciesId = 'rasbora' | 'danio' | 'corydoras' | 'gourami';
 
-const _fishBodyTexCache: Partial<Record<FishSpeciesId, THREE.CanvasTexture>> = {};
-const _fishFinTexCache: Partial<Record<FishSpeciesId, THREE.CanvasTexture>> = {};
 const _shrimpTexCache: Partial<Record<'shrimp' | 'blueShrimp', THREE.CanvasTexture>> = {};
 let _snailShellTexCache: THREE.CanvasTexture | null = null;
 let _foodTexCache: THREE.CanvasTexture | null = null;
@@ -566,343 +566,169 @@ function finalizeTexture(canvas: HTMLCanvasElement, isColor = true): THREE.Canva
   return tex;
 }
 
+// Paint in the same profile coordinates as the Blender mesh. This keeps
+// the lateral line level and the scales the same size down the peduncle.
 function getFishBodyTexture(species: FishSpeciesId): THREE.CanvasTexture {
-  const cached = _fishBodyTexCache[species];
-  if (cached) return cached;
-
-  const W = 256;
-  const H = 128;
-  const [canvas, ctx] = makeCanvas(W, H);
-  const isDanio = species === 'danio';
-  const isCory = species === 'corydoras';
-  const isGourami = species === 'gourami';
-
-  // Vertical dorsal (y=0) to creamy belly (y=H) base shading
-  const baseGrad = ctx.createLinearGradient(0, 0, 0, H);
-  if (isDanio) {
-    baseGrad.addColorStop(0.0, '#8f6490');
-    baseGrad.addColorStop(0.22, '#be8bb4');
-    baseGrad.addColorStop(0.46, '#dfb1cf');
-    baseGrad.addColorStop(0.72, '#f2d9e9');
-    baseGrad.addColorStop(1.0, '#fbf5f9');
-  } else if (isCory) {
-    baseGrad.addColorStop(0.0, '#787e70');
-    baseGrad.addColorStop(0.24, '#adb4a6');
-    baseGrad.addColorStop(0.48, '#d9dfd5');
-    baseGrad.addColorStop(0.76, '#eef0ea');
-    baseGrad.addColorStop(1.0, '#fbfaf4');
-  } else if (isGourami) {
-    baseGrad.addColorStop(0.0, '#d8821c');
-    baseGrad.addColorStop(0.22, '#f2ad35');
-    baseGrad.addColorStop(0.50, '#f9c754');
-    baseGrad.addColorStop(0.78, '#fde08c');
-    baseGrad.addColorStop(1.0, '#fff2c2');
-  } else {
-    baseGrad.addColorStop(0.0, '#b9551e');
-    baseGrad.addColorStop(0.24, '#e38534');
-    baseGrad.addColorStop(0.50, '#f3ae54');
-    baseGrad.addColorStop(0.76, '#fbd699');
-    baseGrad.addColorStop(1.0, '#fff3d6');
-  }
-  ctx.fillStyle = baseGrad;
-  ctx.fillRect(0, 0, W, H);
-
-  // Subtle dorsal-to-tail translucent warmth
-  const tailGlow = ctx.createLinearGradient(0, 0, W, 0);
-  if (isDanio) {
-    tailGlow.addColorStop(0.0, 'rgba(255, 240, 248, 0.14)');
-    tailGlow.addColorStop(0.6, 'rgba(255, 224, 242, 0.0)');
-    tailGlow.addColorStop(1.0, 'rgba(244, 174, 206, 0.28)');
-  } else if (isCory) {
-    tailGlow.addColorStop(0.0, 'rgba(240, 246, 236, 0.12)');
-    tailGlow.addColorStop(0.65, 'rgba(210, 218, 206, 0.0)');
-    tailGlow.addColorStop(1.0, 'rgba(130, 142, 132, 0.22)');
-  } else if (isGourami) {
-    tailGlow.addColorStop(0.0, 'rgba(255, 224, 130, 0.22)');
-    tailGlow.addColorStop(0.5, 'rgba(248, 172, 54, 0.0)');
-    tailGlow.addColorStop(1.0, 'rgba(232, 118, 30, 0.34)');
-  } else {
-    tailGlow.addColorStop(0.0, 'rgba(255, 232, 190, 0.12)');
-    tailGlow.addColorStop(0.55, 'rgba(245, 130, 56, 0.0)');
-    tailGlow.addColorStop(1.0, 'rgba(214, 72, 34, 0.28)');
-  }
-  ctx.fillStyle = tailGlow;
-  ctx.fillRect(0, 0, W, H);
-
-  // Soft cheek / operculum blush
-  const blush = ctx.createRadialGradient(W * 0.24, H * 0.56, 2, W * 0.24, H * 0.56, W * 0.11);
-  if (isDanio) {
-    blush.addColorStop(0, 'rgba(245, 168, 198, 0.45)');
-    blush.addColorStop(1, 'rgba(245, 168, 198, 0.0)');
-  } else if (isCory) {
-    blush.addColorStop(0, 'rgba(215, 228, 216, 0.46)');
-    blush.addColorStop(1, 'rgba(215, 228, 216, 0.0)');
-  } else if (isGourami) {
-    blush.addColorStop(0, 'rgba(245, 132, 42, 0.44)');
-    blush.addColorStop(1, 'rgba(245, 132, 42, 0.0)');
-  } else {
-    blush.addColorStop(0, 'rgba(238, 108, 76, 0.48)');
-    blush.addColorStop(1, 'rgba(238, 108, 76, 0.0)');
-  }
-  ctx.fillStyle = blush;
-  ctx.fillRect(0, 0, W, H);
-
-  // Lateral shimmer line & signature species markings
-  if (isDanio) {
-    const stripeGrad = ctx.createLinearGradient(W * 0.26, 0, W * 0.98, 0);
-    stripeGrad.addColorStop(0.0, 'rgba(138, 206, 244, 0.0)');
-    stripeGrad.addColorStop(0.18, 'rgba(138, 206, 244, 0.85)');
-    stripeGrad.addColorStop(0.75, 'rgba(168, 224, 252, 0.92)');
-    stripeGrad.addColorStop(1.0, 'rgba(128, 196, 240, 0.55)');
-    ctx.strokeStyle = stripeGrad;
-    ctx.lineWidth = 13;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(W * 0.27, H * 0.50);
-    ctx.quadraticCurveTo(W * 0.62, H * 0.47, W * 0.97, H * 0.50);
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(255, 222, 236, 0.58)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(W * 0.30, H * 0.41);
-    ctx.quadraticCurveTo(W * 0.62, H * 0.39, W * 0.95, H * 0.43);
-    ctx.stroke();
-  } else if (isCory) {
-    // Signature Pygmy Corydoras bold ink-charcoal lateral stripe from snout through eye to caudal diamond!
-    ctx.strokeStyle = 'rgba(42, 46, 48, 0.86)';
-    ctx.lineWidth = 12;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(W * 0.08, H * 0.53);
-    ctx.quadraticCurveTo(W * 0.52, H * 0.49, W * 0.94, H * 0.51);
-    ctx.stroke();
-
-    // Crisp silver-cream highlight band immediately above stripe
-    ctx.strokeStyle = 'rgba(250, 252, 245, 0.72)';
-    ctx.lineWidth = 4.5;
-    ctx.beginPath();
-    ctx.moveTo(W * 0.16, H * 0.42);
-    ctx.quadraticCurveTo(W * 0.54, H * 0.39, W * 0.90, H * 0.43);
-    ctx.stroke();
-
-    // Cute diamond tail-base spot + subtle lower belly dash
-    ctx.fillStyle = 'rgba(34, 38, 40, 0.88)';
-    ctx.beginPath();
-    ctx.ellipse(W * 0.92, H * 0.51, 9, 11, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = 'rgba(66, 70, 68, 0.45)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(W * 0.48, H * 0.72);
-    ctx.quadraticCurveTo(W * 0.68, H * 0.70, W * 0.84, H * 0.66);
-    ctx.stroke();
-  } else if (isGourami) {
-    // Glowing lemon-yellow dorsal crest highlight + warm apricot pearl sheen along flanks
-    const crestGrad = ctx.createLinearGradient(0, 0, 0, H * 0.28);
-    crestGrad.addColorStop(0.0, 'rgba(255, 244, 162, 0.82)');
-    crestGrad.addColorStop(1.0, 'rgba(255, 224, 118, 0.0)');
-    ctx.fillStyle = crestGrad;
-    ctx.fillRect(W * 0.18, 0, W * 0.72, H * 0.28);
-
-    const midSheen = ctx.createLinearGradient(W * 0.20, 0, W * 0.95, 0);
-    midSheen.addColorStop(0.0, 'rgba(255, 236, 168, 0.0)');
-    midSheen.addColorStop(0.35, 'rgba(255, 232, 146, 0.54)');
-    midSheen.addColorStop(0.8, 'rgba(255, 198, 92, 0.48)');
-    midSheen.addColorStop(1.0, 'rgba(244, 146, 48, 0.18)');
-    ctx.strokeStyle = midSheen;
-    ctx.lineWidth = 10;
-    ctx.beginPath();
-    ctx.moveTo(W * 0.22, H * 0.48);
-    ctx.quadraticCurveTo(W * 0.58, H * 0.44, W * 0.94, H * 0.49);
-    ctx.stroke();
-  } else {
-    // Signature Ember Tetra warm ember wedge + golden lateral shimmer
+  const { length: L, height: H, gill, eye } = bodies[species];
+  const cory = species === 'corydoras', danio = species === 'danio', honey = species === 'gourami';
+  const [canvas, ctx] = makeCanvas(L*4, H*8);
+  ctx.scale(4,4);
+  ctx.translate(0,H);
+  let seed = L;
+  const rnd = () => ((seed = Math.imul(seed,1664525)+1013904223 >>> 0) / 4294967296);
+  const gradient = ctx.createLinearGradient(0,-H*.82,0,H*.85);
+  const spectrum = danio ? ['#534d56','#a7a69b','#e0ded0','#b5bfde','#bba3c3','#e7b5a3','#ffe7d2']
+    : cory ? ['#3c3429','#766348','#aa9676','#c5b492','#968669','#dfcdb1','#fff0cf']
+    : honey ? ['#ad6522','#df902a','#ffa62a','#ee8122','#e06616','#e57d1a','#f5b446']
+    : ['#80341b','#b9480e','#f97f0e','#fa6908','#e34706','#fd7919','#ffc566'];
+  spectrum.forEach((color,i) => gradient.addColorStop(i/6,color));
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0,-H,L,2*H);
+  const wash = (x:number,y:number,w:number,h:number,color:string) => {
     ctx.save();
-    const wedgeGrad = ctx.createLinearGradient(W * 0.46, H * 0.44, W * 0.96, H * 0.52);
-    wedgeGrad.addColorStop(0.0, 'rgba(116, 42, 20, 0.58)');
-    wedgeGrad.addColorStop(0.55, 'rgba(138, 52, 22, 0.66)');
-    wedgeGrad.addColorStop(1.0, 'rgba(110, 36, 18, 0.44)');
-    ctx.fillStyle = wedgeGrad;
-    ctx.beginPath();
-    ctx.moveTo(W * 0.46, H * 0.40);
-    ctx.quadraticCurveTo(W * 0.72, H * 0.45, W * 0.96, H * 0.49);
-    ctx.lineTo(W * 0.96, H * 0.54);
-    ctx.quadraticCurveTo(W * 0.70, H * 0.56, W * 0.49, H * 0.63);
-    ctx.quadraticCurveTo(W * 0.44, H * 0.51, W * 0.46, H * 0.40);
-    ctx.closePath();
-    ctx.fill();
+    ctx.translate(x,y);
+    ctx.scale(w,h);
+    const ink = ctx.createRadialGradient(0,0,0,0,0,1);
+    ink.addColorStop(0,color);
+    ink.addColorStop(1,color.slice(0,7)+'00');
+    ctx.fillStyle = ink;
+    ctx.fillRect(-1,-1,2,2);
     ctx.restore();
-
-    const shimmerGrad = ctx.createLinearGradient(W * 0.26, 0, W * 0.96, 0);
-    shimmerGrad.addColorStop(0.0, 'rgba(255, 232, 165, 0.0)');
-    shimmerGrad.addColorStop(0.25, 'rgba(255, 226, 146, 0.68)');
-    shimmerGrad.addColorStop(0.85, 'rgba(255, 198, 114, 0.55)');
-    shimmerGrad.addColorStop(1.0, 'rgba(255, 185, 96, 0.15)');
-    ctx.strokeStyle = shimmerGrad;
-    ctx.lineWidth = 6;
+  };
+  const stroke = (color:string,width:number,x:number,y:number,...curves:number[]) => {
+    const span = curves[curves.length-2]-x;
+    if (span>44 && x>0) {
+      const fade=ctx.createLinearGradient(x,0,x+span,0);
+      fade.addColorStop(0,color.slice(0,7)+'00');
+      fade.addColorStop(.32,color);
+      fade.addColorStop(1,color);
+      ctx.strokeStyle=fade;
+    } else ctx.strokeStyle = color;
+    ctx.lineWidth = width;
     ctx.beginPath();
-    ctx.moveTo(W * 0.26, H * 0.45);
-    ctx.quadraticCurveTo(W * 0.60, H * 0.41, W * 0.94, H * 0.47);
+    ctx.moveTo(x,y);
+    for(let i=0;i<curves.length;i+=4) ctx.quadraticCurveTo(curves[i],curves[i+1],curves[i+2],curves[i+3]);
     ctx.stroke();
+  };
+  // The silvery abdominal lining ends well before the tail.
+  wash(99,20,78,29, honey ? '#ffbd4244' : cory ? '#fffed9ba' : danio ? '#ffcbaad6' : '#ffac29a5');
+  wash(gill+27,6,51,20, danio ? '#a19abe99' : cory ? '#60523899' : '#962015bb');
+  if (cory) {
+    stroke('#ecead091',5,0,8,42,-7,85,-6,166,-3,L,-5);
+    stroke('#211d21',6.2,0,10,18,0,34,1,105,-3,L,0);
+    stroke('#291e1ce6',2.5,69,24,120,24,182,13,202,10,222,5);
+    wash(226,0,14,7,'#110f14ff');
+    for(let i=0;i<21;i++) {
+      const x=68+i*7.8+rnd()*.9;
+      stroke('#46372c58',2.3,x,-4-rnd()*4,x+3,-13,x+10,-32);
+      stroke('#ffffea52',1.2,x+2,-5,x+5,-12,x+12,-32);
+      stroke('#fffed355',.7,x,4,x+2,12,x+8,24);
+    }
+  } else if (danio) {
+    wash(202,4,150,20,'#749aefdf');
+    wash(118,2,80,25,'#c784c2bb');
+    stroke('#88c6f8c0',7,113,0,225,3,L,1);
+    stroke('#ff825acc',3.6,136,0,256,0,L,-1);
+    stroke('#fff3cdbb',1.6,141,-1,248,-1,L,-2);
+  } else if (honey) {
+    wash(196,1,130,16,'#a6320b80');
+    wash(34,20,57,52,'#394036f0');
+    wash(79,51,69,31,'#1d252bfa');
+    wash(72,-27,43,28,'#ffce5bae');
+  } else {
+    wash(121,-20,97,21,'#ffb527cc');
+    wash(220,0,63,19,'#ff993cca');
+    stroke('#b13008b3',7,53,-10,95,-8,165,-2,222,1,L,0);
+    stroke('#ffbf3fd4',2.2,75,-11,148,-6,L,-3);
+    stroke('#7b1608aa',1.3,139,0,190,2,L,3);
+    wash(253,1,19,12,'#b4210afa');
   }
-
-  // Subtle translucent iridescent overlapping scales along flanks
-  const scaleCols = 17;
-  const scaleRows = 8;
-  const xStart = W * 0.29;
-  const xSpan = W * 0.64;
-  const yStart = H * 0.14;
-  const ySpan = H * 0.68;
-  for (let row = 0; row < scaleRows; row++) {
-    const sy = yStart + (row / (scaleRows - 1)) * ySpan;
-    const rowAlpha = 1 - Math.abs((row / (scaleRows - 1)) - 0.42) * 1.15;
-    if (rowAlpha <= 0.08) continue;
-    const stagger = (row % 2) * (xSpan / scaleCols) * 0.5;
-    for (let col = 0; col < scaleCols; col++) {
-      const sx = xStart + (col / scaleCols) * xSpan + stagger;
-      const r = 6.2 * (1 - (col / scaleCols) * 0.28);
-      ctx.beginPath();
-      ctx.arc(sx, sy, r, -Math.PI * 0.42, Math.PI * 0.42);
-      ctx.strokeStyle = isDanio
-        ? `rgba(255, 250, 255, ${(0.22 * rowAlpha).toFixed(3)})`
-        : `rgba(255, 240, 198, ${(0.21 * rowAlpha).toFixed(3)})`;
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(sx + 0.9, sy + 0.6, r, -Math.PI * 0.36, Math.PI * 0.36);
-      ctx.strokeStyle = isDanio
-        ? `rgba(118, 86, 132, ${(0.11 * rowAlpha).toFixed(3)})`
-        : `rgba(148, 66, 22, ${(0.12 * rowAlpha).toFixed(3)})`;
-      ctx.lineWidth = 0.85;
-      ctx.stroke();
+  // Overlapping scale margins are strongest at grazing angles along the back.
+  const pitch = cory ? 8 : honey ? 8.1 : danio ? 8.5 : 10.6;
+  for(let row=-10;row<=10;row++) {
+    for(let i=0;i<33;i++) {
+      const x=gill+1+(i+(row&1)*.49)*pitch+rnd()*.6;
+      const y=row*pitch*.76-2+3*Math.sin(x*.02)+rnd()*.55;
+      if (x>L || Math.abs(y)>H || (cory && Math.abs(y)<5)) continue;
+      const a = (0.06+rnd()*.2)*(y>9 ? .45 : 1)*(cory ? .45:1);
+      ctx.globalAlpha = a;
+      stroke('#3b1a12',.92,x,y-4,x+5,y,x,y+4);
+      ctx.globalAlpha = a*(.65+rnd());
+      stroke(danio?'#cefffc':'#ffe8a3',.45+rnd()*.85,x-1,y-4,x+1.3,y-2.5,x+1.7,y-.6);
+      if (rnd()>.69) {
+        ctx.fillStyle = '#fff8d6';
+        ctx.fillRect(x,y-3,.45+rnd(),.4+rnd());
+      }
     }
   }
-
-  // Delicate operculum (gill cover) curve + silvery highlight rim
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = isDanio ? 'rgba(255, 250, 255, 0.52)' : 'rgba(255, 236, 194, 0.48)';
-  ctx.lineWidth = 2.6;
-  ctx.beginPath();
-  ctx.moveTo(W * 0.245, H * 0.24);
-  ctx.quadraticCurveTo(W * 0.305, H * 0.50, W * 0.235, H * 0.77);
-  ctx.stroke();
-
-  ctx.strokeStyle = isDanio ? 'rgba(104, 70, 108, 0.42)' : 'rgba(134, 58, 22, 0.45)';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(W * 0.255, H * 0.24);
-  ctx.quadraticCurveTo(W * 0.315, H * 0.50, W * 0.245, H * 0.77);
-  ctx.stroke();
-
-  // Subtle sculpted mouth contour crease near snout tip
-  ctx.strokeStyle = isDanio ? 'rgba(110, 74, 104, 0.40)' : 'rgba(140, 66, 26, 0.42)';
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.moveTo(W * 0.012, H * 0.49);
-  ctx.quadraticCurveTo(W * 0.045, H * 0.54, W * 0.072, H * 0.53);
-  ctx.stroke();
-
-  const tex = finalizeTexture(canvas, true);
-  _fishBodyTexCache[species] = tex;
-  return tex;
+  ctx.globalAlpha = 1;
+  const jaw = cory ? 11 : danio ? -25 : -12;
+  wash(eye[0],-eye[1],22,19,'#352626ab');
+  wash(gill-9,2,16,20,danio?'#93265bdb':cory?'#80754edf':honey?'#917b55fa':'#bc1301fc');
+  wash(gill-6,-9,12,11,danio||cory?'#a2dfefde':'#ffd29aa8');
+  stroke('#46191750',1.5,gill-6,-18,gill+7,8,gill-11,19);
+  stroke('#fff3ba62',1.1,gill-5,-18,gill+9,8,gill-10,20);
+  stroke('#291319df',1.45,0,jaw,6,jaw+2,14,jaw+(cory?-1:5));
+  stroke('#ffe6afcb',.8,0,jaw+1.6,6,jaw+4,13,jaw+(cory?.2:6));
+  wash(12,jaw-3,2.2,1.6,'#411e18ff');
+  // Break up the main washes with clusters of reflective guanine and pigment.
+  for (let i=0;i<230;i++) {
+    const x=rnd()*L, y=(rnd()-.5)*H*1.62;
+    wash(x,y,2+rnd()*13,1+rnd()*7,rnd()<.6?'#33151823':'#ffe7a93b');
+  }
+  for (let i=0;i<2700;i++) {
+    const x=rnd()*L, y=(rnd()-.5)*H*1.52;
+    if (x>gill+6 && rnd()>.24 && (y>1 || y<-35)) continue;
+    ctx.fillStyle = rnd()<.45 ? '#4a23183f': (cory||danio?'#c6ffff76':'#fff39276');
+    ctx.beginPath();
+    ctx.ellipse(x,y,.16+rnd()*.94,.11+rnd()*.48,rnd(),0,2*Math.PI);
+    ctx.fill();
+  }
+  for(let i=0;i<11000;i++) {
+    const x=rnd()*L,y=(rnd()*2-1)*H;
+    ctx.fillStyle = rnd()<.6?'#291c192b':'#fff7cf36';
+    ctx.fillRect(x,y,.17+rnd()*.54,.2+rnd()*.45);
+  }
+  return finalizeTexture(canvas);
 }
 
 function getFishFinTexture(species: FishSpeciesId): THREE.CanvasTexture {
-  const cached = _fishFinTexCache[species];
-  if (cached) return cached;
-
-  const W = 128;
-  const H = 128;
-  const [canvas, ctx] = makeCanvas(W, H);
-  const isDanio = species === 'danio';
-  const isCory = species === 'corydoras';
-  const isGourami = species === 'gourami';
-
-  ctx.clearRect(0, 0, W, H);
-
-  // Translucent base-to-outer-edge feathering gradient (u=0 root -> u=1 tip)
-  const memGrad = ctx.createLinearGradient(0, 0, W, 0);
-  if (isDanio) {
-    memGrad.addColorStop(0.0, 'rgba(232, 174, 210, 0.90)');
-    memGrad.addColorStop(0.38, 'rgba(242, 204, 228, 0.68)');
-    memGrad.addColorStop(0.76, 'rgba(210, 232, 252, 0.42)');
-    memGrad.addColorStop(0.94, 'rgba(235, 244, 255, 0.14)');
-    memGrad.addColorStop(1.0, 'rgba(245, 250, 255, 0.0)');
-  } else if (isCory) {
-    memGrad.addColorStop(0.0, 'rgba(204, 210, 198, 0.85)');
-    memGrad.addColorStop(0.40, 'rgba(226, 230, 222, 0.60)');
-    memGrad.addColorStop(0.78, 'rgba(240, 242, 235, 0.34)');
-    memGrad.addColorStop(0.95, 'rgba(248, 248, 242, 0.12)');
-    memGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-  } else if (isGourami) {
-    memGrad.addColorStop(0.0, 'rgba(244, 168, 42, 0.94)');
-    memGrad.addColorStop(0.42, 'rgba(252, 204, 82, 0.78)');
-    memGrad.addColorStop(0.78, 'rgba(255, 226, 134, 0.50)');
-    memGrad.addColorStop(0.95, 'rgba(255, 240, 184, 0.18)');
-    memGrad.addColorStop(1.0, 'rgba(255, 248, 216, 0.0)');
-  } else {
-    memGrad.addColorStop(0.0, 'rgba(242, 148, 66, 0.92)');
-    memGrad.addColorStop(0.36, 'rgba(248, 178, 92, 0.72)');
-    memGrad.addColorStop(0.76, 'rgba(254, 214, 146, 0.44)');
-    memGrad.addColorStop(0.94, 'rgba(255, 232, 186, 0.14)');
-    memGrad.addColorStop(1.0, 'rgba(255, 240, 210, 0.0)');
-  }
-  ctx.fillStyle = memGrad;
-  ctx.fillRect(0, 0, W, H);
-
-  // Delicate radiating fin rays with soft fine branching near outer third
-  const rayCount = 15;
-  for (let i = 0; i < rayCount; i++) {
-    const t = (i + 0.5) / rayCount;
-    const y0 = H * (0.08 + t * 0.84);
-    const y1 = H * (0.04 + t * 0.92);
-    const ym = (y0 + y1) * 0.5 + (t - 0.5) * 4;
-
-    const rayGrad = ctx.createLinearGradient(0, y0, W * 0.95, y1);
-    if (isDanio) {
-      rayGrad.addColorStop(0.0, 'rgba(255, 236, 246, 0.78)');
-      rayGrad.addColorStop(0.65, 'rgba(220, 238, 255, 0.56)');
-      rayGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-    } else {
-      rayGrad.addColorStop(0.0, 'rgba(255, 218, 152, 0.80)');
-      rayGrad.addColorStop(0.65, 'rgba(255, 234, 184, 0.58)');
-      rayGrad.addColorStop(1.0, 'rgba(255, 244, 214, 0.0)');
+  const [canvas,ctx] = makeCanvas(384,512);
+  const honey=species==='gourami', ember=species==='rasbora';
+  const tint = honey?'#ed770e':ember?'#e24806':species==='danio'?'#615678':'#5d5448';
+  const grad = ctx.createLinearGradient(0,0,384,0);
+  grad.addColorStop(0,tint+(honey?'fc':ember?'e8':'ac'));
+  grad.addColorStop(.52,tint+(honey?'db':ember?'93':'67'));
+  grad.addColorStop(.96,tint+(honey?'be':'48'));
+  grad.addColorStop(1,tint+'0c');
+  ctx.fillStyle=grad;
+  ctx.fillRect(0,0,384,512);
+  // Branch twice along the membrane. The UVs follow the physical rays.
+  const ray = (x:number, y:number, length:number, dy:number, w:number) => {
+    for (let j=0;j<2;j++) {
+      ctx.beginPath();
+      ctx.moveTo(x,y+j*w*.8);
+      ctx.quadraticCurveTo(x+length*.5,y+dy*.26+j*w*.8,x+length,y+dy+j*w*.8);
+      ctx.strokeStyle=j?'#fff5cc85':honey?'#a7490790':ember?'#9b351fc0':'#332e2cc1';
+      ctx.lineWidth=j?w*.64:w;
+      ctx.stroke();
     }
-
-    ctx.strokeStyle = rayGrad;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(0, y0);
-    ctx.quadraticCurveTo(W * 0.48, ym, W * 0.96, y1);
-    ctx.stroke();
-
-    // Subtle warm shadow beside each ray for depth
-    ctx.strokeStyle = isDanio ? 'rgba(156, 108, 148, 0.18)' : 'rgba(182, 86, 30, 0.20)';
-    ctx.lineWidth = 0.9;
-    ctx.beginPath();
-    ctx.moveTo(0, y0 + 1.4);
-    ctx.quadraticCurveTo(W * 0.48, ym + 1.4, W * 0.90, y1 + 1.4);
-    ctx.stroke();
+  };
+  for(let i=0;i<=16;i++) {
+    const y=i*32;
+    ray(0,y,193,0,4.2);
+    for(let sign of [-1,1]) {
+      ray(193,y,115,sign*6.8,2.8);
+      for(let fork of [-1,1]) ray(308,y+sign*6.8,74,sign*3+fork*3,1.55);
+    }
   }
-
-  // Soft vertical alpha feathering along leading/trailing edges (v=0 and v=1)
-  ctx.globalCompositeOperation = 'destination-in';
-  const vMask = ctx.createLinearGradient(0, 0, 0, H);
-  vMask.addColorStop(0.0, 'rgba(255,255,255,0.0)');
-  vMask.addColorStop(0.07, 'rgba(255,255,255,0.92)');
-  vMask.addColorStop(0.5, 'rgba(255,255,255,1.0)');
-  vMask.addColorStop(0.93, 'rgba(255,255,255,0.92)');
-  vMask.addColorStop(1.0, 'rgba(255,255,255,0.0)');
-  ctx.fillStyle = vMask;
-  ctx.fillRect(0, 0, W, H);
-  ctx.globalCompositeOperation = 'source-over';
-
-  const tex = finalizeTexture(canvas, true);
-  _fishFinTexCache[species] = tex;
-  return tex;
+  for (const edge of [0,507]) {
+    ctx.fillStyle = honey?'#ffd73aee':ember?'#9f3b24b2':'#423229ad';
+    ctx.fillRect(0,edge,384,5);
+  }
+  ctx.fillStyle=honey?'#ffdc42e0':'#ffecca69';
+  ctx.fillRect(375,0,7,512);
+  return finalizeTexture(canvas);
 }
 
 function getShrimpShellTexture(species: 'shrimp' | 'blueShrimp'): THREE.CanvasTexture {
@@ -911,7 +737,8 @@ function getShrimpShellTexture(species: 'shrimp' | 'blueShrimp'): THREE.CanvasTe
 
   const W = 128;
   const H = 128;
-  const [canvas, ctx] = makeCanvas(W, H);
+  const [canvas, ctx] = makeCanvas(W * 2, H * 2);
+  ctx.scale(2, 2);
   const isBlue = species === 'blueShrimp';
 
   // Top (dorsal ridge y=0) to translucent ventral margin (y=H)
@@ -919,13 +746,13 @@ function getShrimpShellTexture(species: 'shrimp' | 'blueShrimp'): THREE.CanvasTe
   if (isBlue) {
     grad.addColorStop(0.0, '#183f8f');
     grad.addColorStop(0.32, '#2a62c4');
-    grad.addColorStop(0.68, '#4f92e6');
-    grad.addColorStop(1.0, '#8bc4fa');
+    grad.addColorStop(0.68, '#134490');
+    grad.addColorStop(1.0, '#245e9b');
   } else {
     grad.addColorStop(0.0, '#a81c16');
     grad.addColorStop(0.32, '#dc3424');
-    grad.addColorStop(0.68, '#f05e42');
-    grad.addColorStop(1.0, '#ff997a');
+    grad.addColorStop(0.68, '#ae1116');
+    grad.addColorStop(1.0, '#cf3830');
   }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
@@ -959,6 +786,27 @@ function getShrimpShellTexture(species: 'shrimp' | 'blueShrimp'): THREE.CanvasTe
     ctx.fill();
   }
 
+  // Overlapping abdominal plates, a pale racing stripe and shadow at each hinge.
+  for (let plate = 0; plate < 6; plate++) {
+    const x = 51 + plate * 12;
+    for (let i = 0; i < 2; i++) {
+      ctx.strokeStyle = i ? '#fff3c43d' : (isBlue ? '#14295880' : '#88141899');
+      ctx.lineWidth = i ? .5 : 1.1;
+      ctx.beginPath();
+      ctx.moveTo(x + i, 2);
+      ctx.quadraticCurveTo(x - 8 + i, 64, x + 3 + i, H);
+      ctx.stroke();
+    }
+  }
+  ctx.fillStyle = isBlue ? '#87e2ff99' : '#ffc08399';
+  ctx.fillRect(13, 0, 98, 4);
+  for(let i=0;i<1400;i++) {
+    const x=64+62*Math.sin(i*345.47),y=64+61*Math.cos(i*10.32);
+    ctx.fillStyle=i%4===0?'#fff9ce71':isBlue?'#06153564':'#75011856';
+    ctx.beginPath();
+    ctx.ellipse(x,y,.12+i%6*.12,.22+i%8*.38,i*.03,0,Math.PI*2);
+    ctx.fill();
+  }
   const tex = finalizeTexture(canvas, true);
   _shrimpTexCache[species] = tex;
   return tex;
@@ -969,14 +817,15 @@ function getSnailShellTexture(): THREE.CanvasTexture {
 
   const W = 256;
   const H = 128;
-  const [canvas, ctx] = makeCanvas(W, H);
+  const [canvas, ctx] = makeCanvas(W * 2, H * 2);
+  ctx.scale(2, 2);
 
   // u=0 innermost older whorl (rich mahogany-caramel) -> u=1 outer aperture (warm honey-amber)
   const baseGrad = ctx.createLinearGradient(0, 0, W, 0);
   baseGrad.addColorStop(0.0, '#5a2b10');
   baseGrad.addColorStop(0.28, '#8a461a');
-  baseGrad.addColorStop(0.62, '#bc6c2c');
-  baseGrad.addColorStop(0.88, '#d98f44');
+  baseGrad.addColorStop(0.62, '#b74412');
+  baseGrad.addColorStop(0.88, '#ff9f27');
   baseGrad.addColorStop(1.0, '#e5a75e');
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, W, H);
@@ -995,12 +844,12 @@ function getSnailShellTexture(): THREE.CanvasTexture {
 
   // Concentric growth-rib striations along spiral growth
   for (let x = 2; x < W; x += 4) {
-    const wave = Math.sin(x * 0.29) * 0.5 + 0.5;
+    const wave = Math.sin(x * 2.343) * 0.5 + 0.5;
     ctx.strokeStyle =
       x % 8 === 0
         ? `rgba(74, 34, 12, ${(0.18 + wave * 0.16).toFixed(3)})`
         : `rgba(255, 222, 162, ${(0.10 + wave * 0.12).toFixed(3)})`;
-    ctx.lineWidth = x % 12 === 0 ? 1.8 : 1.0;
+    ctx.lineWidth = .18 + wave*.48;
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x + 1.5, H);
@@ -1019,6 +868,27 @@ function getSnailShellTexture(): THREE.CanvasTexture {
     ctx.fill();
   }
 
+  for(let i=0;i<180;i++) {
+    const x = W*(.28+.72*Math.sqrt(i/180));
+    ctx.strokeStyle=i%3===0?'#8426103b':'#ffe7b02f';
+    ctx.lineWidth=.18+(i%4)*.11;
+    ctx.beginPath();
+    ctx.moveTo(x,0);
+    ctx.bezierCurveTo(x+2,35,x-2,90,x,H);
+    ctx.stroke();
+  }
+  for(const y of [46,82]) {
+    const seam=ctx.createLinearGradient(0,y-8,0,y+8);
+    seam.addColorStop(0,'#210d0500');
+    seam.addColorStop(.5,'#40180c9e');
+    seam.addColorStop(1,'#210d0500');
+    ctx.fillStyle=seam;
+    ctx.fillRect(0,y-8,W,16);
+  }
+  ctx.fillStyle='#6b190c6e';
+  ctx.fillRect(W-9,0,7,H);
+  ctx.fillStyle='#ffd98b';
+  ctx.fillRect(W-1.5,0,1.5,H);
   const tex = finalizeTexture(canvas, true);
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -1031,7 +901,8 @@ function getFoodMorselTexture(): THREE.CanvasTexture {
 
   const W = 64;
   const H = 64;
-  const [canvas, ctx] = makeCanvas(W, H);
+  const [canvas, ctx] = makeCanvas(W * 2, H * 2);
+  ctx.scale(2, 2);
 
   const grad = ctx.createRadialGradient(W * 0.42, H * 0.42, 4, W * 0.5, H * 0.5, W * 0.55);
   grad.addColorStop(0.0, '#e6a34a');
@@ -1061,108 +932,80 @@ function getFoodMorselTexture(): THREE.CanvasTexture {
 }
 
 // Sculpted anatomical fish torso tuned per species (fusiform tetra/danio, flat-bellied corydoras, deep oval gourami!)
-function buildFishBodyGeometry(species: FishSpeciesId): THREE.BufferGeometry {
-  const isDanio = species === 'danio';
-  const isCory = species === 'corydoras';
-  const isGourami = species === 'gourami';
-  const numRings = 13;
-  const radialSegs = 12;
-  const zFront = isDanio ? 0.154 : isGourami ? 0.148 : isCory ? 0.118 : 0.136;
-  const zBack = isDanio ? -0.142 : isGourami ? -0.140 : isCory ? -0.114 : -0.124;
+function unpack16(base64: string) {
+  const data = atob(base64);
+  const result = new Int16Array(data.length/2);
+  for (let i=0; i<result.length; i++) {
+    result[i] = data.charCodeAt(2*i) | data.charCodeAt(2*i+1)<<8;
+  }
+  return result;
+}
 
-  const positions: number[] = [];
-  const uvs: number[] = [];
+function buildFishBodyGeometry(species: FishSpeciesId) {
+  const { length, nose, height, xyz } = bodies[species];
+  const vertices = Float32Array.from(unpack16(xyz), v => v/100000);
+  const uv = new Float32Array(vertices.length/3*2);
+  for (let i=0; i<vertices.length/3; i++) {
+    uv[2*i] = (nose-1000*vertices[3*i+2])/length;
+    uv[2*i+1] = .5+500*vertices[3*i+1]/height;
+  }
+  const quad = unpack16(bodyQuads);
   const indices: number[] = [];
-
-  const profile = (s: number) => {
-    const cheek = Math.exp(-Math.pow((s - 0.24) / 0.14, 2));
-    const midBulge = Math.sin(Math.pow(s, isCory ? 0.62 : 0.72) * Math.PI);
-    const tailFloor = (isGourami ? 0.28 : 0.24) * Math.pow(s, 1.5);
-
-    const maxW = isDanio ? 0.044 : isGourami ? 0.038 : isCory ? 0.056 : 0.049;
-    const maxTop = isDanio ? 0.056 : isGourami ? 0.088 : isCory ? 0.068 : 0.066;
-    const maxBot = isDanio ? 0.052 : isGourami ? 0.092 : isCory ? 0.044 : 0.062;
-
-    const widthEnv = Math.max(0.08, midBulge * 0.92 + cheek * (isCory ? 0.24 : 0.16) + tailFloor * 0.32);
-    const topEnv = Math.max(0.10, Math.sin(Math.pow(s, isCory ? 0.64 : 0.78) * Math.PI) * 0.94 + tailFloor * 0.72);
-    const botEnv = Math.max(0.10, Math.sin(Math.pow(s, isCory ? 0.56 : 0.65) * Math.PI) * 0.96 + cheek * 0.06 + tailFloor * 0.68);
-
-    const rx = maxW * widthEnv;
-    const ryTop = maxTop * topEnv;
-    const ryBot = maxBot * botEnv;
-    const yCenter = isCory
-      ? -0.010 * Math.pow(1 - s, 1.8) // Gently sloped bottom-feeder snout!
-      : (isDanio ? 0.008 : 0.004) * Math.pow(1 - s, 2.2) - 0.003 * Math.sin(s * Math.PI);
-    return { rx, ryTop, ryBot, yCenter };
-  };
-
-  for (let i = 0; i < numRings; i++) {
-    // Keep inner rings away from exact 0/1 poles so caps are always non-degenerate
-    const s = 0.025 + (i / (numRings - 1)) * 0.95;
-    const z = THREE.MathUtils.lerp(zFront, zBack, s);
-    const { rx, ryTop, ryBot, yCenter } = profile(s);
-
-    // Subtle mouth lip indentation right near the snout tip
-    const mouthPinch = s < 0.09 ? Math.exp(-Math.pow((s - 0.03) / 0.035, 2)) : 0;
-
-    for (let j = 0; j <= radialSegs; j++) {
-      const theta = (j / radialSegs) * Math.PI * 2;
-      const sinT = Math.sin(theta);
-      const cosT = Math.cos(theta);
-
-      // Subtle dorsal spine ridge pinch along upper back
-      const dorsalPinch = cosT > 0.55 ? 1.0 - Math.pow((cosT - 0.55) / 0.45, 2) * 0.22 : 1.0;
-      // Slight rounded belly keel softness
-      const ventralFull = cosT < -0.25 ? 1.0 + Math.abs(cosT + 0.25) * 0.08 : 1.0;
-      const x = rx * sinT * dorsalPinch * ventralFull;
-      const y = yCenter + (cosT >= 0 ? ryTop : ryBot) * cosT;
-      const zOff = mouthPinch * (-0.0035 * Math.exp(-Math.pow(cosT + 0.08, 2) * 14));
-
-      positions.push(x, y, z + zOff);
-      // Both flanks map cleanly to side-profile fish texture: u=s (nose->tail), v=0 (belly)->1 (dorsal)
-      uvs.push(s, 0.5 + 0.5 * cosT);
-    }
+  for(let i=0; i<quad.length; i+=4) {
+    const [a,b,c,d] = quad.subarray(i,i+4);
+    indices.push(a,b,c,a,c,d);
   }
-
-  const stride = radialSegs + 1;
-  for (let i = 0; i < numRings - 1; i++) {
-    for (let j = 0; j < radialSegs; j++) {
-      const a = i * stride + j;
-      const b = (i + 1) * stride + j;
-      const c = (i + 1) * stride + (j + 1);
-      const d = i * stride + (j + 1);
-      indices.push(a, d, b);
-      indices.push(d, c, b);
-    }
-  }
-
-  // Closed rounded nose apex (+Z)
-  const noseIdx = positions.length / 3;
-  const noseY = isDanio ? 0.009 : 0.004;
-  positions.push(0, noseY, zFront + 0.002);
-  uvs.push(0.0, 0.52);
-  for (let j = 0; j < radialSegs; j++) {
-    indices.push(noseIdx, j + 1, j);
-  }
-
-  // Closed caudal peduncle apex (-Z)
-  const tailIdx = positions.length / 3;
-  const lastRow = (numRings - 1) * stride;
-  positions.push(0, 0, zBack - 0.003);
-  uvs.push(1.0, 0.5);
-  for (let j = 0; j < radialSegs; j++) {
-    indices.push(tailIdx, lastRow + j, lastRow + j + 1);
-  }
-
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('position',new THREE.BufferAttribute(vertices,3));
+  geo.setAttribute('uv',new THREE.BufferAttribute(uv,2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
 }
 
-// Parametric UV-mapped translucent fin blade (u: root->tip, v: leading->trailing edge)
+// Individual eye sockets follow the curved skull, with one continuous
+// cornea over the pupil and flecked iris. All details share one draw call.
+function buildEyes(species:FishSpeciesId, body:THREE.Mesh) {
+  const { eye:[along,up,orbit],nose }=bodies[species];
+  const radius=orbit*(species==='corydoras'?.94:.87);
+  const p:number[]=[], colors:number[]=[], faces:number[]=[];
+  const ray = new THREE.Raycaster();
+  const segments=32;
+  const iris = species==='rasbora'?'#ee9e21':species==='corydoras'?'#746344':species==='gourami'?'#b98246':'#bdb9a8';
+  for(const side of [-1,1]) {
+    const rings = [0,.28,.54,.59,.62,.72,.88,.95,.99,1.06,1.14];
+    const start=p.length/3;
+    for (const [j,r] of rings.entries()) {
+      for(let i=0;i<segments;i++){
+        const a=i*Math.PI*2/segments;
+        const x=r*Math.cos(a),y=r*Math.sin(a);
+        const py=(up+radius*y)*.001,pz=(nose-along+radius*x)*.001;
+        ray.set(new THREE.Vector3(.1,py,pz),new THREE.Vector3(-1,0,0));
+        const sx=ray.intersectObject(body,false)[0]?.point.x ?? .001;
+        const bulge=.00085+.0041*(1-r*r);
+        p.push(side*(sx+bulge),py,pz);
+        const color=new THREE.Color(j<4?'#06070c':j===4?'#f5d284':j<8?iris:'#291d18');
+        if (j>=5&&j<8) color.multiplyScalar(.84+.24*Math.sin(99*a)-.32*y);
+        if (j<4 && y>.1) color.lerp(new THREE.Color('#667e89'),.20*y);
+        if (j===1 && (i===5 || i===6)) color.set('#ffffff');
+        if (j===2 && i===5) color.set('#a6bdd1');
+        if (j===2 && i===22) color.set('#617c87');
+        colors.push(color.r,color.g,color.b);
+        if (j===0) continue;
+        const k=start+j*segments+i,l=start+j*segments+(i+1)%segments;
+        if (side===1) faces.push(k,k-segments,l,l,k-segments,l-segments);
+        else faces.push(k,l,k-segments,l,l-segments,k-segments);
+      }
+    }
+  }
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+  geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  geo.setIndex(faces);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function buildFinBladeGeometry(
   segU: number,
   segV: number,
@@ -1206,8 +1049,8 @@ function buildFinBladeGeometry(
 // arched pleon segments along a natural curved spine). Seam placed on underside belly with
 // welded normals so there is ZERO forehead crease and ZERO hollow gaps!
 function buildShrimpBodyGeometry(): THREE.BufferGeometry {
-  const spineRings = 26;
-  const radialSegs = 12;
+  const spineRings = 48;
+  const radialSegs = 18;
 
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -1217,33 +1060,22 @@ function buildShrimpBodyGeometry(): THREE.BufferGeometry {
   const evalSpine = (s: number) => {
     // z runs from +0.088 (rostrum base) down to -0.136 (tail base)
     const z = THREE.MathUtils.lerp(0.088, -0.136, s);
-    // Natural arched back: thorax sits ~0.048, crests gently at 2nd-3rd abdominal segment ~0.055, curves down to 0.015
-    const y =
-      s < 0.42
-        ? 0.047 + Math.sin((s / 0.42) * Math.PI * 0.5) * 0.008
-        : 0.055 - Math.pow((s - 0.42) / 0.58, 1.65) * 0.040;
-
-    // Cross-section envelope: tapers smoothly to nose, full carapace, gentle narrowing along arched abdomen
-    let rx: number;
-    let ryTop: number;
-    let ryBot: number;
-    if (s < 0.44) {
-      const u = s / 0.44;
-      const env = Math.sin(Math.pow(u, 0.58) * Math.PI * 0.56 + 0.16);
-      rx = 0.029 * env;
-      ryTop = 0.031 * env;
-      ryBot = 0.023 * env;
-    } else {
-      const u = (s - 0.44) / 0.56; // 0 -> 1 along 6 abdominal segments
-      const taper = 1.0 - Math.pow(u, 1.15) * 0.64;
-      // Subtle 6-segment overlapping tergite scallops along the abdomen!
-      const segWave = Math.sin(u * 6.0 * Math.PI * 2.0 - Math.PI * 0.5) * 0.055;
-      const sc = Math.max(0.28, taper + segWave * (1.0 - u * 0.3));
-      rx = 0.0275 * sc;
-      ryTop = 0.0295 * sc;
-      ryBot = 0.020 * sc;
-    }
-
+    // The carapace slopes up to the rostrum. The pleura hang below the
+    // first abdominal segments, then narrow sharply at the tail flexure.
+    const stations = [
+      [0,.067,.055,.005],[.075,.071,.042,.013],[.19,.073,.029,.019],
+      [.32,.072,.022,.021],[.425,.066,.021,.020],[.51,.068,.018,.021],
+      [.6,.071,.019,.021],[.69,.069,.024,.019],[.8,.059,.029,.013],
+      [.92,.046,.027,.009],[1,.038,.026,.006],
+    ];
+    let i=0;
+    while(i<stations.length-2 && s>stations[i+1][0]) i++;
+    const left=stations[i],right=stations[i+1];
+    const blend=(s-left[0])/(right[0]-left[0]);
+    const coord=(axis:number)=>THREE.MathUtils.lerp(left[axis],right[axis],blend);
+    const y=(coord(1)+coord(2))/2;
+    const shell=s<.42?1:1-.032*Math.cos((s-.42)/.58*12*Math.PI);
+    const rx=coord(3)*shell,ryTop=(coord(1)-y)*shell,ryBot=(y-coord(2))*shell;
     return { y, z, rx, ryTop, ryBot };
   };
 
@@ -1276,7 +1108,7 @@ function buildShrimpBodyGeometry(): THREE.BufferGeometry {
       const wz = z + ly * sinP;
 
       positions.push(lx, wy, wz);
-      uvs.push(s, 0.5 - 0.5 * cosT);
+      uvs.push(s, 0.5 + 0.5 * cosT);
     }
   }
 
@@ -1294,7 +1126,7 @@ function buildShrimpBodyGeometry(): THREE.BufferGeometry {
 
   // Smoothly closed nose apex (+Z)
   const frontApex = positions.length / 3;
-  positions.push(0, 0.049, 0.091);
+  positions.push(0, 0.062, 0.091);
   uvs.push(0, 0.48);
   for (let j = 0; j < radialSegs; j++) {
     indices.push(frontApex, j + 1, j);
@@ -1303,7 +1135,7 @@ function buildShrimpBodyGeometry(): THREE.BufferGeometry {
   // Smoothly closed tail base apex (-Z)
   const backApex = positions.length / 3;
   const lastRow = (spineRings - 1) * stride;
-  positions.push(0, 0.014, -0.140);
+  positions.push(0, 0.031, -0.140);
   uvs.push(1, 0.5);
   for (let j = 0; j < radialSegs; j++) {
     indices.push(backApex, lastRow + j, lastRow + j + 1);
@@ -1404,17 +1236,17 @@ function buildJointedLegGeometry(
 
 // True procedural logarithmic planispiral coiled Ramshorn snail shell (~2.4 turns, concentric growth ribs)
 function buildRamshornShellGeometry(): THREE.BufferGeometry {
-  const turns = 2.4;
-  const steps = 32;
-  const radialSegs = 8;
+  const turns = 3.55;
+  const steps = 188;
+  const radialSegs = 18;
 
-  const rMin = 0.0046;
+  const rMin = 0.00095;
   const rMax = 0.0365;
-  const aMin = 0.0032;
-  const aMax = 0.0218;
+  const aMin = 0.0011;
+  const aMax = 0.0238;
   const totalAngle = turns * Math.PI * 2;
   // Aperture ends at bottom-front opening forward toward +Z right above the snail's neck
-  const thetaEnd = -Math.PI * 0.5 + 0.14;
+  const thetaEnd = -2.61;
   const thetaStart = thetaEnd - totalAngle;
   const lnRatioR = Math.log(rMax / rMin);
 
@@ -1431,8 +1263,8 @@ function buildRamshornShellGeometry(): THREE.BufferGeometry {
     const theta = thetaStart + t * totalAngle;
     const R = rMin * Math.pow(rMax / rMin, t);
     // Subtle concentric growth-rib ripples + gentle aperture lip flare at outer opening
-    const rib = 1.0 + 0.028 * Math.sin(t * turns * Math.PI * 2 * 14);
-    const lipFlare = t > 0.92 ? 1.0 + Math.pow((t - 0.92) / 0.08, 2) * 0.11 : 1.0;
+    const rib = 1.0 + 0.0027 * Math.sin(t * turns * Math.PI * 2 * 18);
+    const lipFlare = t > 0.986 ? 1.0 + Math.pow((t - 0.986) / 0.014, 2) * 0.06 : 1.0;
     const a = aMin * Math.pow(aMax / aMin, t) * rib * lipFlare;
 
     const sinT = Math.sin(theta);
@@ -1464,7 +1296,7 @@ function buildRamshornShellGeometry(): THREE.BufferGeometry {
       const cosP = Math.cos(phi);
       const sinP = Math.sin(phi);
       // Slightly discoidal laterally compressed whorl cross-section
-      const px = a * 0.84 * sinP;
+      const px = a * 0.91 * sinP;
       const py = cy + a * cosP * ny;
       const pz = cz + a * cosP * nz;
       positions.push(px, py, pz);
@@ -1517,31 +1349,34 @@ function buildRamshornShellGeometry(): THREE.BufferGeometry {
 
 // Sculpted fleshy snail muscular foot with flat y=0.001 sole, wavy creeping margin, and rounded snout
 function buildSnailFootGeometry(): THREE.BufferGeometry {
-  const numRings = 9;
-  const radialSegs = 9;
-  const zFront = 0.074;
-  const zBack = -0.068;
+  const numRings = 35;
+  const radialSegs = 20;
+  const zFront = 0.078;
+  const zBack = -0.046;
 
   const positions: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
 
-  const bodyCol = new THREE.Color('#e9cfa8');
-  const marginCol = new THREE.Color('#f7e6c9');
-  const headCol = new THREE.Color('#d8b68c');
+  const bodyCol = new THREE.Color('#b54425');
+  const marginCol = new THREE.Color('#ffd79e');
+  const headCol = new THREE.Color('#e06b42');
   const tmpCol = new THREE.Color();
 
   for (let i = 0; i < numRings; i++) {
-    const s = 0.03 + (i / (numRings - 1)) * 0.94;
+    const s = .008 + .972*(.5-.5*Math.cos(i*Math.PI/(numRings-1)));
     const z = THREE.MathUtils.lerp(zFront, zBack, s);
 
     // Snout fullness near front, broad mid-foot, gently tapered creeping tail
     const snoutLobe = Math.exp(-Math.pow((s - 0.14) / 0.14, 2));
     const midArch = Math.sin(Math.pow(s, 0.78) * Math.PI);
-    const wave = 1.0 + 0.08 * Math.sin(s * Math.PI * 5.0);
+    const wave = 1 + .042*Math.sin(s*31) + .031*Math.sin(s*56);
+    const mantle = Math.exp(-(((s-.409)/.214)**2));
+    const rounding = Math.sqrt(Math.min(1,s/.066));
 
-    const halfW = (0.015 + 0.022 * midArch + 0.008 * snoutLobe) * wave;
-    const crestH = 0.011 + 0.017 * midArch + 0.007 * snoutLobe;
+    const tailTaper = 1 - Math.pow(s, 3)*0.84;
+    const halfW = (.010 + .015*midArch + .005*snoutLobe) * wave * tailTaper * rounding;
+    const crestH = (.008 + .011*midArch + .014*snoutLobe + .038*mantle) * tailTaper * rounding;
 
     for (let j = 0; j <= radialSegs; j++) {
       const theta = (j / radialSegs) * Math.PI * 2;
@@ -1563,11 +1398,16 @@ function buildSnailFootGeometry(): THREE.BufferGeometry {
         y = 0.001;
       }
 
-      positions.push(x, y, z);
+      const neck = Math.max(0, y-.012);
+      y += .006*(1-rounding);
+      x *= 1-5*neck;
+      const fold = Math.sin(s*53+sinT*7)*.00065;
+      positions.push(x + fold*sinT, y, z + fold*cosT);
 
       // Subtle warm organic coloring: paler translucent creeping margin, slightly richer head/neck
       const marginMix = Math.max(0, 1 - (y - 0.001) / 0.012);
       tmpCol.copy(bodyCol).lerp(headCol, snoutLobe * 0.45).lerp(marginCol, marginMix * 0.65);
+      tmpCol.multiplyScalar(.9+.13*Math.cos(s*47+sinT*6)+.11*Math.sin(sinT*35+i*49));
       colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
     }
   }
@@ -1586,7 +1426,7 @@ function buildSnailFootGeometry(): THREE.BufferGeometry {
 
   // Cute rounded snout tip (+Z)
   const snoutIdx = positions.length / 3;
-  positions.push(0, 0.0085, zFront + 0.003);
+  positions.push(0, .007, zFront+.00025);
   colors.push(headCol.r, headCol.g, headCol.b);
   for (let j = 0; j < radialSegs; j++) {
     indices.push(snoutIdx, j + 1, j);
@@ -1614,12 +1454,13 @@ function buildTaperingTentacleGeometry(side: number): THREE.BufferGeometry {
   const pts: Array<[number, number, number]> = [
     [0, 0, 0],
     [side * 0.008, 0.009, 0.015],
-    [side * 0.017, 0.018, 0.030],
-    [side * 0.025, 0.023, 0.044],
-    [side * 0.030, 0.024, 0.055],
+    [side * 0.022, 0.015, 0.030],
+    [side * 0.037, 0.014, 0.043],
+    [side * 0.052, 0.009, 0.054],
   ];
-  const radii = [0.0046, 0.0036, 0.0026, 0.0017, 0.0009];
-  return buildJointedLegGeometry(pts, radii, 4);
+  const curve = new THREE.CatmullRomCurve3(pts.map(v=>new THREE.Vector3(...v)));
+  return buildJointedLegGeometry(curve.getPoints(16).map(p=>[p.x,p.y,p.z]),
+    Array.from({length:17},(_,i)=>.0021-.0018*i/16),6);
 }
 
 // Organic irregular fish-food flake/granule geometry
@@ -1694,6 +1535,9 @@ const sharedVertexEyeMat = new THREE.MeshStandardMaterial({
 });
 
 interface FishSpeciesAssets {
+  finX:number;
+  finY:number;
+  finZ:number;
   bodyGeo: THREE.BufferGeometry;
   staticFinsGeo: THREE.BufferGeometry;
   leftFinGeo: THREE.BufferGeometry;
@@ -1725,6 +1569,9 @@ function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
     const tint = new THREE.Color('#ffffff').offsetHSL(h * 0.65, 0.02, h * 0.2);
     return new THREE.MeshStandardMaterial({
       map: bodyTex,
+      emissiveMap: bodyTex,
+      emissive: isDanio ? '#84bfff' : isCory ? '#b5e3ce' : '#ffab48',
+      emissiveIntensity: 0.22,
       color: tint,
       roughness: isDanio ? 0.24 : isGourami ? 0.26 : 0.30,
       metalness: isDanio ? 0.16 : isGourami ? 0.14 : 0.08,
@@ -1734,6 +1581,10 @@ function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
     const tint = new THREE.Color('#ffffff').offsetHSL(h * 0.65, 0.02, h * 0.2);
     return new THREE.MeshStandardMaterial({
       map: finTex,
+      emissive: '#fff0cb',
+      emissiveMap: finTex,
+      emissiveIntensity: 0.08,
+      forceSinglePass: true,
       color: tint,
       roughness: 0.38,
       metalness: isDanio || isGourami ? 0.08 : 0.04,
@@ -1747,93 +1598,78 @@ function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
 
   const bodyGeo = buildFishBodyGeometry(species);
 
-  const irisHex = isDanio ? '#dde8f5' : isCory ? '#d4d8cf' : isGourami ? '#f5cf6e' : '#e8b354';
-  const irisGeo = new THREE.SphereGeometry(isCory ? 0.019 : 0.0172, 8, 6);
-  irisGeo.scale(0.68, 1.0, 1.0);
-  const pupilGeo = new THREE.SphereGeometry(isCory ? 0.0124 : 0.0112, 7, 5);
-  pupilGeo.scale(0.65, 1.0, 1.0);
-  const dotGeo = new THREE.SphereGeometry(0.0040, 5, 4);
-
-  const eyeX = isDanio ? 0.031 : isGourami ? 0.028 : isCory ? 0.035 : 0.034;
-  const eyeY = isDanio ? 0.015 : isGourami ? 0.018 : isCory ? 0.017 : 0.014;
-  const eyeZ = isDanio ? 0.100 : isGourami ? 0.095 : isCory ? 0.072 : 0.086;
-
-  // Collapse all 6 eye meshes (left/right iris + pupil + specular catchlight) into 1 single draw call!
-  const irisPair = colorizeGeo(mergeTwoSides(irisGeo, eyeX, eyeY, eyeZ), irisHex);
-  const pupilPair = colorizeGeo(mergeTwoSides(pupilGeo, eyeX + 0.0062, eyeY + 0.0005, eyeZ + 0.0018), '#0e0b0c');
-  const catchPair = colorizeGeo(mergeTwoSides(dotGeo, eyeX + 0.0112, eyeY + 0.0055, eyeZ + 0.0052), '#ffffff');
-  const eyesGeo = mergeGeometries([irisPair, pupilPair, catchPair], false) ?? irisPair;
-  irisPair.dispose();
-  pupilPair.dispose();
-  catchPair.dispose();
-
-  // Merge all static bodyPivot fins (dorsal + anal + pelvic pair) into 1 single draw call!
+  const surface = new THREE.Mesh(bodyGeo, bodyMats[0]);
+  const eyesGeo = buildEyes(species,surface);
+  const {nose, gill} = bodies[species];
+  const ray = new THREE.Raycaster();
   const staticFinParts: THREE.BufferGeometry[] = [];
-  const dorsalGeo = buildFinBladeGeometry(5, 5, (u, v) => {
-    const rootZ = isGourami
-      ? THREE.MathUtils.lerp(0.024, -0.098, v)
-      : isCory
-        ? THREE.MathUtils.lerp(0.046, -0.028, v)
-        : THREE.MathUtils.lerp(0.022, -0.044, v);
-    const rootY = (isDanio ? 0.046 : isGourami ? 0.076 : isCory ? 0.058 : 0.055) - v * (isGourami ? 0.022 : 0.012);
-    const finH = (isDanio ? 0.056 : isGourami ? 0.068 : isCory ? 0.078 : 0.068) * Math.sin(Math.pow(v, isGourami ? 0.48 : 0.62) * Math.PI * 0.88 + 0.18);
-    const sweepBack = -u * (isGourami ? 0.058 + v * 0.024 : 0.042 + v * 0.018);
-    const tipCurve = Math.sin(u * Math.PI) * 0.006;
-    const x = Math.sin(u * Math.PI * 0.8) * (v - 0.5) * 0.003;
-    return [x, rootY + u * finH + tipCurve, rootZ + sweepBack];
-  });
-  staticFinParts.push(dorsalGeo);
 
-  const analGeo = buildFinBladeGeometry(4, 4, (u, v) => {
-    const rootZ = isGourami
-      ? THREE.MathUtils.lerp(0.028, -0.108, v)
-      : THREE.MathUtils.lerp(-0.026, -0.082, v);
-    const rootY = -(isDanio ? 0.038 : isGourami ? 0.072 : isCory ? 0.032 : 0.044) + v * (isGourami ? 0.026 : 0.014);
-    const finDrop = (isDanio ? 0.038 : isGourami ? 0.062 : 0.042) * Math.sin(Math.pow(v, 0.55) * Math.PI * 0.85 + 0.22);
-    const sweepBack = -u * (isGourami ? 0.044 + v * 0.018 : 0.028 + v * 0.012);
-    return [0, rootY - u * finDrop, rootZ + sweepBack];
-  });
-  staticFinParts.push(analGeo);
-
+  // The leading spine, soft rays and trailing corner have distinct profiles.
+  // Root heights are sampled once from the exported dorsal and ventral ridges.
+  function median(sign:number, from:number, to:number, edge:number[][]) {
+    const count=24;
+    const root:number[]=[];
+    for(let i=0;i<=count;i++) {
+      const z=(nose-THREE.MathUtils.lerp(from,to,i/count))*.001;
+      ray.set(new THREE.Vector3(.0001,sign*.2,z),new THREE.Vector3(0,-sign,0));
+      const hit=ray.intersectObject(surface,false)[0];
+      root.push((hit?.point.y ?? 0)-sign*.003);
+    }
+    const rim=new THREE.CatmullRomCurve3(edge.map(([x,y])=>new THREE.Vector3(0,y*.001,(nose-x)*.001)));
+    const blade=buildFinBladeGeometry(6,count,(u,v)=>{
+      const outer=rim.getPoint(v);
+      const z=(nose-THREE.MathUtils.lerp(from,to,v))*.001;
+      return [.001*Math.sin(v*19)*u, THREE.MathUtils.lerp(root[Math.round(v*count)],outer.y,u),
+        THREE.MathUtils.lerp(z,outer.z,u)+.002*Math.sin(u*Math.PI)];
+    });
+    staticFinParts.push(blade);
+  }
+  if(isGourami) {
+    median(1,106,267,[[115,67],[140,71],[182,70],[238,67],[275,62],[289,59],[277,47],[265,32]]);
+    median(-1,87,269,[[92,-57],[119,-69],[167,-72],[220,-71],[263,-66],[277,-57],[275,-40],[267,-26]]);
+  } else if(isCory) {
+    median(1,89,138,[[132,63],[138,64],[149,60],[156,51],[158,39],[152,27],[144,23]]);
+    median(1,182,200,[[198,24],[205,24],[201,16],[200,12]]);
+    median(-1,151,188,[[174,-34],[193,-30],[205,-21],[190,-13]]);
+  } else if(isDanio) {
+    median(1,174,230,[[194,49],[209,51],[226,46],[248,29],[250,20],[232,15]]);
+    median(-1,162,236,[[178,-53],[196,-50],[221,-41],[250,-28],[239,-17]]);
+  } else {
+    median(1,126,162,[[155,73],[162,74],[171,68],[178,53],[182,37],[174,26]]);
+    median(1,218,232,[[227,20],[238,21],[241,17],[232,12]]);
+    median(-1,147,222,[[171,-56],[181,-53],[196,-40],[225,-25],[225,-17]]);
+  }
   if (!isGourami) {
-    for (const side of [-1, 1]) {
-      const pelvicGeo = buildFinBladeGeometry(3, 2, (u, v) => {
-        const x = side * (0.006 + u * 0.022 + (v - 0.5) * 0.008 * u);
-        const y = -u * 0.026 - (v - 0.5) * 0.006 * u;
-        const z = -u * 0.030 - v * 0.012;
-        return [x, y, z];
-      });
-      pelvicGeo.translate(side * 0.011, isDanio ? -0.042 : isCory ? -0.036 : -0.048, 0.002);
-      staticFinParts.push(pelvicGeo);
+    for(const side of [-1,1]) {
+      const h = isDanio?-.026:isCory?-.023:-.034;
+      staticFinParts.push(buildFinBladeGeometry(5,8,(u,v)=>[
+        side*(.007+u*.016),h-u*(.022-.011*v), (isDanio?.019:.013)-u*(.027+.014*Math.sin(Math.PI*v))-.009*v
+      ]));
     }
   }
-  const staticFinsGeo = mergeGeometries(staticFinParts, false) ?? dorsalGeo;
-  for (const g of staticFinParts) g.dispose();
+  const staticFinsGeo=mergeGeometries(staticFinParts,false)!;
+  staticFinParts.forEach(g=>g.dispose());
 
+  const finY=isCory?-.017:-.009;
+  const finZ=(nose-gill-5)*.001;
+  ray.set(new THREE.Vector3(.1,finY,finZ),new THREE.Vector3(-1,0,0));
+  const finX=(ray.intersectObject(surface,false)[0]?.point.x ?? .022)-.002;
   const makePectoralGeo = (side: number) =>
-    buildFinBladeGeometry(4, 3, (u, v) => {
-      const span = isCory ? 0.064 : isGourami ? 0.062 : 0.056;
-      const spread = (v - 0.35) * (0.010 + u * 0.034);
-      const x = side * (u * span * 0.72 + Math.sin(u * Math.PI) * 0.007);
-      const y = -u * 0.016 - spread * 0.55;
-      const z = -u * span * 0.72 - spread * 0.25;
-      return [x, y, z];
+    buildFinBladeGeometry(6, 12, (u,v)=>{
+      const span=(isCory?.06:isGourami?.067:.051)*(.62+.38*Math.sqrt(1-(v*2-1)**2));
+      return [side*(u*span*(isCory?.77:.36)+Math.sin(u*Math.PI)*.004),
+        (v-.5)*(.004+u*(isCory?.011:.016))-u*(isCory?.011:.018),-u*span-.004*v];
     });
-  const leftFinGeo = makePectoralGeo(-1);
-  const rightFinGeo = makePectoralGeo(1);
-
-  const tailGeo = buildFinBladeGeometry(5, 8, (u, v) => {
-    const s = (v - 0.5) * 2;
-    const absS = Math.abs(s);
-    const lobeReach = isGourami
-      ? 0.104 * (0.94 - 0.22 * absS * absS)
-      : (isDanio ? 0.132 : isCory ? 0.114 : 0.122) * (0.46 + 0.58 * Math.pow(absS, 1.35) - 0.10 * Math.pow(absS, 4));
-    const rootHalfH = isGourami ? 0.026 : 0.015;
-    const tipHalfH = isDanio ? 0.076 : isGourami ? 0.068 : isCory ? 0.066 : 0.078;
-    const y = s * THREE.MathUtils.lerp(rootHalfH, tipHalfH, Math.pow(u, 0.82));
-    const z = 0.006 - u * lobeReach;
-    const x = Math.sin(u * Math.PI) * s * 0.003;
-    return [x, y, z];
+  const leftFinGeo=makePectoralGeo(-1),rightFinGeo=makePectoralGeo(1);
+  const tailGeo = buildFinBladeGeometry(7,32,(u,v)=>{
+    const t=v*2-1, a=Math.abs(t);
+    const lobe = isGourami ? .070-.007*a*a-.011*a**12 :
+      isDanio ? .047+.034*a**1.3-.012*a**12 :
+      isCory ? .037+.043*a**1.4-.016*a**12 :
+      .035+.055*a**1.28-.015*a**12;
+    const height=isGourami?.048:isDanio?.041:isCory?.033:.059;
+    const y=t*THREE.MathUtils.lerp(isGourami?.021:.011,height,u);
+    return [.0018*Math.sin(u*Math.PI)*t,y,.007-u*lobe];
   });
 
   let feelerMat: THREE.MeshStandardMaterial | undefined;
@@ -1849,13 +1685,16 @@ function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
     feelerSpecs = [-1, 1].map((side) => {
       const curve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3(side * 0.016, -0.048, -0.032),
-        new THREE.Vector3(side * 0.026, -0.078, -0.098),
-        new THREE.Vector3(side * 0.018, -0.088, -0.165),
+        new THREE.Vector3(side * 0.013, -0.048, -0.004),
+        new THREE.Vector3(side * 0.023, -0.10, -0.014),
+        new THREE.Vector3(side * 0.035, -0.15, -0.038),
       ]);
       return {
-        geo: new THREE.TubeGeometry(curve, 10, 0.0032, 5, false),
-        pos: [side * 0.008, -0.068, 0.026] as [number, number, number],
+        geo: buildJointedLegGeometry(
+          curve.getPoints(16).map(p => [p.x, p.y, p.z]),
+          Array.from({length:17}, (_, i) => 0.0016 - i*0.000077), 6
+        ),
+        pos: [side * 0.008, -0.043, 0.069] as [number, number, number],
       };
     });
   } else if (isCory) {
@@ -1866,17 +1705,18 @@ function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
         const bCurve = new THREE.CatmullRomCurve3([
           new THREE.Vector3(side * pair * 0.005, 0, -pair * 0.008),
           new THREE.Vector3(side * (0.014 + pair * 0.013), -0.012 - pair * 0.005, 0.016 - pair * 0.014),
-          new THREE.Vector3(side * (0.024 + pair * 0.017), -0.026 - pair * 0.004, 0.022 - pair * 0.018),
+          new THREE.Vector3(side * (0.020 + pair * 0.009), -0.023 - pair * 0.004, 0.012 - pair * 0.017),
         ]);
-        return new THREE.TubeGeometry(bCurve, 6, 0.0024, 4, false);
+        return new THREE.TubeGeometry(bCurve, 6, 0.0011, 5, false);
       });
       const merged = mergeGeometries(parts, false) ?? parts[0];
       for (const p of parts) p.dispose();
-      return { geo: merged, pos: [side * 0.008, -0.020, 0.104] as [number, number, number] };
+      return { geo: merged, pos: [side * 0.006, -0.012, 0.114] as [number, number, number] };
     });
   }
 
   const assets: FishSpeciesAssets = {
+    finX,finY,finZ,
     bodyGeo,
     staticFinsGeo,
     leftFinGeo,
@@ -1924,12 +1764,12 @@ function buildFishMesh(species: FishSpeciesId, hueShift: number, sizeScale: numb
 
   // Animated pectoral fins
   const leftFin = new THREE.Mesh(assets.leftFinGeo, finMat);
-  leftFin.position.set(isDanio ? -0.036 : isGourami ? -0.032 : -0.042, isCory ? -0.024 : -0.016, isDanio ? 0.038 : 0.032);
+  leftFin.position.set(-assets.finX,assets.finY,assets.finZ);
   leftFin.userData.skipOutline = true;
   bodyPivot.add(leftFin);
 
   const rightFin = new THREE.Mesh(assets.rightFinGeo, finMat);
-  rightFin.position.set(isDanio ? 0.036 : isGourami ? 0.032 : 0.042, isCory ? -0.024 : -0.016, isDanio ? 0.038 : 0.032);
+  rightFin.position.set(assets.finX,assets.finY,assets.finZ);
   rightFin.userData.skipOutline = true;
   bodyPivot.add(rightFin);
 
@@ -1982,10 +1822,11 @@ function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp'): ShrimpSpecies
 
   const shellMat = new THREE.MeshStandardMaterial({
     map: shellTex,
+    emissiveMap: shellTex,
+    emissive: '#ffffff',
+    emissiveIntensity: 0.16,
     color: '#ffffff',
-    emissive: new THREE.Color(isBlue ? '#0d295c' : '#581008'),
-    emissiveIntensity: 0.28,
-    roughness: isBlue ? 0.20 : 0.24,
+    roughness: isBlue ? 0.36 : 0.40,
     metalness: isBlue ? 0.12 : 0.06,
   });
 
@@ -2012,18 +1853,18 @@ function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp'): ShrimpSpecies
   const bodyGeo = buildShrimpBodyGeometry();
 
   // Merge rostrum + 5-blade fanned tail into 1 draw call!
-  const rostrumGeo = new THREE.ConeGeometry(0.010, 0.044, 6);
+  const rostrumGeo = new THREE.ConeGeometry(0.0065, 0.051, 8);
   rostrumGeo.scale(0.52, 1.0, 1.0);
-  rostrumGeo.rotateX(Math.PI * 0.45);
-  rostrumGeo.translate(0, 0.053, 0.100);
+  rostrumGeo.rotateX(Math.PI * 0.44);
+  rostrumGeo.translate(0, 0.065, 0.097);
 
   const makeTailBladeGeo = (width: number, length: number, pointed: boolean) =>
-    buildFinBladeGeometry(2, 2, (u, v) => {
+    buildFinBladeGeometry(6, 5, (u, v) => {
       const s = (v - 0.5) * 2;
       const wFactor = pointed ? 1.0 - u * 0.72 : Math.sin(u * Math.PI * 0.78 + 0.25);
       const x = s * width * wFactor;
-      const y = Math.sin(u * Math.PI) * 0.002;
-      const z = -u * length;
+      const y = Math.sin(u * Math.PI) * 0.003 + u*s*s*0.006;
+      const z = -u * length * (1 - 0.16*s*s);
       return [x, y, z];
     });
 
@@ -2045,8 +1886,8 @@ function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp'): ShrimpSpecies
   }
   const mergedTail = mergeGeometries(tailGeos, false)!;
   for (const g of tailGeos) g.dispose();
-  mergedTail.rotateX(-0.42);
-  mergedTail.translate(0, 0.013, -0.138);
+  mergedTail.rotateX(-0.36);
+  mergedTail.translate(0, 0.032, -0.131);
 
   const rNon = rostrumGeo.index ? rostrumGeo.toNonIndexed() : rostrumGeo;
   const tNon = mergedTail.index ? mergedTail.toNonIndexed() : mergedTail;
@@ -2056,32 +1897,36 @@ function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp'): ShrimpSpecies
   rostrumGeo.dispose();
   mergedTail.dispose();
 
-  const shEyePair = colorizeGeo(mergeTwoSides(new THREE.SphereGeometry(0.0076, 6, 5), 0.020, 0.056, 0.078), '#110f10');
-  const shGlintPair = colorizeGeo(mergeTwoSides(new THREE.SphereGeometry(0.0021, 4, 3), 0.024, 0.060, 0.083), '#ffffff');
+  const shEyePair = colorizeGeo(mergeTwoSides(new THREE.SphereGeometry(0.0052, 12, 8), 0.013, 0.065, 0.074), '#110f10');
+  const shGlintPair = colorizeGeo(mergeTwoSides(new THREE.SphereGeometry(0.0011, 7, 5), 0.017, 0.067, 0.076), '#ffffff');
   const eyesGeo = mergeGeometries([shEyePair, shGlintPair], false) ?? shEyePair;
   shEyePair.dispose();
   shGlintPair.dispose();
 
   const antMat = new THREE.MeshBasicMaterial({
-    color: isBlue ? '#e8f5ff' : '#fff4e6',
+    color: isBlue ? '#659ecb' : '#cf6f49',
     transparent: true,
     opacity: 0.84,
   });
   const makeAntennaGeo = (side: number) => {
     const primaryCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(side * 0.024, 0.022, 0.032),
-      new THREE.Vector3(side * 0.046, 0.044, -0.018),
-      new THREE.Vector3(side * 0.056, 0.046, -0.095),
-      new THREE.Vector3(side * 0.048, 0.036, -0.165),
+      new THREE.Vector3(side * 0.012, 0.011, 0.03),
+      new THREE.Vector3(side * 0.037, 0.027, 0.067),
+      new THREE.Vector3(side * 0.063, 0.034, 0.111),
+      new THREE.Vector3(side * 0.086, 0.019, 0.173),
     ]);
     const shortCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.001, 0.002),
-      new THREE.Vector3(side * 0.012, 0.012, 0.028),
-      new THREE.Vector3(side * 0.022, 0.016, 0.052),
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(side * 0.012, 0.003, 0.026),
+      new THREE.Vector3(side * 0.021, -.003, 0.057),
+      new THREE.Vector3(side * 0.029, -.030, 0.087),
     ]);
-    const g1 = new THREE.TubeGeometry(primaryCurve, 10, 0.0019, 4, false);
-    const g2 = new THREE.TubeGeometry(shortCurve, 5, 0.0013, 3, false);
+    const thread = (curve: THREE.CatmullRomCurve3, n: number, r: number) =>
+      buildJointedLegGeometry(curve.getPoints(n).map(p => [p.x, p.y, p.z]),
+        Array.from({ length: n + 1 }, (_, i) => r*(1 - 0.78*i/n)), 5);
+    const g1 = thread(primaryCurve, 18, 0.00094);
+    const g2 = thread(shortCurve, 10, 0.0008);
     const merged = mergeGeometries([g1, g2], false) ?? g1;
     g1.dispose();
     g2.dispose();
@@ -2095,29 +1940,31 @@ function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp'): ShrimpSpecies
     legGeos.push(
       buildJointedLegGeometry(
         [
-          [side * 0.018, 0.034, 0.060],
-          [side * 0.024, 0.020, 0.082],
-          [side * 0.011, 0.010, 0.098],
-          [side * 0.006, 0.008, 0.106],
+          [side * 0.010, 0.047, 0.061],
+          [side * 0.020, 0.030, 0.082],
+          [side * 0.013, 0.014, 0.074],
+          [side * 0.012, 0.007, 0.071],
         ],
-        [0.003, 0.0025, 0.0028, 0.0012],
+        [0.0023, 0.0019, 0.002, 0.0008],
         4
       )
     );
   }
   for (let i = 0; i < 4; i++) {
-    const zHip = 0.048 - i * 0.02;
-    const zFoot = zHip + (1.5 - i) * 0.009;
+    const zHip = 0.048 - i * 0.016;
+    const zFoot = zHip + (1.25 - i) * 0.015;
     const reachOut = 0.034 + (i === 1 || i === 2 ? 0.005 : 0);
     for (const side of [-1, 1]) {
       legGeos.push(
         buildJointedLegGeometry(
           [
-            [side * 0.021, 0.033, zHip],
-            [side * reachOut, 0.024, (zHip + zFoot) * 0.5 + 0.004],
-            [side * (reachOut - 0.006), 0.002, zFoot],
+            [side * 0.015, 0.041, zHip],
+            [side * .021, .018, zHip+.006],
+            [side * reachOut, .026, .31*zHip+.69*zFoot+.002],
+            [side * (reachOut-.003), .011, zFoot-.004],
+            [side * (reachOut-.006), .001, zFoot],
           ],
-          [0.0026, 0.0021, 0.0011],
+          [0.00175, 0.00133, 0.00115, 0.00082, 0.00036],
           4
         )
       );
@@ -2129,14 +1976,14 @@ function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp'): ShrimpSpecies
   const swimGeos: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 4; i++) {
     const zSw = -0.026 - i * 0.02;
-    const ySw = 0.03 - i * 0.0045;
+    const ySw = 0.034 + i * 0.002;
     for (const side of [-1, 1]) {
-      const g = buildFinBladeGeometry(2, 1, (u, v) => {
-        const w = 0.0045 * (1 - u * 0.35);
-        return [(v - 0.5) * 2 * w, -u * 0.019, -u * 0.01];
+      const g = buildFinBladeGeometry(5, 3, (u, v) => {
+        const w = 0.0065 * Math.sin(0.34 + u*2.7);
+        return [side * w * 0.5, -u * 0.022, -u * 0.019 + (v-0.5)*2*w];
       });
       g.rotateZ(side * 0.16);
-      g.translate(side * 0.012, ySw, zSw);
+      g.translate(side * 0.008, ySw, zSw);
       swimGeos.push(g);
     }
   }
@@ -2180,12 +2027,12 @@ function buildShrimpMesh(species: 'shrimp' | 'blueShrimp', scale: number, creatu
   root.add(eyeMesh);
 
   const antL = new THREE.Mesh(assets.antLGeo, assets.antMat);
-  antL.position.set(-0.010, 0.052, 0.086);
+  antL.position.set(-0.006, 0.060, 0.085);
   antL.userData.skipOutline = true;
   root.add(antL);
 
   const antR = new THREE.Mesh(assets.antRGeo, assets.antMat);
-  antR.position.set(0.010, 0.052, 0.086);
+  antR.position.set(0.006, 0.060, 0.085);
   antR.userData.skipOutline = true;
   root.add(antR);
 
@@ -2206,7 +2053,6 @@ function buildShrimpMesh(species: 'shrimp' | 'blueShrimp', scale: number, creatu
 
 interface SnailAssets {
   footGeo: THREE.BufferGeometry;
-  mantleGeo: THREE.BufferGeometry;
   shellGeo: THREE.BufferGeometry;
   eyeLGeo: THREE.BufferGeometry;
   eyeRGeo: THREE.BufferGeometry;
@@ -2221,19 +2067,19 @@ let cachedSnailAssets: SnailAssets | null = null;
 
 function getSnailAssets(): SnailAssets {
   if (cachedSnailAssets) return cachedSnailAssets;
-  const mantleGeo = new THREE.SphereGeometry(0.024, 8, 6);
-  mantleGeo.scale(0.92, 0.85, 1.15);
-  mantleGeo.translate(0, 0.028, 0.002);
-
+  const footGeo=buildSnailFootGeometry();
+  footGeo.scale(1,1.06,.91);
+  const footMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .58, metalness: .02 });
+  const probe = new THREE.Raycaster(new THREE.Vector3(.09,.018,.058), new THREE.Vector3(-1,0,0));
+  const eyeX = probe.intersectObject(new THREE.Mesh(footGeo,footMat),false)[0]?.point.x ?? .018;
   cachedSnailAssets = {
-    footGeo: buildSnailFootGeometry(),
-    mantleGeo,
+    footGeo,
     shellGeo: buildRamshornShellGeometry(),
     eyeLGeo: buildTaperingTentacleGeometry(-1),
     eyeRGeo: buildTaperingTentacleGeometry(1),
-    eyeDotsGeo: mergeTwoSides(new THREE.SphereGeometry(0.0034, 5, 4), 0.008, 0.0205, 0.050),
-    footMat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.02 }),
-    tentacleMat: new THREE.MeshStandardMaterial({ color: '#e6caa0', roughness: 0.58 }),
+    eyeDotsGeo: mergeTwoSides(new THREE.SphereGeometry(0.00225, 10, 8), eyeX, .018, .058),
+    footMat,
+    tentacleMat: new THREE.MeshStandardMaterial({ color: '#de6948', roughness: 0.58 }),
     shellMat: new THREE.MeshStandardMaterial({
       map: getSnailShellTexture(),
       color: '#ffffff',
@@ -2254,26 +2100,21 @@ function buildSnailMesh(scale: number, creatureId: string) {
   const a = getSnailAssets();
 
   const foot = new THREE.Mesh(a.footGeo, a.footMat);
-  foot.scale.set(0.95, 1.05, 0.78);
   root.add(foot);
 
-  const mantle = new THREE.Mesh(a.mantleGeo, a.tentacleMat);
-  mantle.userData.skipOutline = true;
-  root.add(mantle);
-
   const shell = new THREE.Mesh(a.shellGeo, a.shellMat);
-  shell.scale.setScalar(1.46);
-  shell.position.set(0, 0.056, -0.016);
-  shell.rotation.set(-0.22, 0, 0.08);
+  shell.scale.set(1.31,1.54,1.48);
+  shell.position.set(0, 0.055, -0.028);
+  shell.rotation.set(-0.105, Math.PI, 0.035);
   root.add(shell);
 
   const eyeL = new THREE.Mesh(a.eyeLGeo, a.tentacleMat);
-  eyeL.position.set(-0.010, 0.017, 0.048);
+  eyeL.position.set(-0.012, 0.019, 0.057);
   eyeL.userData.skipOutline = true;
   root.add(eyeL);
 
   const eyeR = new THREE.Mesh(a.eyeRGeo, a.tentacleMat);
-  eyeR.position.set(0.010, 0.017, 0.048);
+  eyeR.position.set(0.012, 0.019, 0.057);
   eyeR.userData.skipOutline = true;
   root.add(eyeR);
 
@@ -2574,14 +2415,24 @@ export function createCreatures(
   const bubbles: BubbleParticle[] = [];
   const bubbleCount = 56;
   const bubbleGeo = new THREE.SphereGeometry(0.02, 8, 6);
-  const bubbleMat = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    roughness: 0.08,
-    metalness: 0.1,
+  const bubbleMat = new THREE.ShaderMaterial({
     transparent: true,
-    opacity: 0.56,
-    emissive: new THREE.Color('#e2f7f5'),
-    emissiveIntensity: 0.28,
+    depthWrite: false,
+    vertexShader: `
+      varying vec3 vN;
+      void main() {
+        vN = normalMatrix * normal;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec3 vN;
+      void main() {
+        vec3 n = normalize(vN);
+        float rim = 1.0 - smoothstep(0.08, 0.78, abs(n.z));
+        float glint = smoothstep(0.88, 0.99, dot(n, normalize(vec3(-0.5,0.6,0.6))));
+        vec3 tint = mix(vec3(0.20,0.62,0.70), vec3(1.0,0.98,0.82), 0.5 + 0.5*n.y);
+        gl_FragColor = vec4(tint + 1.6*glint, min(1.0, 0.08 + 0.72*rim + glint));
+      }`,
   });
   const bubbleInst = new THREE.InstancedMesh(bubbleGeo, bubbleMat, bubbleCount);
   bubbleInst.userData.skipOutline = true;
@@ -2631,9 +2482,17 @@ export function createCreatures(
   }
   const moteGeo = new THREE.BufferGeometry();
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
+  const [disc, brush] = makeCanvas(32, 32);
+  const wash = brush.createRadialGradient(16,16,0,16,16,16);
+  wash.addColorStop(0, '#ffffff');
+  wash.addColorStop(0.26, '#ffffffb0');
+  wash.addColorStop(1, '#ffffff00');
+  brush.fillStyle = wash;
+  brush.fillRect(0, 0, 32, 32);
   const moteMat = new THREE.PointsMaterial({
+    map: new THREE.CanvasTexture(disc),
     color: '#fff6d6',
-    size: 0.03,
+    size: 0.065,
     transparent: true,
     opacity: 0.56,
     depthWrite: false,
@@ -3079,6 +2938,20 @@ export function createCreatures(
   return {
     group,
     addCreature,
+    clearPreview() {
+      // The meshes reuse the species caches. Remove only their scene instances.
+      for (const list of [fishes, shrimps, snails]) {
+        for (const animal of list) group.remove(animal.root);
+        list.length = 0;
+      }
+      pickables.length = 0;
+      for (const id of Object.keys(nameIndex) as SpeciesId[]) nameIndex[id] = 0;
+      bubbles.forEach((b, i) => {
+        b.active = false;
+        bubbleInst.setMatrixAt(i, _zeroMat);
+      });
+      bubbleInst.instanceMatrix.needsUpdate = true;
+    },
     exportCreatures,
     getFaunaCounts,
     dropFood,
@@ -3315,7 +3188,7 @@ export function createCreatures(
           _fwd,
           0.145 * fSc,
           0.215 * fSc,
-          0.068 * fSc,
+          (fish.speciesId==='gourami' ? .078 : .068) * fSc,
           0,
           colliders,
           true,
@@ -3379,7 +3252,10 @@ export function createCreatures(
       for (const fish of fishes) {
         if (fish.vel.lengthSq() > 0.0004) {
           tmpVec.copy(fish.vel);
-          tmpVec.y = THREE.MathUtils.clamp(tmpVec.y, -0.22, 0.22);
+          // Maintain a level keel while turning at low horizontal speed.
+          const pitchLimit = .41 * Math.hypot(tmpVec.x,tmpVec.z);
+          tmpVec.y = THREE.MathUtils.clamp(tmpVec.y, -pitchLimit, pitchLimit);
+          if (tmpVec.lengthSq()<1e-7) tmpVec.set(0,0,1).applyQuaternion(fish.root.quaternion);
           lookTarget.copy(fish.pos).add(tmpVec);
           basisMat.lookAt(lookTarget, fish.pos, THREE.Object3D.DEFAULT_UP);
           const targetQuat = new THREE.Quaternion().setFromRotationMatrix(basisMat);
@@ -3394,13 +3270,19 @@ export function createCreatures(
           _fwd,
           0.145 * fSc,
           0.215 * fSc,
-          0.068 * fSc,
+          (fish.speciesId==='gourami' ? .078 : .068) * fSc,
           0,
           colliders,
           true,
           true,
           0.03
         );
+        // Long pelvic feelers trail below a gourami's belly, beyond the
+        // three axial collision samples. Keep their tips off the substrate.
+        if (fish.speciesId==='gourami') {
+          _sample.set(0,-.163,.006).multiplyScalar(fSc).applyQuaternion(fish.root.quaternion).add(fish.pos);
+          pushSampleOutOfColliders(_sample,fish.pos,fish.vel,.037*fSc,colliders,true,true,.01);
+        }
         fish.root.position.copy(fish.pos);
 
         const speed = fish.vel.length();
@@ -3408,7 +3290,10 @@ export function createCreatures(
         const wig = Math.sin(fish.swimPhase);
 
         fish.tailPivot.rotation.y = wig * (0.19 + speed * 0.34);
-        fish.bodyPivot.rotation.y = -wig * 0.045;
+        fish.bodyPivot.rotation.y = Math.sin(fish.swimPhase-1.22)*(.028+speed*.05);
+        const scull = Math.sin(fish.swimPhase*.68+.62)*.19;
+        fish.leftFin.rotation.y = scull;
+        fish.rightFin.rotation.y = -scull;
         fish.leftFin.rotation.z = Math.sin(fish.swimPhase * 0.68) * 0.18;
         fish.rightFin.rotation.z = -Math.sin(fish.swimPhase * 0.68) * 0.18;
         if (fish.feelers) {
@@ -3421,7 +3306,7 @@ export function createCreatures(
               fl.rotation.y = Math.cos(time * 7.2 + fish.phase + fi) * 0.12;
             } else {
               // Graceful languid trailing sweep of Honey Gourami pelvic feelers!
-              fl.rotation.x = Math.sin(time * 2.4 + fish.phase + fi * 1.7) * 0.24;
+              fl.rotation.x = .31 + speed*.48 + Math.sin(time * 2.4 + fish.phase + fi * 1.7) * .24;
               fl.rotation.z = (fi === 0 ? -1 : 1) * (0.08 + Math.sin(time * 1.7 + fish.phase) * 0.12);
             }
           }
@@ -3762,9 +3647,11 @@ export function createCreatures(
           (sp === 'gourami' ? 4 : sp === 'snail' ? 6 : sp === 'danio' || sp === 'blueShrimp' || sp === 'corydoras' ? 8 : 10) *
             tierMult
         );
-      stepLifecycle(fishes, maxCapForSpecies);
-      stepLifecycle(shrimps, maxCapForSpecies);
-      stepLifecycle(snails, maxCapForSpecies);
+      if (eco.hasStarted) {
+        stepLifecycle(fishes, maxCapForSpecies);
+        stepLifecycle(shrimps, maxCapForSpecies);
+        stepLifecycle(snails, maxCapForSpecies);
+      }
 
       // 5. Selection Halo Ring
       if (selectedId && getIndividualPosition(selectedId, selPos)) {
@@ -3848,7 +3735,7 @@ export function createCreatures(
       if (anyBubbleDirty) bubbleInst.instanceMatrix.needsUpdate = true;
 
       // 7. Sunlit Micro-Fauna Motes (density subtly mirrors biofilm/life!)
-      moteMat.opacity = eco.hasStarted ? Math.min(0.62, 0.25 + (eco.algae / 100) * 0.4) : 0.14;
+      moteMat.opacity = eco.hasStarted ? Math.min(0.62, 0.25 + (eco.algae / 100) * 0.4) : 0.42;
       const posArr = moteGeo.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < moteCount; i++) {
         const m = moteSeeds[i];

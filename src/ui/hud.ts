@@ -1,4 +1,4 @@
-import { CATALOG, CatalogCategory, CatalogItem, PlaceableItemId, STARTER_CHOICES, getEffectiveMaxCount } from '../game/catalog';
+import { CatalogItemId, CATALOG, CatalogCategory, CatalogItem, PlaceableItemId, STARTER_CHOICES, getEffectiveMaxCount } from '../game/catalog';
 import { EcosystemEngine } from '../game/ecosystem';
 import { PlantSnapshot } from '../game/plants';
 import { CatActivity } from '../scene/cat';
@@ -51,6 +51,24 @@ export interface HudController {
   setCameraLabel: (label: string) => void;
 }
 
+// Single illustrated plate shared by the starter, index, shop and field cards.
+const plate: Record<CatalogItemId, number> = {
+  driftwood: 0, vallisneria: 1, lavaRock: 2, mossCushion: 3, javaFern: 4,
+  anubias: 5, frogbit: 6, ludwigia: 7, riverStone: 8, almondLeaf: 9,
+  quartzPebbles: 10, terracottaHide: 11, amphora: 12, snail: 13, shrimp: 14,
+  rasbora: 15, blueShrimp: 16, danio: 17, corydoras: 18, gourami: 19,
+};
+
+function illustrate(el: HTMLElement, id: CatalogItemId) {
+  if (el.dataset.specimen === id) return;
+  const index = plate[id];
+  el.dataset.specimen = id;
+  // Rows on the painted plate have slightly different baselines.
+  const row = Math.floor(index / 5);
+  el.style.backgroundPosition = `${(index % 5)*25}% ${[0.7, 34.5, 68.5, 99.5][row]}%`;
+  el.setAttribute('aria-hidden', 'true');
+}
+
 export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController {
   let activeCategory: CatalogCategory = 'plants';
   let toastTimer: number | null = null;
@@ -87,20 +105,23 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
   let activePlacedCardIndex: number | null = null;
   let activeCreatureName = '';
 
-  // Populate Empty-Tank Starter Choice Cards
+  const fieldArt = document.getElementById('field-art')!;
+  illustrate(document.getElementById('brand-art')!, 'rasbora');
+  // Populate the starter choice cards.
   starterOptions.innerHTML = '';
   for (const ch of STARTER_CHOICES) {
     const btn = document.createElement('button');
     btn.className = 'starter-option';
+    btn.title = ch.latin + ' · ' + ch.blurb;
     btn.innerHTML = `
-      <div class="starter-opt-head">
-        <span class="grow-swatch" style="background:${ch.color}"></span>
-        <span>${ch.title}</span>
-      </div>
-      <span class="starter-latin">${ch.latin}</span>
-      <span class="starter-blurb">${ch.blurb}</span>
-      <span class="starter-badge">${ch.badge}</span>
+      <span class="specimen"></span>
+      <span class="starter-copy">
+        <span class="starter-opt-head">${ch.title}</span>
+        <span class="starter-badge">${ch.badge}</span>
+      </span>
+      <span aria-hidden="true" class="pick-arrow">›</span>
     `;
+    illustrate(btn.querySelector('span')!, ch.id);
     btn.addEventListener('click', () => cb.onChooseStarter(ch.id));
     starterOptions.append(btn);
   }
@@ -287,8 +308,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       left.className = 'grow-left';
 
       const swatch = document.createElement('span');
-      swatch.className = 'grow-swatch';
-      swatch.style.background = item.accentColor;
+      illustrate(swatch, item.id);
 
       const meta = document.createElement('div');
       meta.className = 'grow-meta';
@@ -352,10 +372,11 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       chip.className = `species-chip${cnt > 0 ? '' : ' undiscovered'}`;
       chip.title = cnt > 0 ? `${f.name} · ${f.effectText}` : f.unlockHint ?? 'Explore & grow to unlock';
       chip.innerHTML = `
-        <span class="sp-dot" style="background:${f.accentColor}"></span>
+        <span class="specimen"></span>
         <span>${cnt > 0 || unlocked ? f.name : '???'}</span>
         <span class="sp-count">${cnt > 0 ? `×${cnt}` : unlocked ? 'Ready' : 'Locked'}</span>
       `;
+      illustrate(chip.querySelector('span')!, f.id);
       grid.append(chip);
     }
     countBadge.textContent = `${discovered} / ${faunaItems.length} Species`;
@@ -584,6 +605,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       }
       activePlacedCardIndex = null;
       activeCreatureName = snap.name;
+      illustrate(fieldArt, snap.speciesId);
       creatureCard.classList.remove('hidden');
       followBtn.style.display = '';
       ccBars.classList.remove('hidden');
@@ -651,6 +673,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
         activePlacedCardIndex = null;
         return;
       }
+      illustrate(fieldArt, snap.id === 'moss' ? 'mossCushion' : snap.id);
       activePlacedCardIndex = placedIndex;
       creatureCard.classList.remove('hidden');
       followBtn.style.display = 'none';
@@ -707,6 +730,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
         activePlacedCardIndex = null;
         return;
       }
+      illustrate(fieldArt, item.id);
       activePlacedCardIndex = placedIndex;
       creatureCard.classList.remove('hidden');
       followBtn.style.display = 'none';

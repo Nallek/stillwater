@@ -22,6 +22,8 @@ import {
 import { SavedCreatureRecord, createCreatures } from './scene/creatures';
 import { createDecorSystem } from './scene/decor';
 import { WindowSceneId, createEnvironment } from './scene/environment';
+import { showExhibit } from './scene/exhibit';
+import { disposeSubtreeGeometries } from './scene/mergeUtils';
 import { createOutsideWorld } from './scene/outsideWorld';
 import { createTankGlass } from './scene/tank';
 import { createWaterSystem } from './scene/water';
@@ -285,9 +287,16 @@ function beginPlacement(
   hud.showToast(`Move over the tank to position · Q/E or Scroll to rotate · Click to place`);
 }
 
+function releaseGhost(ghost: THREE.Group) {
+  ghost.removeFromParent();
+  disposeSubtreeGeometries(ghost);
+  ghost.userData.ghostMat.dispose();
+  ghost.userData.ringMat.dispose();
+}
+
 function cancelPlacement(silent = false) {
   if (!activePlacement) return;
-  scene.remove(activePlacement.ghost);
+  releaseGhost(activePlacement.ghost);
   if (activePlacement.movingOriginal) {
     // Restore moved item to its previous spot cleanly
     const { record, index } = activePlacement.movingOriginal;
@@ -303,7 +312,7 @@ function cancelPlacement(silent = false) {
   controls.enableZoom = true;
   hud.setPlacementMode(false);
   if (wasStarter && !eco.state.hasStarted) {
-    hud.setStarterVisible(true);
+    setExhibit(true);
   } else if (!silent) {
     hud.showToast(wasMoving ? 'Move cancelled — restored to previous spot' : 'Placement cancelled');
   }
@@ -318,7 +327,7 @@ function confirmPlacement() {
     return;
   }
   const { item, isFreeStarter, movingOriginal, x, z, rotY } = activePlacement;
-  scene.remove(activePlacement.ghost);
+  releaseGhost(activePlacement.ghost);
   activePlacement = null;
   controls.enableZoom = true;
 
@@ -353,6 +362,7 @@ function confirmPlacement() {
 // Save & Restore Persistence
 // ---------------------------------------------------------------------------
 function saveGameNow() {
+  if (!eco.state.hasStarted) return;
   try {
     const payload: StillwaterSave = {
       eco: eco.toSaveData(),
@@ -390,6 +400,7 @@ function applyTankTier(tier: TankTier, animateCamera: boolean) {
 
   // 4. Expand OrbitControls & Sun Shadow Camera frustum to cover the full 8.4m wall tank crisply!
   controls.maxDistance = spec.maxCamDist;
+  frameVessel();
   sunLight.shadow.camera.left = -spec.shadowHalfExtent;
   sunLight.shadow.camera.right = spec.shadowHalfExtent;
   sunLight.shadow.camera.top = spec.shadowHalfExtent;
@@ -471,6 +482,7 @@ function tryLoadSavedGame(): boolean {
           }
         }
 
+        releaseGhost(tmpGhost);
         const cleanRec: PlacedItemRecord = { id: rec.id, x: chosen.x, z: chosen.z, rotY: rec.rotY };
         const idx = eco.state.placedItems.length;
         decorRig.placeItemAt(cleanRec.id, cleanRec.x, cleanRec.z, cleanRec.rotY, false, idx);
@@ -559,6 +571,7 @@ const hud = createHud(eco, {
   onChooseStarter(id) {
     const item = getCatalogItem(id);
     if (!item) return;
+    setExhibit(false);
     beginPlacement(item, true);
   },
   onFeed() {
@@ -861,6 +874,12 @@ canvas.addEventListener('pointerup', (e) => {
 
   setPointerRay(e.clientX, e.clientY);
 
+  if (exhibiting) {
+    const hit = raycaster.intersectObject(waterRig.surfaceMesh, false)[0];
+    if (hit) waterRig.triggerRipple(hit.point.x, hit.point.z);
+    return;
+  }
+
   // 1. Check creatures first
   const creatureHits = raycaster.intersectObjects(creaturesRig.getPickables(), false);
   if (creatureHits.length > 0) {
@@ -998,12 +1017,38 @@ window.addEventListener('keyup', (e) => {
   keysDown.delete(e.key.toLowerCase());
 });
 
+let exhibiting = false;
+
+function setExhibit(show: boolean) {
+  exhibiting = show;
+  document.body.classList.toggle('exhibiting', show);
+  if (show) {
+    showExhibit(decorRig, creaturesRig);
+  } else {
+    creaturesRig.clearPreview();
+    decorRig.clearAndRebuild([]);
+  }
+  hud.setStarterVisible(show);
+  renderer.shadowMap.needsUpdate = true;
+  frameVessel();
+}
+
+function frameVessel() {
+  // Keep the glass and its plinth in frame on tall phones as well as broad monitors.
+  const ratio = [0, 1.04, 1.32, 1.6][eco.state.tankTier];
+  const vertical = 36 + (exhibiting ? 4 : 0);
+  const fov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(vertical / 2)) * Math.max(1, ratio / camera.aspect));
+  camera.fov = Math.min(96, THREE.MathUtils.radToDeg(fov));
+  camera.setViewOffset(window.innerWidth, window.innerHeight, 0,
+    exhibiting ? Math.min(62, window.innerHeight * 0.062) : 0, window.innerWidth, window.innerHeight);
+}
+
 window.addEventListener('resize', () => {
   dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   const w = window.innerWidth;
   const h = window.innerHeight;
   camera.aspect = w / h;
-  camera.updateProjectionMatrix();
+  frameVessel();
   renderer.setPixelRatio(dpr);
   renderer.setSize(w, h);
   inkPipeline.resize(w, h, dpr);
@@ -1014,7 +1059,8 @@ applyMood('afternoon');
 const loaded = tryLoadSavedGame();
 applyTankTier(eco.state.tankTier, false);
 hud.setSoundEnabled(soundscape.isEnabled());
-hud.setStarterVisible(!loaded);
+if (!loaded) setExhibit(true);
+else hud.setStarterVisible(false);
 hud.refreshEcosystem(eco);
 
 setTimeout(() => {
@@ -1073,8 +1119,10 @@ function animate() {
     }
   }
 
-  eco.setAvgHappiness(creaturesRig.getAverageHappiness());
-  eco.update(dt);
+  if (eco.state.hasStarted) {
+    eco.setAvgHappiness(creaturesRig.getAverageHappiness());
+    eco.update(dt);
+  }
 
   if (followSelected && selectedCreatureId && creaturesRig.getCreaturePosition(selectedCreatureId, followPos)) {
     const t = 1 - Math.exp(-dt * 4.2);

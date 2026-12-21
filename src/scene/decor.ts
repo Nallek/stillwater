@@ -4,7 +4,7 @@ import { PlacedItemRecord } from '../game/ecosystem';
 import { AquascapeRig } from './aquascape';
 import { CURRENT_TANK_TIER, INNER_HALF_D, INNER_HALF_W, WATER_Y, sandHeightAt } from './constants';
 import { disposeSubtreeGeometries, mergeGroupByMaterial } from './mergeUtils';
-import { createDriftwoodTexture, createMossTexture, createStoneTexture } from './textures';
+import { createAnubiasTexture, mineralVeins, createDriftwoodTexture, createMossTexture, createStoneTexture } from './textures';
 import { WaterRig, enhanceUnderwaterMaterial, waterWaveOffset } from './water';
 
 export interface DecorRig {
@@ -19,6 +19,7 @@ export interface DecorRig {
   ) => THREE.Vector3 | null;
   clearAndRebuild: (records: PlacedItemRecord[]) => void;
   createGhostPreview: (id: PlaceableItemId) => THREE.Group;
+  createPlantModel: (id: PlantItemId, seed?: number) => THREE.Group;
   update: (time: number, plantHealth?: number) => void;
 }
 
@@ -32,6 +33,7 @@ interface DynamicSway {
 }
 
 interface DynamicFloat {
+  angle: number;
   obj: THREE.Object3D;
   bx: number;
   bz: number;
@@ -139,7 +141,29 @@ function createTerracottaClayTexture(seed: number, weathered = false): THREE.Can
     ctx.fillRect(rand() * 256, rand() * 256, sz, sz);
   }
 
+  // Wheel-thrown slip bands. The amphora carries a black-figure wave frieze.
+  for (const y of weathered ? [107, 141, 201] : [32, 212]) {
+    ctx.fillStyle = weathered ? '#412b29eb' : '#853f2eb8';
+    ctx.fillRect(0, y, 256, 8);
+    ctx.fillStyle = '#f6cb85cb';
+    ctx.fillRect(0, y + 2, 256, 2);
+  }
+  if (weathered) {
+    ctx.fillStyle = '#412b29da';
+    ctx.fillRect(0, 116, 256, 23);
+    ctx.strokeStyle = '#efb978';
+    ctx.lineWidth = 2;
+    for (let x = 0; x < 256; x += 16) {
+      ctx.beginPath();
+      ctx.moveTo(x, 135);
+      ctx.lineTo(x + 8, 120);
+      ctx.lineTo(x + 16, 135);
+      ctx.stroke();
+    }
+  }
+
   const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   return tex;
@@ -196,12 +220,25 @@ function createLavaRockTexture(): THREE.CanvasTexture {
   }
 
   // Fine basalt mineral grit
+  // Rust rims around the deepest basalt pits.
+  for (let i = 0; i < 54; i++) {
+    const x = rand()*256, y = rand()*256, r = 2 + 5*rand();
+    ctx.fillStyle = '#1b1a22b5';
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, 0.74*r, 0.2, 0, Math.PI*2);
+    ctx.fill();
+    ctx.strokeStyle = '#cc82607a';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0.5, 2.8);
+    ctx.stroke();
+  }
   for (let i = 0; i < 800; i++) {
     ctx.fillStyle = rand() > 0.5 ? 'rgba(26, 22, 22, 0.35)' : 'rgba(164, 136, 116, 0.22)';
     ctx.fillRect(rand() * 256, rand() * 256, 1.2, 1.2);
   }
 
   const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(1.6, 1.6);
@@ -336,6 +373,7 @@ function createAlmondLeafTexture(): THREE.CanvasTexture {
   }
 
   const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -393,7 +431,9 @@ function createQuartzPebbleTexture(): THREE.CanvasTexture {
     ctx.fillRect(rand() * 256, rand() * 256, s, s);
   }
 
+  mineralVeins(ctx, 0.28);
   const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   return tex;
@@ -462,6 +502,7 @@ function createVallisneriaTexture(young = false): THREE.CanvasTexture {
   }
 
   const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -500,6 +541,18 @@ function createJavaFernTexture(young = false): THREE.CanvasTexture {
     ctx.fill();
   }
 
+  // Translucent pinnae and fine crenellations at the fern's margin.
+  for (let p = 0; p < 35; p++) {
+    const by = p*15;
+    for (const side of [-1,1]) {
+      ctx.beginPath();
+      ctx.moveTo(96,by);
+      ctx.quadraticCurveTo(96+side*45,by-4,96+side*96,by-46);
+      ctx.strokeStyle = p%3 === 0 ? '#d2fb724c' : '#17381d4d';
+      ctx.lineWidth = p%3 === 0 ? 2.6 : 1.25;
+      ctx.stroke();
+    }
+  }
   // Pinnate lateral veins arcing upward
   for (let p = 0; p < 11; p++) {
     const t = 0.08 + (p / 10) * 0.82;
@@ -550,6 +603,7 @@ function createJavaFernTexture(young = false): THREE.CanvasTexture {
   }
 
   const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -647,6 +701,7 @@ function createLudwigiaLeafTexture(stage: 'lower' | 'mid' | 'crown'): THREE.Canv
   }
 
   const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -707,6 +762,16 @@ function createFrogbitPadTexture(): THREE.CanvasTexture {
     ctx.stroke();
   }
 
+  for (let ray = 0; ray < 24; ray++) {
+    const a = ray*Math.PI/12;
+    ctx.strokeStyle = ray%2 ? '#d8f675a0' : '#48712992';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.moveTo(128,128);
+    ctx.quadraticCurveTo(128 + 52*Math.cos(a-0.1),128 + 52*Math.sin(a-0.1),
+      128 + 113*Math.cos(a),128 + 113*Math.sin(a));
+    ctx.stroke();
+  }
   // Pale golden-green central petiole dimple
   const center = ctx.createRadialGradient(128, 128, 1, 128, 128, 14);
   center.addColorStop(0, 'rgba(226, 242, 160, 0.72)');
@@ -717,6 +782,7 @@ function createFrogbitPadTexture(): THREE.CanvasTexture {
   ctx.fill();
 
   const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -735,7 +801,7 @@ function createVallisneriaBladeGeo(
   curve: number,
   twistAmt: number
 ): THREE.BufferGeometry {
-  const geo = new THREE.PlaneGeometry(width, height, 4, 14);
+  const geo = new THREE.PlaneGeometry(width, height, 4, 28);
   geo.translate(0, height * 0.5, 0);
   const pos = geo.attributes.position;
   const minWFac = Math.max(0.11, 0.0065 / Math.max(width, 0.01));
@@ -747,21 +813,23 @@ function createVallisneriaBladeGeo(
     const uNorm = width > 0 ? x / (width * 0.5) : 0; // -1..1
 
     const baseExpand = 0.68 + THREE.MathUtils.smoothstep(t, 0, 0.14) * 0.34;
-    const tipTaper = Math.pow(1 - t, 0.52);
+    const tipTaper = Math.pow(1 - t**12, 0.16);
     const wFac = Math.max(minWFac, baseExpand * tipTaper * 1.06);
 
     const localX = x * wFac;
     // Gentle botanical V-channel groove along the blade center
     const channelZ = (1 - Math.abs(uNorm)) * -0.0055 * (1 - t * 0.5);
     // Helical ribbon twist
-    const twistAngle = Math.sin(t * Math.PI * 1.35) * twistAmt;
+    const phase = twistAmt * 5.0;
+    const twistAngle = Math.sin(t * Math.PI * 1.65 + phase) * t * 0.79 + t * phase*.72;
     const cosA = Math.cos(twistAngle);
     const sinA = Math.sin(twistAngle);
 
-    const rx = localX * cosA - channelZ * sinA;
-    const rz = localX * sinA + channelZ * cosA + Math.pow(t, 1.75) * curve;
-
-    pos.setXYZ(i, rx, y, rz);
+    const rx = localX * cosA - channelZ * sinA
+      + curve * 0.34 * Math.sin(t*7.4 + phase) * t + .58*curve*t**3;
+    const rz = localX * sinA + channelZ * cosA + Math.pow(t, 1.34) * curve
+      + curve * 0.23 * Math.sin(t * 7.2 + phase) * Math.sin(t * Math.PI);
+    pos.setXYZ(i, rx, y - height*0.072*Math.pow(t, 7), rz);
   }
   geo.computeVertexNormals();
   return geo;
@@ -777,10 +845,9 @@ function createJavaFernBladeGeo(
   curve: number,
   ruffleSeed: number
 ): THREE.BufferGeometry {
-  const geo = new THREE.PlaneGeometry(width, height, 4, 14);
+  const geo = new THREE.PlaneGeometry(width, height, 6, 24);
   geo.translate(0, height * 0.5, 0);
   const pos = geo.attributes.position;
-  const minWFac = Math.max(0.10, 0.0065 / Math.max(width, 0.01));
 
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -791,18 +858,20 @@ function createJavaFernBladeGeo(
     // Lanceolate fern silhouette: slender petiole base -> broad mid-upper blade -> tapered apex
     const profile =
       t < 0.14
-        ? THREE.MathUtils.lerp(0.22, 0.58, t / 0.14)
-        : Math.sin(Math.pow((t - 0.08) / 0.92, 0.85) * Math.PI);
-    const wFac = Math.max(minWFac, profile * 1.04);
+        ? THREE.MathUtils.lerp(0.096, 0.32, t / 0.14)
+        : Math.sin(Math.pow((t - 0.08) / 0.92, 0.84) * Math.PI);
+    const lobes = 1.0 + 0.065*Math.sin(t*37 + Math.sign(uNorm)*0.8 + ruffleSeed);
+    const wFac = Math.max(0.035, Math.pow(Math.max(0, profile), 0.77) * lobes);
 
-    const nx = x * wFac;
+    const nx = x * wFac + width * 0.14 * Math.sin(6*t + ruffleSeed) * t;
     const midribCup = (Math.abs(uNorm) * 0.011 - 0.004) * wFac;
     const ruffle =
       Math.sin(t * Math.PI * 6.5 + ruffleSeed + Math.sign(uNorm) * 0.7) *
       Math.pow(Math.abs(uNorm), 1.6) *
-      0.013 *
+      width * 0.114 *
       wFac;
-    const archZ = Math.pow(t, 1.65) * curve + midribCup + ruffle;
+    const archZ = Math.pow(t, 1.65) * curve + midribCup + ruffle
+      + nx * 0.44 * Math.sin(t * 4.2 + ruffleSeed) * t;
 
     pos.setXYZ(i, nx, y, archZ);
   }
@@ -820,10 +889,10 @@ function createOvateLeafGeo(
   arch: number,
   cupDepth = 0.008
 ): THREE.BufferGeometry {
-  const geo = new THREE.PlaneGeometry(width, length, 4, 8);
+  const broad = width > 0.09;
+  const geo = new THREE.PlaneGeometry(width, length, broad ? 10 : 4, broad ? 14 : 8);
   geo.translate(0, length * 0.5, 0);
   const pos = geo.attributes.position;
-  const minWFac = Math.max(0.12, 0.0065 / Math.max(width, 0.01));
 
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -833,12 +902,13 @@ function createOvateLeafGeo(
 
     // Classic ovate Ludwigia leaf profile: pinched base -> plump rounded mid -> soft point
     const ovate = Math.sin(Math.pow(t, 0.78) * Math.PI);
-    const wFac = Math.max(minWFac, ovate * 1.05);
+    const wFac = Math.max(0.034, Math.pow(Math.max(0, ovate), broad ? 0.56 : 0.84) * 1.05);
 
     const nx = x * wFac;
     // Spoon-like glossy midrib cup + gentle natural arch
     const cupZ = (uNorm * uNorm - 0.45) * cupDepth * wFac;
-    const archZ = Math.pow(t, 1.8) * arch + cupZ;
+    const vein = broad ? Math.sin(t*31 - Math.abs(uNorm)*3.2)*0.0018*wFac : 0;
+    const archZ = Math.pow(t, 1.8) * arch + cupZ + vein + 0.004 * Math.abs(uNorm)*wFac;
 
     pos.setXYZ(i, nx, y, archZ);
   }
@@ -851,9 +921,8 @@ function createOvateLeafGeo(
  * hydrophobic upturned rim, central dimple, and clean polar UV mapping.
  */
 function createFrogbitPadGeo(radius: number): THREE.BufferGeometry {
-  const angSegs = 20;
-  const radSegs = 4;
-  const notchHalf = 0.24; // small graceful V-notch on one side
+  const angSegs = 32;
+  const radSegs = 6;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -865,15 +934,17 @@ function createFrogbitPadGeo(radius: number): THREE.BufferGeometry {
 
     for (let aIdx = 0; aIdx <= angSegs; aIdx++) {
       const at = aIdx / angSegs;
-      const theta = notchHalf + at * (Math.PI * 2 - notchHalf * 2);
+      const theta = at * Math.PI * 2;
       // Slight organic heart-lobe undulation around the rim
-      const lobe = 1.0 + Math.sin(theta * 2) * 0.035 + Math.cos(theta * 3) * 0.025;
-      const r = radius * rNorm * lobe;
-      const px = Math.cos(theta) * r;
+      const lobe = 1.0 + Math.sin(theta * 2) * 0.06 + Math.cos(theta * 3) * 0.042;
+      const notch = 0.36 * Math.exp(-Math.pow((Math.min(at, 1 - at) * 18), 1.45));
+      const r = radius * rNorm * lobe * (1 - notch);
+      const px = Math.cos(theta) * r * .97;
       const pz = Math.sin(theta) * r;
 
       // Sunken center dimple + softly cupped hydrophobic outer rim
-      const cupY = -0.003 * (1 - rt) + Math.pow(rt, 2.4) * 0.0065;
+      const cupY = -0.002 * (1 - rt) + Math.pow(rt, 2.4) * 0.0065
+        + Math.sin(theta * 4) * 0.0014 * rt * rt;
       positions.push(px, cupY, pz);
       uvs.push(0.5 + (px / (radius * 2.1)), 0.5 + (pz / (radius * 2.1)));
     }
@@ -894,7 +965,7 @@ function createFrogbitPadGeo(radius: number): THREE.BufferGeometry {
 
   // Clean small center cap covering the 0.06 inner ring (using vertex 0 of inner ring + non-zero ring)
   const centerIdx = positions.length / 3;
-  positions.push(0, -0.0035, 0);
+  positions.push(0, -0.002, 0);
   uvs.push(0.5, 0.5);
   for (let aIdx = 0; aIdx < angSegs; aIdx++) {
     indices.push(centerIdx, aIdx + 1, aIdx);
@@ -1236,6 +1307,60 @@ function createMossPuffGeo(radius: number, seed: number): THREE.BufferGeometry {
  * Every placed decoration registers its solid collider into aquascape.colliders
  * and pops in with a cozy spring scale animation.
  */
+function mossFronds(cushion: THREE.Group, index: number) {
+  // Root each spray on the sculpted cushion. All stems and opposite leaflets
+  // share a single vertex-colored mesh, including across settled patches.
+  const positions: number[] = [], colors: number[] = [];
+  const rand = seededRand(index * 461 + 733);
+  const ray = new THREE.Raycaster();
+  const base = new THREE.Color('#2a6129');
+  const light = new THREE.Color();
+  const tint = new THREE.Color();
+  const blade = (root: THREE.Vector3, end: THREE.Vector3, span: THREE.Vector3, tone: number) => {
+    const mid = root.clone().lerp(end, 0.44);
+    const left = mid.clone().sub(span), right = mid.clone().add(span);
+    mid.y += 0.0015;
+    for (const p of [root, left, right, right, left, end]) {
+      positions.push(p.x, p.y, p.z);
+      tint.copy(base).lerp(light, p === end ? 1 : p === root ? tone*0.55 : tone);
+      colors.push(tint.r, tint.g, tint.b);
+    }
+  };
+  cushion.updateMatrixWorld(true);
+  const orientation = cushion.getWorldQuaternion(new THREE.Quaternion());
+  for (let i=0;i<520;i++) {
+    const a = i*2.39996, elevation = 1.52*(i+.5)/520;
+    const out = new THREE.Vector3(Math.cos(a)*Math.sin(elevation), Math.cos(elevation), Math.sin(a)*Math.sin(elevation));
+    ray.ray.origin.copy(out).multiplyScalar(.22).applyMatrix4(cushion.matrixWorld);
+    ray.ray.direction.copy(out).negate().applyQuaternion(orientation);
+    const hit = ray.intersectObjects(cushion.children,false)[0];
+    if (!hit) continue;
+    const start = cushion.worldToLocal(hit.point).addScaledVector(out,-.006);
+    const h = .034 + rand()*.046;
+    const az = a + rand()*2.1-1;
+    const stem = out.clone().multiplyScalar(.62*h);
+    stem.x+=Math.cos(az)*h*.33;
+    stem.y+=h*(.18+rand()*.45);
+    stem.z+=Math.sin(az)*h*.33;
+    const across = new THREE.Vector3(-Math.sin(az),0,Math.cos(az));
+    const width = new THREE.Vector3().crossVectors(stem,across).normalize().multiplyScalar(.0037);
+    light.setHSL(.202+rand()*.09,.62+rand()*.24,.38+rand()*.21,THREE.SRGBColorSpace);
+    blade(start,start.clone().add(stem),across.clone().multiplyScalar(.0018),.68);
+    for(let j=0;j<10;j++){
+      const root=start.clone().addScaledVector(stem,.06+j*.085);
+      const tip=root.clone().addScaledVector(stem,.22+rand()*.14)
+        .addScaledVector(across, (j%2 ? -1 : 1)*(.009+.011*rand())*(1-j*.058));
+      tip.y+=.004;
+      blade(root,tip,width,.38+j*.064);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions,3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): DecorRig {
   const group = new THREE.Group();
   // Cross-tank static & GPU-swaying aquascape batch container (collapses 50+ placed items into ~16 draw calls!)
@@ -1264,23 +1389,28 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   const frogbitPadTex = createFrogbitPadTexture();
 
   // Layered multi-tone moss materials
+  const frondMat = new THREE.MeshStandardMaterial({
+    vertexColors: true, side: THREE.DoubleSide, roughness: 0.85, emissive: 0x183303, emissiveIntensity: .45,
+  });
+  enhanceUnderwaterMaterial(frondMat, waterRig.causticUniforms, 0.4);
   const mossDarkMat = new THREE.MeshStandardMaterial({
     map: mossTex,
-    color: '#518037',
+    color: '#64a34f',
     roughness: 0.94,
   });
   enhanceUnderwaterMaterial(mossDarkMat, waterRig.causticUniforms, 0.72);
 
   const mossMat = new THREE.MeshStandardMaterial({
     map: mossTex,
-    color: '#7db846',
+    color: '#9edd66',
     roughness: 0.89,
   });
   enhanceUnderwaterMaterial(mossMat, waterRig.causticUniforms, 0.88);
 
   const mossBrightMat = new THREE.MeshStandardMaterial({
     map: mossTex,
-    color: '#a8d458',
+    side: THREE.DoubleSide,
+    color: '#d1fe70',
     roughness: 0.84,
   });
   enhanceUnderwaterMaterial(mossBrightMat, waterRig.causticUniforms, 0.98);
@@ -1310,6 +1440,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
   const fernMat = new THREE.MeshStandardMaterial({
     map: fernTex,
+    emissiveMap: fernTex, emissive: '#adfd73', emissiveIntensity: 0.19,
     color: '#ffffff',
     roughness: 0.56,
     side: THREE.DoubleSide,
@@ -1347,6 +1478,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
   const ludwigiaMidMat = new THREE.MeshStandardMaterial({
     map: ludwigiaMidTex,
+    emissiveMap: ludwigiaMidTex, emissive: '#ff845a', emissiveIntensity: 0.18,
     color: '#ffffff',
     roughness: 0.42,
     side: THREE.DoubleSide,
@@ -1355,6 +1487,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
   const ludwigiaCrownMat = new THREE.MeshStandardMaterial({
     map: ludwigiaCrownTex,
+    emissiveMap: ludwigiaCrownTex, emissive: '#ff754a', emissiveIntensity: 0.22,
     color: '#ffffff',
     roughness: 0.36,
     side: THREE.DoubleSide,
@@ -1363,6 +1496,8 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
   const frogbitPadMat = new THREE.MeshStandardMaterial({
     map: frogbitPadTex,
+    bumpMap: frogbitPadTex,
+    bumpScale: 0.004,
     color: '#ffffff',
     roughness: 0.44,
     side: THREE.DoubleSide,
@@ -1375,8 +1510,11 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     side: THREE.DoubleSide,
   });
 
+  const pearlMat = new THREE.MeshStandardMaterial({
+    color: '#c4f8df', roughness: 0.12, transparent: true, opacity: 0.7, depthWrite: false,
+  });
   const frogbitRootMat = new THREE.MeshStandardMaterial({
-    color: '#dfd5b8',
+    color: '#a9a468',
     roughness: 0.85,
     transparent: true,
     opacity: 0.72,
@@ -1416,6 +1554,8 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
   const lavaMat = new THREE.MeshStandardMaterial({
     map: lavaTex,
+    bumpMap: lavaTex,
+    bumpScale: 0.014,
     color: '#ffffff',
     roughness: 0.93,
   });
@@ -1423,6 +1563,8 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
   const leafBotanicalMat = new THREE.MeshStandardMaterial({
     map: almondLeafTex,
+    bumpMap: almondLeafTex,
+    bumpScale: 0.007,
     color: '#ffffff',
     roughness: 0.78,
     side: THREE.DoubleSide,
@@ -1552,7 +1694,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
   const driftwoodMat = new THREE.MeshStandardMaterial({
     map: woodTex,
-    color: '#c28856', // Warm sunlit chestnut bark!
+    bumpMap: woodTex,
+    bumpScale: 0.022,
+    color: '#ffe2b2', // Warm sunlit chestnut bark!
     roughness: 0.78,
     metalness: 0.02,
   });
@@ -1560,14 +1704,18 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
   const riverStoneMat = new THREE.MeshStandardMaterial({
     map: stoneTex,
-    color: '#a29b8e',
+    color: '#b1cbd5',
     roughness: 0.74,
     metalness: 0.02,
   });
   enhanceUnderwaterMaterial(riverStoneMat, waterRig.causticUniforms, 0.9);
 
+  const anubiasStalk = new THREE.MeshStandardMaterial({ color: '#698734', roughness: 0.66 });
+  enhanceUnderwaterMaterial(anubiasStalk, waterRig.causticUniforms, 0.46, 0.018);
+
   const anubiasMat = new THREE.MeshStandardMaterial({
-    color: '#346e38',
+    map: createAnubiasTexture(),
+    color: '#ffffff',
     roughness: 0.36,
     metalness: 0.04,
     side: THREE.DoubleSide,
@@ -1653,13 +1801,46 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     popIns.push({ obj, targetScale, progress: 0 });
   }
 
+  function addRhizome(parent:THREE.Group, spine:THREE.CatmullRomCurve3, radius:number, seed:number) {
+    const rand=seededRand(seed*26+9901);
+    const rhizome = new THREE.Mesh(new THREE.TubeGeometry(spine,20,radius,8,false),rhizomeMat);
+    rhizome.castShadow=true;
+    parent.add(rhizome);
+    for(let i=0;i<11;i++){
+      const p=spine.getPointAt(i/10);
+      const joint=new THREE.Mesh(new THREE.SphereGeometry(radius*(1.05+rand()*.17),8,6),rhizomeMat);
+      joint.position.copy(p);
+      joint.scale.set(1,.84,1);
+      parent.add(joint);
+      for(const side of [-1,1]){
+        const reach=(.024+rand()*.048)*side;
+        const end=p.clone().add(new THREE.Vector3(rand()*.062-.031,-.041-rand()*.05,reach));
+        const curve=new THREE.CatmullRomCurve3([
+          p, new THREE.Vector3(p.x+.013*Math.sin(i),p.y-.02,p.z+reach*.35),
+          new THREE.Vector3(end.x+.007*Math.cos(i),-.012,end.z*.75),end
+        ]);
+        const tube=new THREE.TubeGeometry(curve,8,.0026,4,false);
+        const pos=tube.attributes.position;
+        for(let k=0;k<pos.count;k++) {
+          const t=Math.floor(k/5)/8;
+          const point=new THREE.Vector3().fromBufferAttribute(pos,k).lerp(curve.getPointAt(t),.79*t);
+          pos.setXYZ(k,point.x,point.y,point.z);
+        }
+        const root=new THREE.Mesh(tube,rhizomeMat);
+        root.userData.skipOutline=true;
+        parent.add(root);
+      }
+    }
+  }
+
   function placePlant(
     id: PlantItemId,
     x: number,
     z: number,
     rotY: number,
     index: number,
-    animatePopIn = true
+    animatePopIn = true,
+    preview?: THREE.Group
   ): THREE.Vector3 | null {
     const sy = sandHeightAt(x, z);
 
@@ -1711,17 +1892,15 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         container.add(crownPuff);
       }
 
-      // Tiny sunlit moss sprigs peeking from the cushion top
-      for (let s = 0; s < 5; s++) {
-        const ang = (s / 5) * Math.PI * 2 + index;
-        const sprig = new THREE.Mesh(tinySprigGeo, mossBrightMat);
-        sprig.position.set(Math.cos(ang) * 0.035, 0.036, Math.sin(ang) * 0.035);
-        sprig.rotation.set(0.35, ang, 0.18);
-        sprig.userData.skipOutline = true;
-        container.add(sprig);
-      }
-
+      const fronds = new THREE.Mesh(mossFronds(container, index), frondMat);
+      fronds.userData.skipOutline = true;
+      container.add(fronds);
       mergeGroupByMaterial(container, { disposeSources: true });
+      if (preview) {
+        container.position.y -= sy;
+        preview.add(container);
+        return null;
+      }
       addSettledPiece(container, animatePopIn);
       recordPlacedBox('mossCushion', container, false, 0.015);
       aquascape.colliders.spheres.push({
@@ -1768,19 +1947,19 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       babyCrown.userData.skipOutline = true;
       cluster.add(babyCrown);
 
-      // 6 outer mature + 2 inner young blades oriented strictly RADIALLY OUTWARD so zero blades ever cross!
+      // 8 outer mature + 2 inner young blades oriented strictly RADIALLY OUTWARD so zero blades ever cross!
       const tallMult = CURRENT_TANK_TIER === 3 ? 1.85 : CURRENT_TANK_TIER === 2 ? 1.25 : 1.0;
       const bladesGroup = new THREE.Group();
-      const outerCount = 6;
+      const outerCount = 14;
       for (let i = 0; i < outerCount; i++) {
         const a = (i / outerCount) * Math.PI * 2 + index * 0.55;
         const rad = 0.058;
         const dx = Math.cos(a);
         const dz = Math.sin(a);
-        const h = Math.min(maxH, (0.84 + (i % 3) * 0.16) * tallMult);
-        const w = (0.068 + (i % 2) * 0.01) * (CURRENT_TANK_TIER === 3 ? 1.2 : 1.0);
-        const curve = (0.13 + (i % 3) * 0.028) * (CURRENT_TANK_TIER === 3 ? 1.35 : 1.0);
-        const twist = (i % 2 === 0 ? 1 : -1) * 0.24;
+        const h = Math.min(maxH, (0.67 + 0.72 * (i * 0.61803 % 1)) * tallMult);
+        const w = (0.049 + (i % 2) * 0.008) * (CURRENT_TANK_TIER === 3 ? 1.2 : 1.0);
+        const curve = (0.114 + (i % 3) * 0.022) * (CURRENT_TANK_TIER === 3 ? 1.35 : 1.0);
+        const twist = (i % 2 === 0 ? 1 : -1) * (0.16 + 0.027*i);
 
         const blade = new THREE.Mesh(createVallisneriaBladeGeo(h, w, curve, twist), vallisMat);
         blade.position.set(dx * rad, 0.012, dz * rad);
@@ -1817,6 +1996,11 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
       cluster.add(bladesGroup);
       mergeGroupByMaterial(cluster, { disposeSources: true });
+      if (preview) {
+        cluster.position.y -= sy;
+        preview.add(cluster);
+        return null;
+      }
       addSettledPiece(cluster, animatePopIn);
       recordPlacedBox('vallisneria', cluster, false, 0.025);
       aquascape.colliders.plantCapsules.push({
@@ -1843,33 +2027,15 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         new THREE.Vector3(0.05, 0.028, 0.012),
         new THREE.Vector3(0.14, 0.022, -0.008),
       ]);
-      const rhizome = new THREE.Mesh(
-        new THREE.TubeGeometry(rhizomeCurve, 12, 0.015, 7, false),
-        rhizomeMat
-      );
-      rhizome.castShadow = true;
-      rhizome.receiveShadow = true;
-      fern.add(rhizome);
+      addRhizome(fern,rhizomeCurve,.013,index);
 
-      for (let r = 0; r < 6; r++) {
-        const rt = 0.12 + (r / 5) * 0.76;
-        const rp = rhizomeCurve.getPointAt(rt);
-        const side = r % 2 === 0 ? 1 : -1;
-        const rootCurve = new THREE.CatmullRomCurve3([
-          rp.clone(),
-          new THREE.Vector3(rp.x + side * 0.02, rp.y - 0.02, rp.z + side * 0.032),
-          new THREE.Vector3(rp.x + side * 0.032, -0.022, rp.z + side * 0.058),
-        ]);
-        const rootlet = new THREE.Mesh(
-          new THREE.TubeGeometry(rootCurve, 5, 0.0036, 4, false),
-          rhizomeMat
-        );
-        rootlet.userData.skipOutline = true;
-        fern.add(rootlet);
-      }
-
-      // 6 fronds fanned strictly outward in distinct angular sectors (zero blade-to-blade slicing!)
+      // Mature fronds rise above a lower ring of young leaves.
       const frondSpecs = [
+        { t: 0.06, ang: 2.3, pitch: .44, h: .38, w: .096, curve: .077, young: true },
+        { t: 0.34, ang: 1.5, pitch: .5, h: .34, w: .09, curve: .085, young: true },
+        { t: 0.59, ang: -1.6, pitch: .42, h: .44, w: .11, curve: .108, young: false },
+        { t: 0.95, ang: -.4, pitch: .58, h: .33, w: .103, curve: .079, young: true },
+        { t: 0.72, ang: .86, pitch: .45, h: .46, w: .10, curve: .091, young: false },
         { t: 0.12, ang: Math.PI * 0.84, pitch: 0.28, h: 0.62, w: 0.118, curve: 0.14, young: false },
         { t: 0.28, ang: -Math.PI * 0.78, pitch: 0.25, h: 0.72, w: 0.124, curve: 0.15, young: false },
         { t: 0.45, ang: Math.PI * 0.42, pitch: 0.18, h: 0.78, w: 0.128, curve: 0.13, young: false },
@@ -1884,29 +2050,32 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         const dx = Math.cos(fs.ang);
         const dz = Math.sin(fs.ang);
         const pivot = new THREE.Group();
-        pivot.position.set(anchor.x + dx * 0.018, anchor.y, anchor.z + dz * 0.018);
+        pivot.position.set(anchor.x + dx * 0.008, anchor.y, anchor.z + dz * 0.008);
         pivot.rotation.y = Math.atan2(dx, dz);
-        pivot.rotation.x = fs.pitch;
+        pivot.rotateX(fs.pitch * 0.54);
+        pivot.rotateY(.61*Math.sin(f*2.14+.65));
 
         const fh = Math.min(maxH, fs.h);
         const mainBlade = new THREE.Mesh(
-          createJavaFernBladeGeo(fh, fs.w, fs.curve, index * 7 + f * 2.1),
+          createJavaFernBladeGeo(fh, fs.w * .91, fs.curve * 0.78, index * 7 + f * 2.1),
           fs.young ? fernYoungMat : fernMat
         );
         mainBlade.castShadow = true;
         pivot.add(mainBlade);
 
         // Compact in-plane trident side lobes emerging cleanly from blade margins (zero crossing!)
-        if (!fs.young) {
+        if (!fs.young && f === 2) {
           for (const side of [-1, 1]) {
-            const lobeLen = fh * 0.25;
+            const lobeLen = fh * 0.17;
             const lobe = new THREE.Mesh(
               createJavaFernBladeGeo(lobeLen, fs.w * 0.34, 0.028, f * 3.1 + side),
               fernMat
             );
-            const lt = 0.42 + (side > 0 ? 0.07 : 0);
-            lobe.position.set(side * fs.w * 0.28, fh * lt, Math.pow(lt, 1.65) * fs.curve);
-            lobe.rotation.set(0.04, 0, -side * 0.48);
+            // Start the fork directly on a vertex of the ruffled parent blade.
+            const ring = side === 1 ? 9 : 11;
+            const attr = mainBlade.geometry.attributes.position;
+            lobe.position.fromBufferAttribute(attr, ring * 7 + 3 + side*2);
+            lobe.rotation.set(0.17, side*0.18, -side*0.43);
             pivot.add(lobe);
           }
         }
@@ -1916,6 +2085,11 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
       fern.add(frondsGroup);
       mergeGroupByMaterial(fern, { disposeSources: true });
+      if (preview) {
+        fern.position.y -= sy;
+        preview.add(fern);
+        return null;
+      }
       addSettledPiece(fern, animatePopIn);
       recordPlacedBox('javaFern', fern, false, 0.025);
       aquascape.colliders.plantCapsules.push({
@@ -1940,13 +2114,15 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         new THREE.Vector3(0.0, 0.028, -0.006),
         new THREE.Vector3(0.075, 0.022, 0.01),
       ]);
-      const rzMesh = new THREE.Mesh(new THREE.TubeGeometry(rzCurve, 10, 0.017, 7, false), rhizomeMat);
-      rzMesh.receiveShadow = true;
-      tuft.add(rzMesh);
+      addRhizome(tuft,rzCurve,.013,index);
 
-      const leafGeo = createOvateLeafGeo(0.135, 0.102, 0.022, -0.012);
-      // 4 outer mature leaves on a lower wide ring + 3 inner younger leaves strictly higher (+0.065 Y) at staggered angles!
+      const leafGeo = createOvateLeafGeo(0.143, 0.11, 0.024, -0.013);
+      // Short petioles along the rhizome surround the upright new growth.
       const leafSpecs = [
+        { ang: .92, tier: 0, sh: .052, so: .07, sc: .91 },
+        { ang: 2.56, tier: 0, sh: .061, so: .066, sc: .81 },
+        { ang: 4.04, tier: 0, sh: .057, so: .07, sc: .94 },
+        { ang: 5.66, tier: 0, sh: .053, so: .072, sc: .85 },
         { ang: 0.25, tier: 0, sh: 0.105, so: 0.088, sc: 1.0 },
         { ang: 1.82, tier: 0, sh: 0.112, so: 0.086, sc: 0.98 },
         { ang: 3.39, tier: 0, sh: 0.106, so: 0.088, sc: 1.0 },
@@ -1957,24 +2133,28 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       ];
 
       const leavesGroup = new THREE.Group();
-      leafSpecs.forEach((ls) => {
+      leafSpecs.forEach((ls, i) => {
         const dx = Math.cos(ls.ang);
         const dz = Math.sin(ls.ang);
         const pivot = new THREE.Group();
-        pivot.position.set(dx * 0.022, 0.026, dz * 0.016);
+        pivot.position.copy(rzCurve.getPointAt(.5+.37*dx));
         pivot.rotation.y = Math.atan2(dx, dz);
 
         const pCurve = new THREE.CatmullRomCurve3([
           new THREE.Vector3(0, 0, 0),
-          new THREE.Vector3(0, ls.sh * 0.62, ls.so * 0.42),
-          new THREE.Vector3(0, ls.sh, ls.so),
+          new THREE.Vector3(0, ls.sh * 0.5, ls.so * 0.39),
+          new THREE.Vector3(0, ls.sh*.79, ls.so),
         ]);
-        pivot.add(new THREE.Mesh(new THREE.TubeGeometry(pCurve, 6, 0.006, 5, false), petioleMat));
+        pivot.add(new THREE.Mesh(new THREE.TubeGeometry(pCurve, 10, .0035, 7, false), anubiasStalk));
+        const joint = new THREE.Mesh(new THREE.SphereGeometry(.004, 7, 5), anubiasStalk);
+        joint.position.copy(pCurve.getPoint(1));
+        pivot.add(joint);
 
         const lf = new THREE.Mesh(leafGeo, anubiasMat);
         lf.scale.setScalar(ls.sc);
-        lf.position.set(0, ls.sh, ls.so);
-        lf.rotation.x = ls.tier === 0 ? 1.18 : 0.96;
+        lf.position.set(0, ls.sh*.79 - 0.0025, ls.so - 0.0025);
+        lf.rotation.x = (ls.tier === 0 ? 1.05 : 0.61) + 0.13*Math.sin(i*1.8);
+        lf.rotateY(0.53*Math.sin(i*2.38));
         lf.castShadow = true;
         pivot.add(lf);
 
@@ -1983,6 +2163,11 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       tuft.add(leavesGroup);
       mergeGroupByMaterial(tuft, { disposeSources: true });
       leafGeo.dispose();
+      if (preview) {
+        tuft.position.y -= sy;
+        preview.add(tuft);
+        return null;
+      }
       addSettledPiece(tuft, animatePopIn);
       recordPlacedBox('anubias', tuft, false, 0.02);
       aquascape.colliders.plantCapsules.push({
@@ -2003,7 +2188,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       stemGroup.rotation.y = rotY;
       const maxH = Math.max(0.64, WATER_Y - sy - 0.14);
       const ludMult = CURRENT_TANK_TIER === 3 ? 1.82 : CURRENT_TANK_TIER === 2 ? 1.24 : 1.0;
-      const extraTiers = CURRENT_TANK_TIER === 3 ? 3 : CURRENT_TANK_TIER === 2 ? 1 : 0;
+      const extraTiers = CURRENT_TANK_TIER === 3 ? 6 : CURRENT_TANK_TIER === 2 ? 4 : 2;
 
       const stemSpecs = [
         { ox: 0.0, oz: 0.0, h: Math.min(maxH, 1.08 * ludMult), leanX: 0.01, leanZ: -0.015, tiers: 7 + extraTiers },
@@ -2019,24 +2204,24 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
         const stemCurve = new THREE.CatmullRomCurve3([
           new THREE.Vector3(0, 0, 0),
-          new THREE.Vector3(sp.leanX * 0.35, sp.h * 0.34, sp.leanZ * 0.25),
+          new THREE.Vector3(sp.leanX*0.35 + 0.019*Math.sin(s+1), sp.h*0.34, sp.leanZ*0.25),
           new THREE.Vector3(sp.leanX * 0.78, sp.h * 0.68, sp.leanZ * 0.72),
           new THREE.Vector3(sp.leanX, sp.h, sp.leanZ),
         ]);
 
         const stalk = new THREE.Mesh(
-          new THREE.TubeGeometry(stemCurve, 12, 0.008, 6, false),
+          new THREE.TubeGeometry(stemCurve, 18, 0.006, 7, false),
           ludwigiaStemMat
         );
         stalk.castShadow = true;
         stem.add(stalk);
 
         const upVec = new THREE.Vector3(0, 1, 0);
-        const nodeGeo = new THREE.TorusGeometry(0.01, 0.0034, 6, 10);
+        const nodeGeo = new THREE.TorusGeometry(0.007, 0.0024, 5, 10);
         nodeGeo.rotateX(Math.PI * 0.5);
 
-        for (let tier = 1; tier <= sp.tiers; tier++) {
-          const nt = 0.16 + (tier / (sp.tiers + 0.35)) * 0.82;
+        for (let tier = 1; tier <= sp.tiers+3; tier++) {
+          const nt = 0.066 + (tier / (sp.tiers + 1.92)) * (1.04 - .235*tier/(sp.tiers+3)) + .014*Math.sin(tier*3.75+s);
           const pt = stemCurve.getPointAt(nt);
           const tan = stemCurve.getTangentAt(nt).normalize();
 
@@ -2049,13 +2234,13 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
           const leafMat =
             nt < 0.40 ? ludwigiaLowerMat : nt < 0.70 ? ludwigiaMidMat : ludwigiaCrownMat;
 
-          const sizeFactor = nt > 0.85 ? 0.62 : 0.80 + Math.sin(nt * Math.PI) * 0.22;
-          const leafLen = 0.092 * sizeFactor;
-          const leafWid = 0.062 * sizeFactor;
+          const sizeFactor = nt > 0.85 ? 0.84 : 0.98 + Math.sin(nt * Math.PI) * 0.18;
+          const leafLen = 0.112 * sizeFactor;
+          const leafWid = 0.070 * sizeFactor;
           const leafGeo = createOvateLeafGeo(leafLen, leafWid, 0.018 * sizeFactor, -0.009);
 
-          const pairYaw = tier * (Math.PI * 0.5) + s * 0.78;
-          const spreadPitch = THREE.MathUtils.lerp(1.06, 0.44, Math.pow(nt, 1.4));
+          const pairYaw = tier * (Math.PI * 0.54) + s * 0.78 + 0.12*Math.sin(tier*1.8);
+          const spreadPitch = THREE.MathUtils.lerp(1.1, 0.56, Math.pow(nt, 1.4));
 
           for (const side of [-1, 1]) {
             const leafPivot = new THREE.Group();
@@ -2064,8 +2249,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
             leafPivot.rotateY(pairYaw + (side > 0 ? 0 : Math.PI));
 
             const leaf = new THREE.Mesh(leafGeo, leafMat);
-            leaf.rotation.x = spreadPitch;
-            leaf.position.z = 0.011;
+            leaf.rotation.x = spreadPitch + 0.20*Math.cos(tier*2 + side*1.2 + s);
+            leaf.rotateY(side*.38*Math.cos(tier*2.2+s));
+            leaf.position.z = 0.006;
             leaf.castShadow = true;
             leafPivot.add(leaf);
             stem.add(leafPivot);
@@ -2080,7 +2266,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
           budPivot.position.copy(apexPt);
           budPivot.rotation.y = s * 0.9 + (side > 0 ? 0 : Math.PI);
           const bud = new THREE.Mesh(budGeo, ludwigiaCrownMat);
-          bud.position.z = 0.009;
+          bud.position.z = 0.004;
           bud.rotation.x = 0.34;
           bud.castShadow = true;
           budPivot.add(bud);
@@ -2092,6 +2278,11 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
       // Collapse all ~102 Ludwigia leaves, buds, nodes & stalks into 4 GPU-swaying meshes & fold into tank batch!
       mergeGroupByMaterial(stemGroup, { disposeSources: true });
+      if (preview) {
+        stemGroup.position.y -= sy;
+        preview.add(stemGroup);
+        return null;
+      }
       addSettledPiece(stemGroup, animatePopIn);
       recordPlacedBox('ludwigia', stemGroup, false, 0.025);
       aquascape.colliders.plantCapsules.push({
@@ -2118,19 +2309,19 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       clusterGroup.position.set(x, WATER_Y + 0.007, z);
 
       clusterSpecs.forEach((cs, k) => {
-        const ox = cs.lx * cosR - cs.lz * sinR;
-        const oz = cs.lx * sinR + cs.lz * cosR;
+        const ox = cs.lx * cosR + cs.lz * sinR;
+        const oz = cs.lz * cosR - cs.lx * sinR;
         const pg = new THREE.Group();
         const padScale = cs.padScale;
         const baseAng = index * 1.7 + k * 2.1;
 
         // 3 distinct heart-shaped pads radiating cleanly outward at ~120 deg intervals (mathematically zero overlap!)
-        const padRadii = [0.062 * padScale, 0.054 * padScale, 0.045 * padScale];
+        const padRadii = [0.065 * padScale, 0.055 * padScale, 0.046 * padScale];
         let maxOuterR = 0.08;
         for (let p = 0; p < 3; p++) {
           const r = padRadii[p];
           const pAng = baseAng + p * 2.094 + (p === 1 ? 0.06 : p === 2 ? -0.05 : 0);
-          const dist = r * 1.28 + 0.009; // Guaranteed clear gap between every pair of pads!
+          const dist = r * 1.18 + 0.004; // Guaranteed clear gap between every pair of pads!
           maxOuterR = Math.max(maxOuterR, dist + r * 1.06);
           const px = Math.cos(pAng) * dist;
           const pz = Math.sin(pAng) * dist;
@@ -2142,11 +2333,22 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
           pad.castShadow = true;
           pg.add(pad);
 
+          // Tiny water beads perched on the shallow cup of the largest pad.
+          if (p === 0) {
+            for (const [u, v, size] of [[-0.4, 0.24, 0.094], [-0.2, 0.45, 0.049], [0.28, -0.5, 0.058]]) {
+              const bead = new THREE.Mesh(new THREE.SphereGeometry(size*r, 8, 6), pearlMat);
+              bead.position.set(r*u, 0.002, r*v);
+              bead.scale.y = 0.72;
+              bead.userData.skipOutline = true;
+              pad.add(bead);
+            }
+          }
+
           // Slender green petiole bridging crown bulb cleanly to each pad's inner notch
           const stemCurve = new THREE.CatmullRomCurve3([
             new THREE.Vector3(0, -0.008, 0),
             new THREE.Vector3(px * 0.45, -0.006, pz * 0.45),
-            new THREE.Vector3(px * 0.75, -0.002, pz * 0.75),
+            new THREE.Vector3(px, -0.002, pz),
           ]);
           const petiole = new THREE.Mesh(
             new THREE.TubeGeometry(stemCurve, 5, 0.0028 * padScale, 4, false),
@@ -2170,10 +2372,10 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         pg.add(bulb);
 
         // Feathery trailing Frogbit roots
-        const rootCount = 4;
+        const rootCount = 6;
         for (let r = 0; r < rootCount; r++) {
           const rAng = (r / rootCount) * Math.PI * 2 + k * 0.9;
-          const rLen = (0.18 + (r % 3) * 0.065) * padScale;
+          const rLen = (0.225 + (r % 4) * 0.080) * padScale;
           const swayX = Math.cos(rAng) * 0.02;
           const swayZ = Math.sin(rAng) * 0.02;
 
@@ -2190,12 +2392,12 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
           primaryRoot.userData.skipOutline = true;
           pg.add(primaryRoot);
 
-          const hairCount = 4;
+          const hairCount = 13;
           for (let h = 0; h < hairCount; h++) {
             const ht = 0.28 + (h / (hairCount - 1)) * 0.62;
             const hp = rootCurve.getPointAt(ht);
             const hLen = (0.024 + (1 - ht) * 0.018) * padScale;
-            const hairGeo = new THREE.CylinderGeometry(0.001, 0.0004, hLen, 3);
+            const hairGeo = new THREE.CylinderGeometry(0.00078, 0.00018, hLen, 3, 1, true);
             hairGeo.translate(0, -hLen * 0.5, 0);
 
             for (const side of [-1, 1]) {
@@ -2214,24 +2416,32 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
 
         // Collapse 44 rosette meshes (pads + petioles + roots + 32 root hairs) into 4 merged meshes!
         mergeGroupByMaterial(pg, { disposeSources: true });
+        if (preview) {
+          pg.position.set(ox, -0.001, oz);
+          preview.add(pg);
+          return;
+        }
+        pg.rotation.y = rotY;
         pg.position.set(x + ox, WATER_Y + 0.007, z + oz);
         group.add(pg);
-        // Add temporary clone marker to compute exact cluster Box3 before animation
-        const marker = new THREE.Mesh(new THREE.CylinderGeometry(maxOuterR, maxOuterR, 0.26, 8));
-        marker.position.set(ox, -0.11, oz);
+        // Reuse the real pad and root geometry for the rotated placement box.
+        const marker = pg.clone();
+        marker.position.set(ox, 0, oz);
         clusterGroup.add(marker);
 
         registerPopIn(pg, 1, animatePopIn);
-        floats.push({ obj: pg, bx: x + ox, bz: z + oz, outerR: maxOuterR + 0.008, phase: index * 2.1 + k * 1.3 });
+        floats.push({ angle: rotY, obj: pg, bx: x + ox, bz: z + oz, outerR: maxOuterR + 0.008, phase: index * 2.1 + k * 1.3 });
         // Register root-curtain collider so upper-water Danios glide cleanly around/under Frogbit!
         aquascape.colliders.plantCapsules.push({
-          a: new THREE.Vector3(x + ox, WATER_Y - 0.22 * padScale, z + oz),
+          a: new THREE.Vector3(x + ox, WATER_Y - 0.40 * padScale, z + oz),
           b: new THREE.Vector3(x + ox, WATER_Y + 0.02, z + oz),
           radius: maxOuterR * 0.82,
         });
       });
 
+      if (preview) return null;
       recordPlacedBox('frogbit', clusterGroup, true, 0.04);
+      clusterGroup.clear();
       aquascape.habitat.plantClusterCount += 1;
       addAddedPlantHit('frogbit', x, WATER_Y, z, 0.24);
       return new THREE.Vector3(x, WATER_Y, z);
@@ -2340,6 +2550,14 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         crown.position.set(ms.pt.x, yBase + ms.r * 0.54, ms.pt.z);
         crown.userData.skipOutline = true;
         woodGroup.add(crown);
+        for (let k = 0; k < 10; k++) {
+          const angle = k * 2.39996;
+          const twig = new THREE.Mesh(tinySprigGeo, mossBrightMat);
+          twig.position.set(ms.pt.x + Math.cos(angle)*ms.r*0.55, yBase + 0.48*ms.r, ms.pt.z + Math.sin(angle)*ms.r*0.55);
+          twig.rotation.set(0.56, angle, k % 3 * 0.27);
+          twig.userData.skipOutline = true;
+          woodGroup.add(twig);
+        }
 
         const wp = toWorld(new THREE.Vector3(ms.pt.x, yBase + ms.r * 0.78 + 0.02, ms.pt.z));
         if (ms.perch) {
@@ -2809,6 +3027,12 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
    * Builds a crisp glowing translucent 3D Placement Ghost with a ground footprint ring
    * and a clear forward facing arrow so rotating & positioning feels effortless!
    */
+  function createPlantModel(id: PlantItemId, seed = 0) {
+    const plant = new THREE.Group();
+    placePlant(id, 0, 0, 0, seed, false, plant);
+    return plant;
+  }
+
   function createGhostPreview(id: PlaceableItemId): THREE.Group {
     const ghost = new THREE.Group();
 
@@ -2906,61 +3130,19 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       lf.rotation.x = -Math.PI * 0.5;
       lf.position.y = 0.03;
       body = lf;
-    } else if (id === 'vallisneria' || id === 'ludwigia') {
-      radius = 0.24;
-      const g = new THREE.Group();
-      for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2;
-        const blade = new THREE.Mesh(createVallisneriaBladeGeo(0.95, 0.085, 0.16, 0.2), ghostMat);
-        blade.position.set(Math.cos(a) * 0.09, 0, Math.sin(a) * 0.09);
-        blade.rotation.y = Math.atan2(Math.cos(a), Math.sin(a));
-        g.add(blade);
-      }
-      body = g;
-    } else if (id === 'javaFern') {
-      radius = 0.25;
-      const g = new THREE.Group();
-      for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * Math.PI * 2 + 0.4;
-        const frond = new THREE.Mesh(createJavaFernBladeGeo(0.68, 0.12, 0.15, i), ghostMat);
-        frond.position.set(Math.cos(a) * 0.07, 0, Math.sin(a) * 0.07);
-        frond.rotation.y = Math.atan2(Math.cos(a), Math.sin(a));
-        frond.rotation.x = 0.24;
-        g.add(frond);
-      }
-      body = g;
-    } else if (id === 'anubias') {
-      radius = 0.22;
-      const g = new THREE.Group();
-      for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2;
-        const lf = new THREE.Mesh(createOvateLeafGeo(0.14, 0.105, 0.025), ghostMat);
-        lf.position.set(Math.cos(a) * 0.09, 0.14, Math.sin(a) * 0.09);
-        lf.rotation.set(1.1, Math.atan2(Math.cos(a), Math.sin(a)), 0);
-        g.add(lf);
-      }
-      body = g;
-    } else if (id === 'frogbit') {
-      radius = 0.30;
-      const g = new THREE.Group();
-      const clusterSpecs = [
-        { lx: 0.0, lz: -0.155, r: 0.138 },
-        { lx: -0.145, lz: 0.115, r: 0.126 },
-        { lx: 0.145, lz: 0.105, r: 0.117 },
-      ];
-      for (const cs of clusterSpecs) {
-        const pad = new THREE.Mesh(createFrogbitPadGeo(cs.r), ghostMat);
-        pad.position.set(cs.lx, 0.01, cs.lz);
-        g.add(pad);
-      }
-      body = g;
     } else {
-      // mossCushion
-      radius = 0.18;
-      const mound = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), ghostMat);
-      mound.scale.set(1.15, 0.55, 1.12);
-      mound.position.y = 0.05;
-      body = mound;
+      // Use the same mesh builders, upcoming placement seed and local origin.
+      // The preview path exits before registering any colliders or perches.
+      const plant = createPlantModel(id, placementSerial);
+      plant.traverse(part => {
+        if (part instanceof THREE.Mesh) {
+          part.material = ghostMat;
+          part.castShadow = false;
+        }
+      });
+      const size = new THREE.Box3().setFromObject(plant).getSize(new THREE.Vector3());
+      radius = Math.max(size.x, size.z) * 0.5;
+      body = plant;
     }
 
     body.traverse((obj) => {
@@ -2998,6 +3180,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     placeItemAt,
     clearAndRebuild,
     createGhostPreview,
+    createPlantModel,
     update(time: number, plantHealth = 90) {
       // Visual lushness feedback driven on GPU for batched plants + smooth pop-in batching
       const healthScale = THREE.MathUtils.lerp(0.76, 1.0, THREE.MathUtils.clamp((plantHealth - 15) / 85, 0, 1));
@@ -3024,7 +3207,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         const dx = fl.bx + Math.sin(time * 0.28 + fl.phase) * 0.016;
         const dz = fl.bz + Math.cos(time * 0.24 + fl.phase) * 0.016;
         fl.obj.position.set(dx, WATER_Y + waterWaveOffset(dx, dz, time) + 0.007, dz);
-        fl.obj.rotation.y = Math.sin(time * 0.3 + fl.phase) * 0.09;
+        fl.obj.rotation.y = fl.angle + Math.sin(time * 0.3 + fl.phase) * 0.09;
         fl.obj.rotation.z = Math.sin(time * 1.1 + fl.phase) * 0.025;
       }
       for (let i = 0; i < floats.length; i++) {

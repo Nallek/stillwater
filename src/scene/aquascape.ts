@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CURRENT_TANK_TIER, INNER_HALF_D, INNER_HALF_W, TANK_TIERS, sandHeightAt } from './constants';
-import { createSandTexture } from './textures';
+import { createSandTexture, createStrata, seededRand } from './textures';
 import { WaterRig, enhanceUnderwaterMaterial } from './water';
 
 export interface CapsuleCollider {
@@ -63,7 +63,8 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
   // 1. Undulating Sunlit Sandbed (enhanced with underwater caustics + used for 3D placement raycasting!)
   const sandMat = new THREE.MeshStandardMaterial({
     map: sandTex,
-    color: '#f2e2c2',
+    color: '#fff1dc',
+    vertexColors: true,
     roughness: 0.9,
     metalness: 0.0,
   });
@@ -75,8 +76,8 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
 
   // 2. Layered Substrate Cross-Section Skirts against all 4 glass walls
   const skirtMat = new THREE.MeshStandardMaterial({
-    map: sandTex,
-    color: '#cfb68b',
+    map: createStrata(),
+    color: '#fbeedc',
     roughness: 0.94,
     side: THREE.DoubleSide,
   });
@@ -92,10 +93,11 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
   };
 
   function buildSandGeometry(): THREE.BufferGeometry {
-    const segX = Math.max(40, Math.round(INNER_HALF_W * 24));
-    const sandGeo = new THREE.PlaneGeometry(INNER_HALF_W * 2, INNER_HALF_D * 2, segX, 40);
+    const segX = Math.round(INNER_HALF_W * 52);
+    const sandGeo = new THREE.PlaneGeometry(INNER_HALF_W * 2, INNER_HALF_D * 2, segX, 60);
     sandGeo.rotateX(-Math.PI * 0.5);
     const sPos = sandGeo.attributes.position;
+    sandGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(sPos.count * 3), 3));
     const uv = sandGeo.attributes.uv;
     const repX = Math.max(1, INNER_HALF_W / 1.15);
     for (let i = 0; i < sPos.count; i++) {
@@ -138,7 +140,7 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
       positions.push(x, baseY, z);
       uvs.push(t * uvSpan, 0);
       positions.push(x, topY, z);
-      uvs.push(t * uvSpan, 0.5);
+      uvs.push(t * uvSpan, 1);
     }
 
     for (let i = 0; i < segs; i++) {
@@ -160,7 +162,65 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     skirtGroup.add(m);
   };
 
+  const placedBoxes: PlacedBoxRecord[] = [];
+  // One instanced batch for embedded chips. Reuse it across all tank sizes.
+  const chips = new THREE.InstancedMesh(
+    new THREE.IcosahedronGeometry(1, 0),
+    new THREE.MeshStandardMaterial({ roughness: 0.86 }),
+    2100
+  );
+  chips.userData.skipOutline = true;
+  chips.receiveShadow = true;
+  group.add(chips);
+  const pebble = new THREE.Object3D();
+  const pigments = ['#b08768', '#786964', '#dfb585', '#fff2ce', '#907b69', '#d59869'].map(hex => new THREE.Color(hex));
+  let lastCount = -1;
+  let lastBox: PlacedBoxRecord | undefined;
+
+  function settleBed() {
+    lastCount = placedBoxes.length;
+    lastBox = placedBoxes[lastCount - 1];
+    const { position, color } = sandMesh.geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i), z = position.getZ(i);
+      const edge = Math.min(INNER_HALF_W - Math.abs(x), INNER_HALF_D - Math.abs(z));
+      let ao = 1 - 0.42 * Math.exp(-edge * 14);
+      for (const { box, surfaceOnly } of placedBoxes) {
+        if (surfaceOnly) continue;
+        const dx = (2*x - box.min.x - box.max.x) / (box.max.x - box.min.x);
+        const dz = (2*z - box.min.z - box.max.z) / (box.max.z - box.min.z);
+        const r = dx*dx + dz*dz;
+        if (r < 5) ao *= 1 - 0.65 * Math.exp(-1.05 * r);
+      }
+      const back = THREE.MathUtils.smoothstep(-z, -0.1, INNER_HALF_D);
+      color.setXYZ(i, ao * (1 - 0.52 * back), ao * (1 - 0.25 * back), ao);
+    }
+    color.needsUpdate = true;
+
+    const rand = seededRand(1528);
+    let count = 0;
+    for (let i = 0; i < 455 * INNER_HALF_W; i++) {
+      const x = (rand()*2 - 1) * (INNER_HALF_W - 0.05);
+      const z = (rand()*2 - 1) * (INNER_HALF_D - 0.05);
+      const r = 0.004 + rand() ** 4 * 0.025;
+      pebble.rotation.set(rand(),rand()*6,rand()*0.4);
+      pebble.scale.set(r*1.3, r*0.55, r*0.92);
+      const pigment = pigments[Math.floor(rand()*pigments.length)];
+      if (placedBoxes.some(({box, surfaceOnly}) => !surfaceOnly &&
+        x+r*1.3 > box.min.x && x-r*1.3 < box.max.x && z+r*1.3 > box.min.z && z-r*1.3 < box.max.z)) continue;
+      pebble.position.set(x, sandHeightAt(x,z), z);
+      pebble.updateMatrix();
+      chips.setMatrixAt(count, pebble.matrix);
+      chips.setColorAt(count++, pigment);
+    }
+    chips.count = count;
+    chips.instanceMatrix.needsUpdate = true;
+    if (chips.instanceColor) chips.instanceColor.needsUpdate = true;
+    chips.computeBoundingSphere();
+  }
+
   function rebuildForTier() {
+    lastCount = -1;
     sandMesh.geometry.dispose();
     sandMesh.geometry = buildSandGeometry();
 
@@ -186,12 +246,12 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     stonePerches: [],
     plantPickables: [],
     placedPickables: [],
-    placedBoxes: [],
+    placedBoxes,
     colliders,
     habitat,
     rebuildForTier,
     update() {
-      // Static sculpted sandbed — all living flora & decor animate in decorRig!
+      if (placedBoxes.length !== lastCount || lastBox !== placedBoxes[lastCount - 1]) settleBed();
     },
   };
 }
