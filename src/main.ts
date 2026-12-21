@@ -8,7 +8,17 @@ import { PlantSpeciesId, buildPlantSnapshot } from './game/plants';
 import { createInkPipeline } from './post/inkPipeline';
 import { createAquascape } from './scene/aquascape';
 import { createCozyCat } from './scene/cat';
-import { CAMERA_PRESETS, INNER_HALF_D, INNER_HALF_W, MOODS, MoodId, WATER_Y, sandHeightAt } from './scene/constants';
+import {
+  CAMERA_PRESETS,
+  INNER_HALF_D,
+  INNER_HALF_W,
+  MOODS,
+  MoodId,
+  TankTier,
+  WATER_Y,
+  sandHeightAt,
+  setTankDimensionsForTier,
+} from './scene/constants';
 import { SavedCreatureRecord, createCreatures } from './scene/creatures';
 import { createDecorSystem } from './scene/decor';
 import { WindowSceneId, createEnvironment } from './scene/environment';
@@ -356,6 +366,53 @@ function saveGameNow() {
   }
 }
 
+function applyTankTier(tier: TankTier, animateCamera: boolean) {
+  const spec = setTankDimensionsForTier(tier);
+
+  // 1. Physically rebuild sandbed, water volume/sunbeams, glass vessel & architectural gallery surround!
+  aquascapeRig.rebuildForTier();
+  waterRig.rebuildForTier();
+  tankRig.setTier(tier);
+  envRig.setTankTier(tier);
+
+  // 2. Keep Potato's rug neatly clear of the expanded panoramic & full-wall glass without touching cat.ts!
+  if (tier === 1) {
+    catRig.group.position.set(0, 0, 0);
+  } else if (tier === 2) {
+    catRig.group.position.set(0.85, 0, 0.25);
+  } else {
+    catRig.group.position.set(0.45, 0, 1.32);
+  }
+
+  // 3. Re-seat all placed plants & ornaments on the expanded terrain/water surface & expand creature bounds!
+  decorRig.clearAndRebuild(eco.state.placedItems);
+  creaturesRig.onTankTierChanged(tier);
+
+  // 4. Expand OrbitControls & Sun Shadow Camera frustum to cover the full 8.4m wall tank crisply!
+  controls.maxDistance = spec.maxCamDist;
+  sunLight.shadow.camera.left = -spec.shadowHalfExtent;
+  sunLight.shadow.camera.right = spec.shadowHalfExtent;
+  sunLight.shadow.camera.top = spec.shadowHalfExtent;
+  sunLight.shadow.camera.bottom = -spec.shadowHalfExtent;
+  sunLight.shadow.camera.updateProjectionMatrix();
+  renderer.shadowMap.needsUpdate = true;
+
+  // 5. Frame the breathtaking newly expanded vessel!
+  const preset = CAMERA_PRESETS[CAM_CYCLE[camCycleIndex]?.key ?? 'diorama'] ?? CAMERA_PRESETS.diorama;
+  if (animateCamera) {
+    camCycleIndex = 0;
+    followSelected = false;
+    targetCamPos.copy(CAMERA_PRESETS.diorama.position);
+    targetOrbit.copy(CAMERA_PRESETS.diorama.target);
+    cameraLerpActive = true;
+    hud.setCameraLabel('Diorama');
+  } else {
+    camera.position.copy(preset.position);
+    controls.target.copy(preset.target);
+    controls.update();
+  }
+}
+
 function tryLoadSavedGame(): boolean {
   try {
     const raw = window.localStorage.getItem(SAVE_KEY);
@@ -364,6 +421,12 @@ function tryLoadSavedGame(): boolean {
     if (!parsed || !parsed.eco || !parsed.eco.hasStarted) return false;
 
     eco.loadSaveData(parsed.eco);
+    // Apply saved tank tier dimensions BEFORE placing saved items so wider Tier 2/3 placements stay in bounds!
+    setTankDimensionsForTier(eco.state.tankTier);
+    aquascapeRig.rebuildForTier();
+    waterRig.rebuildForTier();
+    tankRig.setTier(eco.state.tankTier);
+    envRig.setTankTier(eco.state.tankTier);
     if (Array.isArray(parsed.eco.placedItems)) {
       for (const rec of parsed.eco.placedItems) {
         // Re-clamp saved placements strictly inside glass walls AND resolve any legacy overlap!
@@ -414,7 +477,6 @@ function tryLoadSavedGame(): boolean {
         eco.recordPlacedItem(cleanRec);
       }
     }
-    tankRig.setTier(eco.state.tankTier);
     if (Array.isArray(parsed.creatures)) {
       for (const cr of parsed.creatures) {
         creaturesRig.addCreature(cr.speciesId, cr);
@@ -578,11 +640,12 @@ const hud = createHud(eco, {
   onUpgradeVessel() {
     const next = eco.getNextUpgradeInfo();
     if (!next || !eco.upgradeTank()) return;
-    tankRig.setTier(eco.state.tankTier);
-    waterRig.triggerRipple(0, 0, 1.3);
-    creaturesRig.spawnBubbleBurst(0, 1.1, 0, 14);
+    applyTankTier(eco.state.tankTier, true);
+    waterRig.triggerRipple(-INNER_HALF_W * 0.35, 0, 1.3);
+    waterRig.triggerRipple(0, 0, 1.4);
+    waterRig.triggerRipple(INNER_HALF_W * 0.35, 0, 1.3);
+    creaturesRig.spawnBubbleBurst(0, WATER_Y * 0.6, 0, 16);
     soundscape.playChime();
-    renderer.shadowMap.needsUpdate = true;
     hud.showToast(`Expanded to the ${next.name}! ${next.bonusText}`);
     hud.refreshEcosystem(eco);
     saveGameNow();
@@ -949,7 +1012,7 @@ window.addEventListener('resize', () => {
 // Initialize Mood & Load Save or Fresh Empty Tank!
 applyMood('afternoon');
 const loaded = tryLoadSavedGame();
-tankRig.setTier(eco.state.tankTier);
+applyTankTier(eco.state.tankTier, false);
 hud.setSoundEnabled(soundscape.isEnabled());
 hud.setStarterVisible(!loaded);
 hud.refreshEcosystem(eco);

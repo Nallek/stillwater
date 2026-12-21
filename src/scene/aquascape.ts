@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { INNER_HALF_D, INNER_HALF_W, sandHeightAt } from './constants';
+import { CURRENT_TANK_TIER, INNER_HALF_D, INNER_HALF_W, TANK_TIERS, sandHeightAt } from './constants';
 import { createSandTexture } from './textures';
 import { WaterRig, enhanceUnderwaterMaterial } from './water';
 
@@ -45,6 +45,7 @@ export interface AquascapeRig {
   placedBoxes: PlacedBoxRecord[];
   colliders: TankColliders;
   habitat: TankHabitatSummary;
+  rebuildForTier: () => void;
   update: (time: number) => void;
 }
 
@@ -68,16 +69,7 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
   });
   enhanceUnderwaterMaterial(sandMat, waterRig.causticUniforms, 1.25);
 
-  const sandGeo = new THREE.PlaneGeometry(INNER_HALF_W * 2, INNER_HALF_D * 2, 44, 44);
-  sandGeo.rotateX(-Math.PI * 0.5);
-  const sPos = sandGeo.attributes.position;
-  for (let i = 0; i < sPos.count; i++) {
-    const x = sPos.getX(i);
-    const z = sPos.getZ(i);
-    sPos.setY(i, sandHeightAt(x, z));
-  }
-  sandGeo.computeVertexNormals();
-  const sandMesh = new THREE.Mesh(sandGeo, sandMat);
+  const sandMesh = new THREE.Mesh(new THREE.BufferGeometry(), sandMat);
   sandMesh.receiveShadow = true;
   group.add(sandMesh);
 
@@ -88,13 +80,41 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     roughness: 0.94,
     side: THREE.DoubleSide,
   });
+  const skirtGroup = new THREE.Group();
+  group.add(skirtGroup);
+
+  const habitat: TankHabitatSummary = {
+    driftwoodCount: 0,
+    mossPatchCount: 0,
+    plantClusterCount: 0,
+    stoneCount: 0,
+    openWaterLiters: 18,
+  };
+
+  function buildSandGeometry(): THREE.BufferGeometry {
+    const segX = Math.max(40, Math.round(INNER_HALF_W * 24));
+    const sandGeo = new THREE.PlaneGeometry(INNER_HALF_W * 2, INNER_HALF_D * 2, segX, 40);
+    sandGeo.rotateX(-Math.PI * 0.5);
+    const sPos = sandGeo.attributes.position;
+    const uv = sandGeo.attributes.uv;
+    const repX = Math.max(1, INNER_HALF_W / 1.15);
+    for (let i = 0; i < sPos.count; i++) {
+      const x = sPos.getX(i);
+      const z = sPos.getZ(i);
+      sPos.setY(i, sandHeightAt(x, z));
+      uv.setXY(i, uv.getX(i) * repX, uv.getY(i));
+    }
+    sandGeo.computeVertexNormals();
+    return sandGeo;
+  }
 
   const buildSandSkirt = (side: 'front' | 'back' | 'left' | 'right') => {
-    const segs = 36;
+    const segs = side === 'front' || side === 'back' ? Math.max(36, Math.round(INNER_HALF_W * 20)) : 32;
     const positions: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
     const baseY = 0.025;
+    const uvSpan = side === 'front' || side === 'back' ? Math.max(2, INNER_HALF_W * 1.8) : 2;
 
     for (let i = 0; i <= segs; i++) {
       const t = i / segs;
@@ -116,9 +136,9 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
       }
       const topY = sandHeightAt(x, z);
       positions.push(x, baseY, z);
-      uvs.push(t * 2, 0);
+      uvs.push(t * uvSpan, 0);
       positions.push(x, topY, z);
-      uvs.push(t * 2, 0.5);
+      uvs.push(t * uvSpan, 0.5);
     }
 
     for (let i = 0; i < segs; i++) {
@@ -137,13 +157,26 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     g.computeVertexNormals();
     const m = new THREE.Mesh(g, skirtMat);
     m.receiveShadow = true;
-    group.add(m);
+    skirtGroup.add(m);
   };
 
-  buildSandSkirt('front');
-  buildSandSkirt('back');
-  buildSandSkirt('left');
-  buildSandSkirt('right');
+  function rebuildForTier() {
+    sandMesh.geometry.dispose();
+    sandMesh.geometry = buildSandGeometry();
+
+    while (skirtGroup.children.length > 0) {
+      const ch = skirtGroup.children[0] as THREE.Mesh;
+      ch.geometry?.dispose();
+      skirtGroup.remove(ch);
+    }
+    buildSandSkirt('front');
+    buildSandSkirt('back');
+    buildSandSkirt('left');
+    buildSandSkirt('right');
+    habitat.openWaterLiters = TANK_TIERS[CURRENT_TANK_TIER].liters;
+  }
+
+  rebuildForTier();
 
   return {
     group,
@@ -155,13 +188,8 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     placedPickables: [],
     placedBoxes: [],
     colliders,
-    habitat: {
-      driftwoodCount: 0,
-      mossPatchCount: 0,
-      plantClusterCount: 0,
-      stoneCount: 0,
-      openWaterLiters: 18,
-    },
+    habitat,
+    rebuildForTier,
     update() {
       // Static sculpted sandbed — all living flora & decor animate in decorRig!
     },

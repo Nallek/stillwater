@@ -89,6 +89,7 @@ export interface CreaturesRig {
   setSelectedCreature: (id: string | null) => void;
   renameCreature: (id: string, newName: string) => boolean;
   feedNearCreature: (id: string) => boolean;
+  onTankTierChanged: (tier: 1 | 2 | 3) => void;
   getAverageHappiness: () => number;
   update: (time: number, dt: number, eco: EcosystemState) => void;
 }
@@ -2382,15 +2383,15 @@ export function createCreatures(
 
       const defaultY =
         species === 'danio'
-          ? 1.54
+          ? WATER_Y - 0.36
           : species === 'gourami'
-            ? 1.44
+            ? WATER_Y - 0.48
             : species === 'corydoras'
               ? 0.56
-              : 1.24 + (idx % 3) * 0.12;
+              : Math.max(0.85, WATER_Y * 0.58 + (idx % 3 - 1) * 0.24);
       const startPos = opts?.spawnNear
         ? opts.spawnNear.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.16, 0.06, (Math.random() - 0.5) * 0.16))
-        : new THREE.Vector3((Math.random() - 0.5) * 0.9, defaultY, (Math.random() - 0.5) * 0.85);
+        : new THREE.Vector3((Math.random() - 0.5) * (INNER_HALF_W * 1.45), defaultY, (Math.random() - 0.5) * (INNER_HALF_D * 1.35));
       resolveHardscapeCollision(startPos, null, 0.145, colliders, true, true);
       built.root.position.copy(startPos);
       group.add(built.root);
@@ -2429,7 +2430,13 @@ export function createCreatures(
           (species === 'gourami' ? 0.56 : species === 'corydoras' ? 0.78 : species === 'danio' ? 0.96 : 0.84) +
           (idx % 4) * 0.05,
         preferredY:
-          species === 'danio' ? 1.56 : species === 'gourami' ? 1.44 : species === 'corydoras' ? 0.54 : 1.25,
+          species === 'danio'
+            ? WATER_Y - 0.36
+            : species === 'gourami'
+              ? WATER_Y - 0.48
+              : species === 'corydoras'
+                ? 0.54
+                : Math.max(0.95, WATER_Y * 0.58 + ((idx % 3) - 1) * 0.22),
         nearbyFriends: fishes.length,
       });
       spawnBubbleBurst(startPos.x, startPos.y, startPos.z, 4);
@@ -2563,9 +2570,9 @@ export function createCreatures(
     return { id: identity.id, name };
   }
 
-  // Bubbles (1 single InstancedMesh draw call instead of 38 individual MeshPhysicalMaterial meshes!), motes & food pellets
+  // Bubbles (1 single InstancedMesh draw call!), motes & food pellets
   const bubbles: BubbleParticle[] = [];
-  const bubbleCount = 38;
+  const bubbleCount = 56;
   const bubbleGeo = new THREE.SphereGeometry(0.02, 8, 6);
   const bubbleMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
@@ -2581,9 +2588,14 @@ export function createCreatures(
   group.add(bubbleInst);
   const _bubbleDummy = new THREE.Object3D();
   const _zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
-  const _diffuserOrigin = new THREE.Vector3(
+  const _diffuserOriginL = new THREE.Vector3(
     -INNER_HALF_W + 0.16,
     sandHeightAt(-INNER_HALF_W + 0.16, -INNER_HALF_D + 0.18) + 0.18,
+    -INNER_HALF_D + 0.18
+  );
+  const _diffuserOriginR = new THREE.Vector3(
+    INNER_HALF_W - 0.16,
+    sandHeightAt(INNER_HALF_W - 0.16, -INNER_HALF_D + 0.18) + 0.18,
     -INNER_HALF_D + 0.18
   );
 
@@ -2605,7 +2617,7 @@ export function createCreatures(
   }
   bubbleInst.instanceMatrix.needsUpdate = true;
 
-  const moteCount = 42;
+  const moteCount = 72;
   const motePositions = new Float32Array(moteCount * 3);
   const moteSeeds: Array<{ bx: number; by: number; bz: number; sp: number; ph: number }> = [];
   for (let i = 0; i < moteCount; i++) {
@@ -3744,8 +3756,12 @@ export function createCreatures(
         }
       };
 
+      const tierMult = eco.tankTier === 3 ? 3 : eco.tankTier === 2 ? 1.75 : 1;
       const maxCapForSpecies = (sp: SpeciesId) =>
-        sp === 'gourami' ? 4 : sp === 'snail' ? 6 : sp === 'danio' || sp === 'blueShrimp' || sp === 'corydoras' ? 8 : 10;
+        Math.round(
+          (sp === 'gourami' ? 4 : sp === 'snail' ? 6 : sp === 'danio' || sp === 'blueShrimp' || sp === 'corydoras' ? 8 : 10) *
+            tierMult
+        );
       stepLifecycle(fishes, maxCapForSpecies);
       stepLifecycle(shrimps, maxCapForSpecies);
       stepLifecycle(snails, maxCapForSpecies);
@@ -3761,27 +3777,29 @@ export function createCreatures(
         selectionRing.visible = false;
       }
 
-      // 6. Pearling O2 Bubbles + Tier 2/3 Micro-Bubbler Diffuser Stream (1 InstancedMesh draw call!)
+      // 6. Pearling O2 Bubbles + Tier 2 (Left) & Tier 3 (Twin Left+Right) Micro-Bubbler Diffuser Streams!
       const hasDiffuser = eco.tankTier >= 2;
+      const twinDiffuser = eco.tankTier >= 3;
       const plantPearlActive =
         pearlPoints.length === 0
           ? 0
-          : Math.min(26, Math.floor((6 + (eco.oxygen / 100) * 18) * (0.45 + (eco.plantHealth / 100) * 0.65)));
-      const diffuserCount = hasDiffuser ? 8 : 0;
+          : Math.min(34, Math.floor((6 + (eco.oxygen / 100) * 20) * (0.45 + (eco.plantHealth / 100) * 0.65)));
+      const diffuserCount = twinDiffuser ? 18 : hasDiffuser ? 9 : 0;
       const activeAmbientCount = Math.min(bubbles.length - 6, plantPearlActive + diffuserCount);
 
       let anyBubbleDirty = false;
       for (let i = 0; i < bubbles.length; i++) {
         const b = bubbles[i];
         const isDiffuserSlot = hasDiffuser && i < diffuserCount;
+        const diffSrc = twinDiffuser && i >= diffuserCount * 0.5 ? _diffuserOriginR : _diffuserOriginL;
         if (i < activeAmbientCount && !b.active) {
           if (isDiffuserSlot) {
             b.active = true;
             b.renderScale = 0.38 + (i % 3) * 0.12;
             b.pos.set(
-              _diffuserOrigin.x + (Math.random() - 0.5) * 0.04,
-              THREE.MathUtils.lerp(_diffuserOrigin.y, WATER_Y - 0.08, i / Math.max(1, diffuserCount)),
-              _diffuserOrigin.z + (Math.random() - 0.5) * 0.04
+              diffSrc.x + (Math.random() - 0.5) * 0.04,
+              THREE.MathUtils.lerp(diffSrc.y, WATER_Y - 0.08, (i % 9) / 9),
+              diffSrc.z + (Math.random() - 0.5) * 0.04
             );
           } else if (pearlPoints.length > 0) {
             const src = pearlPoints[(i - diffuserCount) % pearlPoints.length];
@@ -3796,7 +3814,7 @@ export function createCreatures(
         }
         if (!b.active) continue;
         anyBubbleDirty = true;
-        b.pos.y += b.speed * (isDiffuserSlot ? 1.25 : 1.0) * clampedDt;
+        b.pos.y += b.speed * (isDiffuserSlot ? 1.35 : 1.0) * clampedDt;
         const wx = b.pos.x + Math.sin(time * 3.1 + b.wobblePhase) * b.wobbleAmp * (isDiffuserSlot ? 0.55 : 1.0);
         const wz = b.pos.z + Math.cos(time * 2.6 + b.wobblePhase) * b.wobbleAmp * (isDiffuserSlot ? 0.55 : 1.0);
 
@@ -3804,9 +3822,9 @@ export function createCreatures(
         if (b.pos.y >= surfaceY - 0.02) {
           if (isDiffuserSlot) {
             b.pos.set(
-              _diffuserOrigin.x + (Math.random() - 0.5) * 0.035,
-              _diffuserOrigin.y,
-              _diffuserOrigin.z + (Math.random() - 0.5) * 0.035
+              diffSrc.x + (Math.random() - 0.5) * 0.035,
+              diffSrc.y,
+              diffSrc.z + (Math.random() - 0.5) * 0.035
             );
           } else if (i < activeAmbientCount && pearlPoints.length > 0) {
             const src = pearlPoints[Math.floor(Math.random() * pearlPoints.length)];
@@ -3842,6 +3860,53 @@ export function createCreatures(
         );
       }
       posArr.needsUpdate = true;
+    },
+    onTankTierChanged(tier: 1 | 2 | 3) {
+      // Sync diffuser positions to new vessel corners
+      _diffuserOriginL.set(
+        -INNER_HALF_W + 0.16,
+        sandHeightAt(-INNER_HALF_W + 0.16, -INNER_HALF_D + 0.18) + 0.18,
+        -INNER_HALF_D + 0.18
+      );
+      _diffuserOriginR.set(
+        INNER_HALF_W - 0.16,
+        sandHeightAt(INNER_HALF_W - 0.16, -INNER_HALF_D + 0.18) + 0.18,
+        -INNER_HALF_D + 0.18
+      );
+      // Reset active diffuser bubbles so they immediately rise from the new glass corners
+      for (let i = 0; i < bubbles.length; i++) {
+        bubbles[i].active = false;
+        bubbleInst.setMatrixAt(i, _zeroMat);
+      }
+      bubbleInst.instanceMatrix.needsUpdate = true;
+
+      // Re-distribute sunlit micro-fauna motes across the full expanded volume!
+      for (let i = 0; i < moteCount; i++) {
+        moteSeeds[i].bx = (Math.random() - 0.5) * (INNER_HALF_W * 1.78);
+        moteSeeds[i].by = 0.48 + Math.random() * Math.max(0.8, WATER_Y - 0.62);
+        moteSeeds[i].bz = (Math.random() - 0.5) * (INNER_HALF_D * 1.72);
+      }
+
+      // Scale fish preferred cruising heights so they explore the full height of the 90L & 450L tanks!
+      for (let i = 0; i < fishes.length; i++) {
+        const f = fishes[i];
+        f.preferredY =
+          f.speciesId === 'danio'
+            ? WATER_Y - 0.36
+            : f.speciesId === 'gourami'
+              ? WATER_Y - 0.48
+              : f.speciesId === 'corydoras'
+                ? 0.54
+                : Math.max(0.95, WATER_Y * (tier === 3 ? 0.55 : 0.62) + ((i % 3) - 1) * (tier === 3 ? 0.42 : 0.22));
+      }
+
+      // Keep glass-polishing snails seated flush on the newly expanded front glass pane!
+      for (const sn of snails) {
+        if (sn.mode === 'glass') {
+          sn.glassZ = INNER_HALF_D - 0.008;
+          sn.pos.z = sn.glassZ;
+        }
+      }
     },
   };
 }

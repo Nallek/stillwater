@@ -308,11 +308,17 @@ export const CATALOG: CatalogItem[] = [
     cost: 68,
     maxCount: 4,
     accentColor: '#eba134',
-    unlockHint: 'Upgrade to 30L Vessel, 76% Harmony & 3 plants',
+    unlockHint: 'Expand to 90L Panoramic Studio, 76% Harmony & 3 plants',
     requires: { minTankTier: 2, minHarmony: 76, minPlants: 3 },
   },
 ];
 
 export function getCatalogItem(id: CatalogItemId): CatalogItem | undefined {
   return CATALOG.find((item) => item.id === id);
+}
+
+export function getEffectiveMaxCount(item: CatalogItem, tankTier: 1 | 2 | 3): number {
+  if (tankTier === 3) return Math.round(item.maxCount * 3);
+  if (tankTier === 2) return Math.round(item.maxCount * 1.75);
+  return item.maxCount;
 }

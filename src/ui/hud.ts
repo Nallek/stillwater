@@ -1,4 +1,4 @@
-import { CATALOG, CatalogCategory, CatalogItem, PlaceableItemId, STARTER_CHOICES } from '../game/catalog';
+import { CATALOG, CatalogCategory, CatalogItem, PlaceableItemId, STARTER_CHOICES, getEffectiveMaxCount } from '../game/catalog';
 import { EcosystemEngine } from '../game/ecosystem';
 import { PlantSnapshot } from '../game/plants';
 import { CatActivity } from '../scene/cat';
@@ -275,7 +275,8 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
 
     for (const item of items) {
       const count = eco.state.counts[item.id];
-      const maxed = count >= item.maxCount;
+      const maxForTier = getEffectiveMaxCount(item, eco.state.tankTier);
+      const maxed = count >= maxForTier;
       const unlocked = eco.isUnlocked(item);
       const affordable = eco.canAfford(item);
 
@@ -294,7 +295,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
 
       const nameEl = document.createElement('div');
       nameEl.className = 'grow-name';
-      nameEl.innerHTML = `<span>${item.name}</span><span class="grow-count">${count}/${item.maxCount}</span>`;
+      nameEl.innerHTML = `<span>${item.name}</span><span class="grow-count">${count}/${maxForTier}</span>`;
 
       const subEl = document.createElement('div');
       subEl.className = 'grow-sub';
@@ -404,7 +405,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       (document.getElementById('hud-harmony')!).textContent = `${Math.round(s.harmony)}%`;
       (document.getElementById('hud-day')!).textContent = `Day ${Math.floor(s.dayCount)}`;
       (document.getElementById('eco-bioload')!).textContent = `${s.bioload.toFixed(1)} / ${s.capacity.toFixed(1)} cap`;
-      const tierLabel = s.tankTier === 3 ? '55L Gallery' : s.tankTier === 2 ? '30L Studio' : '18L Cube';
+      const tierLabel = s.tankTier === 3 ? '450L Living Wall' : s.tankTier === 2 ? '90L Panoramic' : '18L Cube';
       (document.getElementById('eco-generations')!).textContent = `${tierLabel} · ${s.birthsTotal} born · ${s.passingsTotal} passed`;
 
       toggleAging.checked = s.settings.agingEnabled;
@@ -537,13 +538,13 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
             ? 'Next: Plant 3+ aquatic plants & reach 72% Harmony to unlock shimmering Pearl Danios!'
             : 'Next: Reach 72% Harmony to unlock shimmering Pearl Danios!';
       } else if (s.tankTier === 1) {
-        nextGoalEl.textContent = 'Next: Reach 76% Harmony & ✦ 120 Vitality to expand into the 30L Studio Vessel!';
+        nextGoalEl.textContent = 'Next: Reach 76% Harmony & ✦ 120 Vitality to expand into the 90L Panoramic Studio Tank!';
       } else if (s.counts.gourami === 0) {
-        nextGoalEl.textContent = 'Next: Keep 76% Harmony + 3+ plants in your 30L Studio Vessel to welcome a golden Honey Gourami!';
+        nextGoalEl.textContent = 'Next: Keep 76% Harmony + 3+ plants in your 90L Panoramic Tank to welcome a golden Honey Gourami!';
       } else if (s.tankTier === 2) {
-        nextGoalEl.textContent = 'Next: Reach 84% Harmony & ✦ 260 Vitality to craft the 55L Botanical Gallery!';
+        nextGoalEl.textContent = 'Next: Reach 84% Harmony & ✦ 260 Vitality to build the colossal 450L Living Wall Gallery!';
       } else {
-        nextGoalEl.textContent = 'Thriving 55L Botanical Gallery! Keep fauna happy & well-fed to breed new generations.';
+        nextGoalEl.textContent = 'Colossal 450L Living Wall Gallery! Sculpt a lush wall-spanning paradise & raise thriving schools.';
       }
 
       const upTitle = document.getElementById('upgrade-title');
@@ -551,8 +552,8 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       const upBtn = document.getElementById('btn-upgrade-vessel') as HTMLButtonElement | null;
       const nextUpgrade = engine.getNextUpgradeInfo();
       if (!nextUpgrade) {
-        if (upTitle) upTitle.textContent = '55L Botanical Gallery Active';
-        if (upDesc) upDesc.textContent = 'Walnut plinth, glass lily-pipe, grow lamp & O₂ diffuser installed!';
+        if (upTitle) upTitle.textContent = '450L Living Wall Gallery Active';
+        if (upDesc) upDesc.textContent = 'Full-wall 8.4m walnut & brass gallery aquarium with 3× capacity & twin lily pipes!';
         if (upBtn) {
           upBtn.style.display = 'none';
         }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { INNER_HALF_D, INNER_HALF_W, WATER_Y } from './constants';
+import { CURRENT_TANK_TIER, INNER_HALF_D, INNER_HALF_W, WATER_Y } from './constants';
 
 const MAX_RIPPLES = 6;
 
@@ -7,6 +7,7 @@ export interface WaterRig {
   group: THREE.Group;
   surfaceMesh: THREE.Mesh;
   triggerRipple: (x: number, z: number, strength?: number) => void;
+  rebuildForTier: () => void;
   update: (time: number, dt: number) => void;
   setMood: (tint: string, deep: string, beam: string, caustic: string) => void;
   setSunStrength: (strength: number) => void;
@@ -17,6 +18,7 @@ export interface WaterRig {
     uCausticIntensity: { value: number };
     uCausticColor: { value: THREE.Color };
     uPlantLush: { value: number };
+    uWaterY: { value: number };
   };
 }
 
@@ -44,6 +46,7 @@ export function enhanceUnderwaterMaterial(
     shader.uniforms.uCausticIntensity = causticUniforms.uCausticIntensity;
     shader.uniforms.uCausticColor = causticUniforms.uCausticColor;
     shader.uniforms.uPlantLush = causticUniforms.uPlantLush;
+    shader.uniforms.uWaterY = causticUniforms.uWaterY;
     shader.uniforms.uCausticAmount = { value: causticAmount };
     shader.uniforms.uSwayAmp = { value: swayAmp };
 
@@ -88,6 +91,7 @@ export function enhanceUnderwaterMaterial(
         uniform float uCausticIntensity;
         uniform vec3 uCausticColor;
         uniform float uCausticAmount;
+        uniform float uWaterY;
         varying vec3 vUwWorldPos;
         varying vec3 vUwWorldNormal;
 
@@ -107,15 +111,15 @@ export function enhanceUnderwaterMaterial(
       .replace(
         '#include <dithering_fragment>',
         `
-        float belowWater = smoothstep(${(WATER_Y + 0.05).toFixed(2)}, ${(WATER_Y - 0.12).toFixed(2)}, vUwWorldPos.y);
+        float belowWater = smoothstep(uWaterY + 0.05, uWaterY - 0.12, vUwWorldPos.y);
         float upFacing = smoothstep(0.05, 0.78, vUwWorldNormal.y);
         vec2 cUv = vUwWorldPos.xz * 2.3 + vec2(vUwWorldPos.y * 0.24, -vUwWorldPos.y * 0.14);
         float cVal = uwCaustic(cUv, uTime);
-        float depthFade = mix(0.7, 1.0, clamp((vUwWorldPos.y - 0.15) / 1.75, 0.0, 1.0));
+        float depthFade = mix(0.7, 1.0, clamp((vUwWorldPos.y - 0.15) / max(1.5, uWaterY - 0.15), 0.0, 1.0));
         gl_FragColor.rgb += uCausticColor * cVal * upFacing * belowWater * depthFade * uCausticIntensity * uCausticAmount * 0.44;
 
         // Very subtle aqua depth tint (keeps wood, moss, shrimp & fish warm and vibrant)
-        float waterDepth = clamp((${WATER_Y.toFixed(2)} - vUwWorldPos.y) / 1.9, 0.0, 1.0);
+        float waterDepth = clamp((uWaterY - vUwWorldPos.y) / max(1.6, uWaterY), 0.0, 1.0);
         gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * vec3(0.93, 0.99, 1.0), waterDepth * 0.14 * belowWater);
 
         #include <dithering_fragment>
@@ -139,6 +143,7 @@ export function createWaterSystem(): WaterRig {
     uCausticIntensity: { value: 0.78 },
     uCausticColor: { value: new THREE.Color('#fff5d8') },
     uPlantLush: { value: 1.0 },
+    uWaterY: { value: WATER_Y },
   };
 
   // 1. Animated Interactive Water Surface
@@ -345,20 +350,51 @@ export function createWaterSystem(): WaterRig {
     `,
   });
 
-  // All 3 sunbeams share the exact same diagonal sun tilt & yaw so they stream parallel like real sunshafts
-  const beamConfigs = [
-    { x: 0.28, z: -0.05, w: 1.05, h: 1.72 },
-    { x: -0.18, z: -0.16, w: 0.85, h: 1.62 },
-    { x: 0.06, z: 0.24, w: 0.75, h: 1.52 },
-  ];
-  for (const cfg of beamConfigs) {
-    const beam = new THREE.Mesh(new THREE.PlaneGeometry(cfg.w, cfg.h), beamMat);
-    beam.position.set(cfg.x, 1.18, cfg.z);
-    beam.rotation.set(0.05, 0.26, -0.34); // Parallel streaming from upper-right sunlight!
-    beam.renderOrder = 6;
-    beam.userData.skipOutline = true;
-    group.add(beam);
+  const beamsGroup = new THREE.Group();
+  group.add(beamsGroup);
+
+  function rebuildForTier() {
+    causticUniforms.uWaterY.value = WATER_Y;
+
+    // Rebuild surface mesh for new tank width & depth
+    const segX = Math.max(48, Math.round(INNER_HALF_W * 26));
+    const nextSurfGeo = new THREE.PlaneGeometry(INNER_HALF_W * 2, INNER_HALF_D * 2, segX, 48);
+    nextSurfGeo.rotateX(-Math.PI * 0.5);
+    surfaceMesh.geometry.dispose();
+    surfaceMesh.geometry = nextSurfGeo;
+    surfaceMesh.position.y = WATER_Y;
+
+    // Rebuild translucent water-edge volume
+    const wh = WATER_Y - 0.18;
+    const nextVolGeo = new THREE.BoxGeometry(INNER_HALF_W * 1.995, wh, INNER_HALF_D * 1.995);
+    volMesh.geometry.dispose();
+    volMesh.geometry = nextVolGeo;
+    volMesh.position.y = 0.18 + wh * 0.5;
+
+    // Rebuild cathedral-like parallel volumetric sunbeams spanning the entire tank width & height!
+    while (beamsGroup.children.length > 0) {
+      const ch = beamsGroup.children[0] as THREE.Mesh;
+      ch.geometry?.dispose();
+      beamsGroup.remove(ch);
+    }
+    const beamCount = CURRENT_TANK_TIER === 3 ? 8 : CURRENT_TANK_TIER === 2 ? 5 : 3;
+    const beamH = Math.max(1.55, WATER_Y - 0.22);
+    const beamY = 0.22 + beamH * 0.54;
+    for (let i = 0; i < beamCount; i++) {
+      const t = (i / (beamCount - 1)) * 2 - 1;
+      const bx = t * (INNER_HALF_W * 0.72) + (i % 2 === 0 ? 0.12 : -0.08);
+      const bz = ((i % 3) - 1) * (INNER_HALF_D * 0.26);
+      const bw = CURRENT_TANK_TIER === 3 ? 1.25 : 0.92;
+      const beam = new THREE.Mesh(new THREE.PlaneGeometry(bw, beamH), beamMat);
+      beam.position.set(bx, beamY, bz);
+      beam.rotation.set(0.05, 0.26, -0.34);
+      beam.renderOrder = 6;
+      beam.userData.skipOutline = true;
+      beamsGroup.add(beam);
+    }
   }
+
+  rebuildForTier();
 
   const baseTint = new THREE.Color('#79bcc0');
   const baseDeep = new THREE.Color('#3d7982');
@@ -386,6 +422,7 @@ export function createWaterSystem(): WaterRig {
     group,
     surfaceMesh,
     causticUniforms,
+    rebuildForTier,
     triggerRipple(x: number, z: number, strength = 1.0) {
       ripples[rippleCursor].set(
         THREE.MathUtils.clamp(x, -INNER_HALF_W * 0.92, INNER_HALF_W * 0.92),

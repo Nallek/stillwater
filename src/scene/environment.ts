@@ -14,6 +14,7 @@ export interface EnvironmentRig {
   lampLight: THREE.PointLight;
   lampBulbMat: THREE.MeshStandardMaterial;
   setWindowScene: (scene: WindowSceneId) => void;
+  setTankTier: (tier: 1 | 2 | 3) => void;
   update: (time: number) => void;
 }
 
@@ -540,9 +541,9 @@ export function createEnvironment(): EnvironmentRig {
   // 1. BEVELED OAK PLANKS DESK + BULLNOSE FRONT TRIM + APRON & CORNER LEGS
   // =========================================================================
   const deskGroup = new THREE.Group();
-  const deskCenterX = -0.35;
+  const deskCenterX = 0.0;
   const deskCenterZ = -0.2;
-  const deskWidth = 10.5;
+  const deskWidth = 11.2;
   const deskDepth = 6.2;
   const plankCount = 5;
   const plankGap = 0.012;
@@ -1882,8 +1883,66 @@ export function createEnvironment(): EnvironmentRig {
   jarGroup.add(jarCork);
   group.add(jarGroup);
 
+  // Merge inside movable desk-prop groups first so setTankTier() can slide them cleanly clear of wide Tier 2 & full-wall Tier 3 tanks!
+  const movableProps = [deskCausticMesh, bookGroup, mugGroup, potGroup, lampGroup, deskBooks, jarGroup];
+  for (const prop of movableProps) {
+    if (prop instanceof THREE.Group) {
+      mergeGroupByMaterial(prop, { disposeSources: true });
+    }
+    prop.userData.noMerge = true;
+  }
+
   // Merge all static cozy room, desk, wall, shelf & prop meshes by material (cuts ~120+ draw calls -> ~28!)
   mergeGroupByMaterial(group, { disposeSources: true });
+
+  function setTankTier(tier: 1 | 2 | 3) {
+    if (tier === 1) {
+      deskCausticMesh.visible = true;
+      deskCausticMesh.position.set(-1.95, 0.004, 1.15);
+      bookGroup.visible = true;
+      bookGroup.position.set(-2.35, 0.0, 0.72);
+      mugGroup.visible = true;
+      mugGroup.position.set(-2.35, 0.0, -0.68);
+      potGroup.visible = true;
+      potGroup.position.set(-3.15, 0.0, -1.65);
+      lampGroup.visible = true;
+      lampGroup.position.set(2.25, 0.0, -1.55);
+      deskBooks.visible = true;
+      deskBooks.position.set(3.98, 0.0, -1.78);
+      jarGroup.visible = true;
+      jarGroup.position.set(1.62, 0.0, -1.72);
+    } else if (tier === 2) {
+      // Slide desk props outward cleanly around the 4.4m Panoramic Studio tank!
+      deskCausticMesh.visible = true;
+      deskCausticMesh.position.set(-3.1, 0.004, 1.15);
+      bookGroup.visible = true;
+      bookGroup.position.set(-3.38, 0.0, 0.85);
+      mugGroup.visible = true;
+      mugGroup.position.set(-3.42, 0.0, -0.58);
+      potGroup.visible = true;
+      potGroup.position.set(-4.35, 0.0, -1.58);
+      lampGroup.visible = true;
+      lampGroup.position.set(3.38, 0.0, -1.52);
+      deskBooks.visible = true;
+      deskBooks.position.set(4.65, 0.0, -1.72);
+      jarGroup.visible = true;
+      jarGroup.position.set(2.62, 0.0, -1.68);
+    } else {
+      // Transform the oak surface into a clean Gallery Viewing Counter right in front of the 8.4m x 4.05m Living Wall!
+      deskCausticMesh.visible = true;
+      deskCausticMesh.position.set(-1.2, 0.004, 2.02);
+      bookGroup.visible = true;
+      bookGroup.position.set(-2.35, 0.0, 2.15);
+      mugGroup.visible = true;
+      mugGroup.position.set(-3.55, 0.0, 2.08);
+      potGroup.visible = true;
+      potGroup.position.set(-5.02, 0.0, 1.85);
+      lampGroup.visible = false; // Replaced by the 450L Wall Gallery's overhead recessed brass museum canopy!
+      deskBooks.visible = false;
+      jarGroup.visible = true;
+      jarGroup.position.set(1.98, 0.0, 2.12);
+    }
+  }
 
   return {
     group,
@@ -1893,6 +1952,7 @@ export function createEnvironment(): EnvironmentRig {
     setWindowScene(sceneId: WindowSceneId) {
       windowUniforms.uRain.value = sceneId === 'rain' ? 1.0 : 0.0;
     },
+    setTankTier,
     update(time: number) {
       windowUniforms.uTime.value = time;
     },

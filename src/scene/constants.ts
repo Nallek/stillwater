@@ -1,24 +1,131 @@
 import * as THREE from 'three';
 
-export const TANK_W = 2.4;
-export const TANK_H = 2.25;
-export const TANK_D = 2.4;
+export type TankTier = 1 | 2 | 3;
+
+export interface TankTierSpec {
+  tier: TankTier;
+  name: string;
+  shortName: string;
+  liters: number;
+  width: number;
+  height: number;
+  depth: number;
+  waterY: number;
+  baseCap: number;
+  maxCamDist: number;
+  shadowHalfExtent: number;
+}
+
+export const TANK_TIERS: Record<TankTier, TankTierSpec> = {
+  1: {
+    tier: 1,
+    name: '18L Nano Cube',
+    shortName: '18L Cube',
+    liters: 18,
+    width: 2.4,
+    height: 2.25,
+    depth: 2.4,
+    waterY: 1.92,
+    baseCap: 10,
+    maxCamDist: 8.8,
+    shadowHalfExtent: 4.5,
+  },
+  2: {
+    tier: 2,
+    name: '90L Panoramic Studio',
+    shortName: '90L Studio',
+    liters: 90,
+    width: 4.4,
+    height: 2.65,
+    depth: 2.5,
+    waterY: 2.30,
+    baseCap: 28,
+    maxCamDist: 12.2,
+    shadowHalfExtent: 6.2,
+  },
+  3: {
+    tier: 3,
+    name: '450L Living Wall Gallery',
+    shortName: '450L Wall',
+    liters: 450,
+    width: 8.4,
+    height: 4.05,
+    depth: 2.55,
+    waterY: 3.68,
+    baseCap: 65,
+    maxCamDist: 17.5,
+    shadowHalfExtent: 8.6,
+  },
+};
+
 export const GLASS_THICK = 0.046;
-export const INNER_HALF_W = TANK_W * 0.5 - GLASS_THICK - 0.006;
-export const INNER_HALF_D = TANK_D * 0.5 - GLASS_THICK - 0.006;
-export const WATER_Y = 1.92;
+export let CURRENT_TANK_TIER: TankTier = 1;
+export let TANK_W = TANK_TIERS[1].width;
+export let TANK_H = TANK_TIERS[1].height;
+export let TANK_D = TANK_TIERS[1].depth;
+export let INNER_HALF_W = TANK_W * 0.5 - GLASS_THICK - 0.006;
+export let INNER_HALF_D = TANK_D * 0.5 - GLASS_THICK - 0.006;
+export let WATER_Y = TANK_TIERS[1].waterY;
+
+export function setTankDimensionsForTier(tier: TankTier): TankTierSpec {
+  const spec = TANK_TIERS[tier];
+  CURRENT_TANK_TIER = tier;
+  TANK_W = spec.width;
+  TANK_H = spec.height;
+  TANK_D = spec.depth;
+  INNER_HALF_W = TANK_W * 0.5 - GLASS_THICK - 0.006;
+  INNER_HALF_D = TANK_D * 0.5 - GLASS_THICK - 0.006;
+  WATER_Y = spec.waterY;
+
+  if (tier === 1) {
+    CAMERA_PRESETS.diorama.position.set(3.45, 2.75, 3.85);
+    CAMERA_PRESETS.diorama.target.set(0.0, 1.02, 0.0);
+    CAMERA_PRESETS.room.position.set(1.15, 2.85, 5.45);
+    CAMERA_PRESETS.room.target.set(0.15, 1.35, -0.45);
+    CAMERA_PRESETS.shrimp.position.set(1.55, 1.48, 1.82);
+    CAMERA_PRESETS.shrimp.target.set(-0.18, 0.92, -0.05);
+    CAMERA_PRESETS.fish.position.set(2.35, 1.46, 2.05);
+    CAMERA_PRESETS.fish.target.set(0.28, 1.28, 0.05);
+    CAMERA_PRESETS.top.position.set(1.85, 3.85, 2.15);
+    CAMERA_PRESETS.top.target.set(0.0, 1.2, 0.0);
+  } else if (tier === 2) {
+    CAMERA_PRESETS.diorama.position.set(4.15, 3.15, 5.85);
+    CAMERA_PRESETS.diorama.target.set(0.0, 1.22, 0.0);
+    CAMERA_PRESETS.room.position.set(1.25, 3.35, 7.65);
+    CAMERA_PRESETS.room.target.set(0.1, 1.45, -0.35);
+    CAMERA_PRESETS.shrimp.position.set(1.85, 1.65, 2.55);
+    CAMERA_PRESETS.shrimp.target.set(-0.4, 0.95, 0.0);
+    CAMERA_PRESETS.fish.position.set(2.85, 1.85, 2.85);
+    CAMERA_PRESETS.fish.target.set(0.35, 1.45, 0.05);
+    CAMERA_PRESETS.top.position.set(2.15, 5.15, 3.25);
+    CAMERA_PRESETS.top.target.set(0.0, 1.35, 0.0);
+  } else {
+    // Epic Full-Wall Living Gallery framing!
+    CAMERA_PRESETS.diorama.position.set(0.95, 2.45, 8.95);
+    CAMERA_PRESETS.diorama.target.set(0.0, 2.02, 0.0);
+    CAMERA_PRESETS.room.position.set(2.65, 2.85, 11.4);
+    CAMERA_PRESETS.room.target.set(0.0, 2.0, -0.35);
+    CAMERA_PRESETS.shrimp.position.set(-1.35, 1.55, 3.35);
+    CAMERA_PRESETS.shrimp.target.set(-1.65, 0.92, 0.0);
+    CAMERA_PRESETS.fish.position.set(2.35, 2.35, 3.85);
+    CAMERA_PRESETS.fish.target.set(0.85, 2.05, 0.0);
+    CAMERA_PRESETS.top.position.set(0.8, 6.85, 6.15);
+    CAMERA_PRESETS.top.target.set(0.0, 2.0, 0.0);
+  }
+  return spec;
+}
 
 export function sandHeightAt(x: number, z: number): number {
-  const nx = x / INNER_HALF_W;
-  const nz = z / INNER_HALF_D;
+  const nx = x / Math.max(0.5, INNER_HALF_W);
+  const nz = z / Math.max(0.5, INNER_HALF_D);
 
-  const backSlope = (-nz * 0.5 + 0.5) * 0.16;
-  const sideMound = (nx * nx) * 0.075;
+  const backSlope = (-nz * 0.5 + 0.5) * (CURRENT_TANK_TIER === 3 ? 0.28 : 0.16);
+  const sideMound = (nx * nx) * (CURRENT_TANK_TIER === 3 ? 0.14 : 0.075);
 
   const ripples =
-    Math.sin(x * 3.1 + z * 1.4) * 0.032 +
-    Math.cos(x * 1.8 - z * 2.9) * 0.026 +
-    Math.sin((x + z) * 4.7) * 0.012;
+    Math.sin(x * 2.6 + z * 1.4) * 0.032 +
+    Math.cos(x * 1.6 - z * 2.9) * 0.026 +
+    Math.sin((x + z) * 4.2) * 0.012;
 
   return 0.21 + backSlope + sideMound + ripples;
 }

@@ -1,4 +1,4 @@
-import { MoodId } from '../scene/constants';
+import { MoodId, TANK_TIERS } from '../scene/constants';
 import {
   CatalogItem,
   CatalogItemId,
@@ -6,6 +6,7 @@ import {
   FaunaItemId,
   PlaceableItemId,
   PlantItemId,
+  getEffectiveMaxCount,
 } from './catalog';
 
 export interface PlacedItemRecord {
@@ -194,7 +195,7 @@ export function createEcosystemEngine(): EcosystemEngine {
   }
 
   function recalcCapacityAndBioload() {
-    const baseCap = state.tankTier === 3 ? 36 : state.tankTier === 2 ? 22 : 10;
+    const baseCap = TANK_TIERS[state.tankTier].baseCap;
     const lavaBonus = state.counts.lavaRock * 3.0;
     const woodBonus = state.counts.driftwood * 1.4;
     const plantBonus = totalPlants() * 0.9;
@@ -230,7 +231,7 @@ export function createEcosystemEngine(): EcosystemEngine {
   }
 
   function canAfford(item: CatalogItem): boolean {
-    if (state.counts[item.id] >= item.maxCount) return false;
+    if (state.counts[item.id] >= getEffectiveMaxCount(item, state.tankTier)) return false;
     if (!isUnlocked(item)) return false;
     if (item.category === 'fauna') {
       const addedLoad =
@@ -252,19 +253,19 @@ export function createEcosystemEngine(): EcosystemEngine {
     if (state.tankTier === 1) {
       return {
         tier: 2 as const,
-        name: '30L Studio Vessel',
+        name: '90L Panoramic Studio',
         cost: 120,
         minHarmony: 76,
-        bonusText: 'Adds brass grow lamp, glass O₂ diffuser & unlocks Honey Gourami',
+        bonusText: 'Nearly 2× wider panoramic tank, twin brass lamps & unlocks Honey Gourami',
       };
     }
     if (state.tankTier === 2) {
       return {
         tier: 3 as const,
-        name: '55L Botanical Gallery',
+        name: '450L Living Wall Gallery',
         cost: 260,
         minHarmony: 84,
-        bonusText: 'Adds walnut gallery plinth, glass lily-pipe circuit & 36+ cap',
+        bonusText: 'Colossal full-wall walnut & brass gallery aquarium with 3× species/plant limits!',
       };
     }
     return null;

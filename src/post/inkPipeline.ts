@@ -221,7 +221,8 @@ export function createInkPipeline(
         float normalDiff = sqrt(dot(nDiff1, nDiff1) + dot(nDiff2, nDiff2));
         float normalEdge = smoothstep(0.42, 0.85, normalDiff);
 
-        float distFade = 1.0 - smoothstep(6.0, 12.5, dCenter);
+        // Keep ink outlines crisp even when camera pulls back for the 450L Living Wall Gallery!
+        float distFade = 1.0 - smoothstep(10.5, 18.5, dCenter);
         float nibBreak = mix(1.0, 0.72 + 0.28 * valueNoise(vUv * 135.0), uInkWobble);
 
         float edge = max(depthEdge, normalEdge * 0.52) * distFade * nibBreak;

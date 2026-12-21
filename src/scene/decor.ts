@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { DecorItemId, PlaceableItemId, PlantItemId } from '../game/catalog';
 import { PlacedItemRecord } from '../game/ecosystem';
 import { AquascapeRig } from './aquascape';
-import { INNER_HALF_D, INNER_HALF_W, WATER_Y, sandHeightAt } from './constants';
+import { CURRENT_TANK_TIER, INNER_HALF_D, INNER_HALF_W, WATER_Y, sandHeightAt } from './constants';
 import { disposeSubtreeGeometries, mergeGroupByMaterial } from './mergeUtils';
 import { createDriftwoodTexture, createMossTexture, createStoneTexture } from './textures';
 import { WaterRig, enhanceUnderwaterMaterial, waterWaveOffset } from './water';
@@ -1769,6 +1769,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       cluster.add(babyCrown);
 
       // 6 outer mature + 2 inner young blades oriented strictly RADIALLY OUTWARD so zero blades ever cross!
+      const tallMult = CURRENT_TANK_TIER === 3 ? 1.85 : CURRENT_TANK_TIER === 2 ? 1.25 : 1.0;
       const bladesGroup = new THREE.Group();
       const outerCount = 6;
       for (let i = 0; i < outerCount; i++) {
@@ -1776,9 +1777,9 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         const rad = 0.058;
         const dx = Math.cos(a);
         const dz = Math.sin(a);
-        const h = Math.min(maxH, 0.84 + (i % 3) * 0.16);
-        const w = 0.068 + (i % 2) * 0.01;
-        const curve = 0.13 + (i % 3) * 0.028;
+        const h = Math.min(maxH, (0.84 + (i % 3) * 0.16) * tallMult);
+        const w = (0.068 + (i % 2) * 0.01) * (CURRENT_TANK_TIER === 3 ? 1.2 : 1.0);
+        const curve = (0.13 + (i % 3) * 0.028) * (CURRENT_TANK_TIER === 3 ? 1.35 : 1.0);
         const twist = (i % 2 === 0 ? 1 : -1) * 0.24;
 
         const blade = new THREE.Mesh(createVallisneriaBladeGeo(h, w, curve, twist), vallisMat);
@@ -1793,7 +1794,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
         const rad = 0.024;
         const dx = Math.cos(a);
         const dz = Math.sin(a);
-        const h = Math.min(maxH * 0.72, 0.54 + i * 0.14);
+        const h = Math.min(maxH * 0.72, (0.54 + i * 0.14) * tallMult);
         const blade = new THREE.Mesh(createVallisneriaBladeGeo(h, 0.052, 0.055, i === 0 ? 0.18 : -0.18), vallisYoungMat);
         blade.position.set(dx * rad, 0.018, dz * rad);
         blade.rotation.y = Math.atan2(dx, dz);
@@ -2001,13 +2002,15 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       stemGroup.position.set(x, sy - 0.02, z);
       stemGroup.rotation.y = rotY;
       const maxH = Math.max(0.64, WATER_Y - sy - 0.14);
+      const ludMult = CURRENT_TANK_TIER === 3 ? 1.82 : CURRENT_TANK_TIER === 2 ? 1.24 : 1.0;
+      const extraTiers = CURRENT_TANK_TIER === 3 ? 3 : CURRENT_TANK_TIER === 2 ? 1 : 0;
 
       const stemSpecs = [
-        { ox: 0.0, oz: 0.0, h: Math.min(maxH, 1.08), leanX: 0.01, leanZ: -0.015, tiers: 7 },
-        { ox: -0.105, oz: 0.032, h: Math.min(maxH * 0.86, 0.90), leanX: -0.085, leanZ: 0.045, tiers: 6 },
-        { ox: 0.108, oz: 0.028, h: Math.min(maxH * 0.80, 0.82), leanX: 0.085, leanZ: 0.04, tiers: 6 },
-        { ox: -0.052, oz: -0.098, h: Math.min(maxH * 0.72, 0.72), leanX: -0.055, leanZ: -0.075, tiers: 5 },
-        { ox: 0.055, oz: 0.096, h: Math.min(maxH * 0.62, 0.62), leanX: 0.055, leanZ: 0.075, tiers: 5 },
+        { ox: 0.0, oz: 0.0, h: Math.min(maxH, 1.08 * ludMult), leanX: 0.01, leanZ: -0.015, tiers: 7 + extraTiers },
+        { ox: -0.105, oz: 0.032, h: Math.min(maxH * 0.86, 0.90 * ludMult), leanX: -0.085, leanZ: 0.045, tiers: 6 + extraTiers },
+        { ox: 0.108, oz: 0.028, h: Math.min(maxH * 0.80, 0.82 * ludMult), leanX: 0.085, leanZ: 0.04, tiers: 6 + extraTiers },
+        { ox: -0.052, oz: -0.098, h: Math.min(maxH * 0.72, 0.72 * ludMult), leanX: -0.055, leanZ: -0.075, tiers: 5 + extraTiers },
+        { ox: 0.055, oz: 0.096, h: Math.min(maxH * 0.62, 0.62 * ludMult), leanX: 0.055, leanZ: 0.075, tiers: 5 + extraTiers },
       ];
 
       stemSpecs.forEach((sp, s) => {
