@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Stillwater — Living Aquarium</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,400&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="./assets/main-BCoyX9-m.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/decor-BrGRVYFj.js">
+    <link rel="stylesheet" crossorigin href="./assets/main-GzNkcV8H.css">
+  </head>
+  <body>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="glyph-tanks" viewBox="0 0 24 24"><path d="M2 4h20v15H2zM2 9q4-2 10 0t10 0M5 21h14m-4-2q-1-5 2-7m-2 5-3-3m-7 5v-3l2-2 3 3v2"/></symbol>
+      <symbol id="glyph-journal" viewBox="0 0 24 24"><path d="M12 6C8 3 5 4 2 4v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-3 0-6-1-10 2v14M5.5 9l3 .5m-3 3l3 .5m7-3.5 3-.5m-3 4 3-.5"/></symbol>
+      <symbol id="glyph-sound" viewBox="0 0 24 24"><path d="M9 17V6l11-3v11M9 9l11-3M9 17a3.5 2.7 -17 1 1-7 2 3.5 2.7 -17 1 1 7-2Zm11-3a3.5 2.7 -17 1 1-7 2 3.5 2.7 -17 1 1 7-2Z"/></symbol>
+      <symbol id="glyph-cycle-cam" viewBox="0 0 24 24"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1ZM16.5 13a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0ZM19 9h.1"/></symbol>
+      <symbol id="glyph-toggle-style" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11M12 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm6 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm-8 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></symbol>
+      <symbol id="glyph-feed" viewBox="0 0 24 24"><path d="M3 4h11l5 7-7 5-8-6Zm1 1 9 6 4-2M5 12l-2 4m4 0-1 2m10 0v1m5-5v1M2 21h20"/></symbol>
+      <symbol id="glyph-ripple" viewBox="0 0 24 24"><path d="M12 2c-3 4-4 5-4 7a4 4 0 0 0 8 0c0-2-1-3-4-7ZM6 12c-9 4-2 9 6 9s15-5 6-9M7 15q5 4 10 0"/></symbol>
+      <symbol id="glyph-polish" viewBox="0 0 24 24"><path d="M10 3c1 7 2 8 8 9-6 1-7 2-8 9-1-7-2-8-8-9 6-1 7-2 8-9ZM19 2v6m-3-3h6M19 16v5m-2.5-2.5h5"/></symbol>
+      <symbol id="glyph-water-change" viewBox="0 0 24 24"><path d="M4 8a9 9 0 0 1 16 0l1 2m0-5v5h-5M20 16a9 9 0 0 1-16 0l-1-2m0 5v-5h5m4-6q-6 8 0 8t0-8Z"/></symbol>
+      <symbol id="glyph-grow" viewBox="0 0 24 24"><path d="M11 21v-8C2 13 3 5 3 5s9 0 8 8Zm0 3C11 6 14 4 22 3c-1 8-3 10-10 10m0 0 5-5m-6 5L7 9M6 21h11"/></symbol>
+    </svg>
+    <div id="app">
+      <canvas id="scene-canvas"></canvas>
+      <button type="button" id="enter-dive" class="paper-card">
+        <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6Q7 3 12 5Q17 3 21 6L22 13Q21 18 15 16L12 12L9 16Q3 18 2 13Z M5 20Q12 23 19 20"/></svg>
+        Dive in
+      </button>
+      <div id="dive-tools" role="group" aria-label="Ocean tour">
+        <button id="prev-dive" aria-label="Previous species">‹</button>
+        <div aria-live="polite"><strong id="dive-name"></strong><small id="dive-latin"></small></div>
+        <button id="next-dive" aria-label="Next species">›</button>
+        <button id="exit-dive">Surface</button>
+      </div>
+      <div id="studio-tools" class="paper-card" hidden role="toolbar" aria-label="Postcard camera">
+        <button class="mini-btn" id="freeze" aria-pressed="false">Freeze</button>
+        <button class="mini-btn buy" id="shutter">Take postcard</button>
+        <button class="mini-btn" id="studio-album">Album</button>
+        <button class="mini-btn" id="leave-studio">Exit</button>
+      </div>
+      <dialog id="print-room" aria-label="Postcard preview">
+        <canvas id="print" aria-label="Preview of the aquarium image"></canvas>
+        <footer>
+          <select id="print-frame" aria-label="Postcard border">
+            <option value="paper">Ivory</option>
+            <option value="ink">Midnight</option>
+            <option value="bare">Borderless</option>
+          </select>
+          <button id="retake" class="mini-btn">Retake</button>
+          <button id="keep-photo" class="mini-btn" disabled title="Keep in postcard album">Keep</button>
+          <a id="download-photo" class="mini-btn buy" download>Save PNG ↓</a>
+          <button class="close-btn" aria-label="Exit camera" id="close-print">×</button>
+        </footer>
+        <div id="print-status" role="status"></div>
+      </dialog>
+      <dialog id="album" aria-labelledby="album-title">
+        <header>
+          <div><small>STILLWATER &nbsp; / &nbsp; PHOTO ALBUM</small><h2 id="album-title">My postcards</h2></div>
+          <button class="close-btn" id="close-album" aria-label="Close album">×</button>
+        </header>
+        <div id="album-status" role="status"></div>
+        <div id="album-grid"></div>
+        <section id="album-view" hidden>
+          <img id="album-image" alt="" />
+          <footer>
+            <button class="mini-btn" id="album-prev" aria-label="Previous postcard">‹</button>
+            <span id="album-caption"></span>
+            <button class="mini-btn" id="album-next" aria-label="Next postcard">›</button>
+          </footer>
+          <footer>
+            <button class="mini-btn" id="album-grid-link">All postcards</button>
+            <button class="mini-btn" id="album-remove">Remove</button>
+            <a class="mini-btn buy" id="album-download" download>Save PNG ↓</a>
+          </footer>
+        </section>
+      </dialog>
+
+      <!-- Top-Left: Quiet brand + clickable Ecosystem Pill -->
+      <div class="top-left-cluster">
+        <header class="brand-badge">
+          <span id="brand-art" aria-hidden="true"></span><h1>Stillwater</h1>
+        </header>
+
+        <button id="btn-eco-pill" class="eco-pill" title="Dip Water Test Strip">
+          <span class="eco-stat vitality">
+            <span class="sym">✦</span>
+            <strong id="hud-vitality">20</strong>
+            <span id="hud-rate" class="rate">+0.0/s</span>
+          </span>
+          <span class="sep"></span>
+          <span class="eco-stat harmony">
+            <span class="sym">❀</span>
+            <strong id="hud-harmony">48%</strong>
+          </span>
+          <span class="sep"></span>
+          <span id="hud-day" class="eco-vessel">Day 1</span>
+          <span id="hud-alert-dot" class="alert-dot hidden" title="Ecosystem needs attention">!</span>
+        </button>
+
+        <!-- Popover: Watercolor Water Test Strip -->
+        <aside id="eco-popover" class="paper-card eco-popover hidden">
+          <div class="card-head">
+            <span class="card-title">Water Test Strip</span>
+            <span id="eco-bioload" class="badge-soft" title="Animal bioload vs. safe filtration capacity">0.0 / 10 cap</span>
+          </div>
+
+          <div class="eco-legend">
+            <span><strong>✦ Vitality</strong> lets you add life · <strong>❀ Harmony</strong> speeds it up &amp; unlocks species.</span>
+          </div>
+
+          <div id="eco-imbalance" class="eco-imbalance hidden"></div>
+
+          <div class="reef-only salt-strip">
+            <strong>Salinity <output id="salt-value">35.0 ppt</output></strong>
+            <div id="salt-care"></div>
+          </div>
+          <div class="meter-list">
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>Oxygen (O₂) <em id="tag-o2" class="status-tag">Low</em></span>
+                <output id="val-o2">52%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 60%; width: 40%" title="Target: 60–100%"></div>
+                <div id="bar-o2" class="meter-fill o2"></div>
+              </div>
+              <div class="meter-hint"><span class="fresh-only">Made by plants &amp; ripples · Needed by fish (60%+ unlocks Tetras)</span><span class="reef-only">Oxygen rises with reef flow, light and surface ripples.</span></div>
+            </div>
+
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>Water Clarity <em id="tag-clarity" class="status-tag">Good</em></span>
+                <output id="val-clarity">84%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 72%; width: 28%" title="Target: 72–100%"></div>
+                <div id="bar-clarity" class="meter-fill clarity"></div>
+              </div>
+              <div class="meter-hint"><span class="fresh-only">Boosted by Lava Rock, Frogbit &amp; Polish · Keeps fauna healthy</span><span class="reef-only">Coralline rock and clean glass keep the water clear.</span></div>
+            </div>
+
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>Biofilm &amp; Algae <em id="tag-algae" class="status-tag">Low</em></span>
+                <output id="val-algae">8%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 15%; width: 28%" title="Sweet spot: 15–43%"></div>
+                <div id="bar-algae" class="meter-fill algae"></div>
+              </div>
+              <div class="meter-hint"><span class="fresh-only">Sweet spot 15–43% · Feeds Snails &amp; Shrimp · Too high clouds water</span><span class="reef-only">Aim for 15–43% · Reef grazers forage here.</span></div>
+            </div>
+
+            <div class="meter-row">
+              <div class="meter-label">
+                <span><span class="fresh-only">Plant</span><span class="reef-only">Reef</span> Nutrients <em id="tag-nutrients" class="status-tag">Low</em></span>
+                <output id="val-nutrients">14%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 25%; width: 42%" title="Sweet spot: 25–67%"></div>
+                <div id="bar-nutrients" class="meter-fill nutrients"></div>
+              </div>
+              <div class="meter-hint"><span class="fresh-only">Made by fauna &amp; feeding · Fuels lush plant growth &amp; O₂ pearling</span><span class="reef-only">Feeding and fish waste fuel algae inside living reef tissue.</span></div>
+            </div>
+
+            <div class="meter-row">
+              <div class="meter-label">
+                <span><span class="fresh-only">Plant</span><span class="reef-only">Reef</span> Health <em id="tag-plant-health" class="status-tag">Lush</em></span>
+                <output id="val-plant-health">90%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 70%; width: 30%" title="Target: 70–100%"></div>
+                <div id="bar-plant-health" class="meter-fill health"></div>
+              </div>
+              <div class="meter-hint"><span class="fresh-only">Drops if hungry shrimp/snails overgraze or heavy algae shades leaves</span><span class="reef-only">Check salinity, light and flow on each reef field card.</span></div>
+            </div>
+
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>Bio-Filter Cycle <em id="tag-maturity" class="status-tag">Cycling</em></span>
+                <output id="val-maturity">18%</output>
+              </div>
+              <div class="meter-track">
+                <div class="sweet-zone" style="left: 65%; width: 35%" title="Mature: 65–100%"></div>
+                <div id="bar-maturity" class="meter-fill maturity"></div>
+              </div>
+              <div class="meter-hint"><span class="fresh-only">Beneficial bacteria colonizes Lava Rock, Driftwood &amp; sand over days (+clarity &amp; cap)</span><span class="reef-only">Bacteria settle into porous reef stone and sand.</span></div>
+            </div>
+          </div>
+
+          <div id="eco-next-goal" class="eco-next-goal"></div>
+          <div id="eco-generations" class="eco-gen-note">18L Cube · 0 born · 0 passed</div>
+
+          <div id="vessel-upgrade-box" class="vessel-upgrade">
+            <div class="upgrade-info">
+              <strong id="upgrade-title">Expand to 90L Panoramic Studio</strong>
+              <span id="upgrade-desc">Needs 76% Harmony · ✦ 120 · Nearly 2× wider panoramic tank &amp; twin brass lamps</span>
+            </div>
+            <button id="btn-upgrade-vessel" class="mini-btn" disabled>Expand</button>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Top-Center: Gentle toast whisper -->
+      <div id="toast-whisper" class="toast-whisper hidden" aria-live="polite"></div>
+
+      <!-- Top-Right: Minimalist Journal, Sound, View & Style/Rules controls -->
+      <div class="top-right-cluster">
+        <button id="btn-tanks" class="icon-pill" aria-label="Tanks" aria-haspopup="dialog" title="Aquarium collection">
+          <svg class="glyph" aria-hidden="true"><use href="#glyph-tanks"/></svg>
+          <span id="tank-label">Tanks</span>
+        </button>
+        <button id="btn-journal" class="icon-pill" title="Tank Field Journal & Species Guide">
+          <svg class="glyph" aria-hidden="true"><use href="#glyph-journal"/></svg>
+          <span>Journal</span>
+        </button>
+        <button id="btn-sound" class="icon-pill" title="Toggle cozy water & chime sounds">
+          <svg class="glyph" aria-hidden="true"><use href="#glyph-sound"/></svg>
+          <span id="sound-label">Sound</span>
+        </button>
+        <button id="btn-cycle-cam" class="icon-pill" title="Switch camera view">
+          <svg class="glyph" aria-hidden="true"><use href="#glyph-cycle-cam"/></svg>
+          <span id="cam-label">Diorama</span>
+        </button>
+        <button id="btn-toggle-style" class="icon-pill" aria-expanded="false" title="Style & Lifecycle Rules">
+          <svg class="glyph" aria-hidden="true"><use href="#glyph-toggle-style"/></svg>
+          <span>Style &amp; Rules</span>
+        </button>
+      </div>
+
+      <dialog id="collection" aria-labelledby="collection-title">
+        <header>
+          <div>
+            <h2 id="collection-title">Your aquariums</h2>
+            <p>Each tank saves separately. Only the open tank ages.</p>
+          </div>
+          <button aria-label="Close aquariums" id="close-collection">×</button>
+        </header>
+        <nav class="shelf-nav" aria-label="Aquarium sets">
+          <button aria-pressed="true" data-set="ocean">Ocean halls</button>
+          <button aria-pressed="false" data-set="sea">Saltwater</button>
+          <button aria-pressed="false" data-set="wild">Wild Gardens</button>
+          <button aria-pressed="false" data-set="classic">Original six</button>
+          <button aria-pressed="false" data-set="all">All tanks</button>
+        </nav>
+        <div id="tank-shelf"></div>
+        <footer><span id="habitat-awards"></span><button id="shelf-book">Sketchbook →</button><a href="./models.html#lagoon" target="_blank" rel="noopener">3D studies ↗</a></footer>
+      </dialog>
+
+      <dialog id="sketchbook" aria-labelledby="book-title">
+        <header><div><small>STILLWATER &nbsp; / &nbsp; FIELD NOTES</small><h2 id="book-title">My sketchbook</h2></div>
+          <button class="close-btn" id="close-book" aria-label="Close sketchbook">×</button></header>
+        <div class="book-progress"><progress id="book-progress"></progress><span id="book-reward"></span></div>
+        <div class="book-spread">
+          <section>
+            <nav id="book-filter" class="shelf-nav" aria-label="Sketch filters">
+              <button aria-pressed="true" data-list="all">All</button>
+              <button aria-pressed="false" data-list="here">In this tank</button>
+              <button aria-pressed="false" data-list="reef">Marine</button>
+              <button aria-pressed="false" data-list="flora">Plants</button>
+              <button aria-pressed="false" data-list="missing">Missing</button>
+              <button aria-pressed="false" data-list="done">Sketched</button>
+            </nav>
+            <div id="book-grid"></div>
+          </section>
+          <section id="book-page" aria-live="polite"></section>
+        </div>
+      </dialog>
+
+      <!-- Popover: Aquarium Field Journal & Species Checklist -->
+      <aside id="journal-panel" class="paper-card journal-panel hidden">
+        <div class="card-head">
+          <span class="card-title">Field Journal</span>
+          <span id="journal-species-count" class="badge-soft">0 / 31 Species</span>
+        </div>
+        <button id="open-book" class="book-link"><span>Open sketchbook</span><small id="book-count"></small></button>
+        <button id="open-album" class="book-link"><span>My postcards</span><small>Album →</small></button>
+        <div id="journal-species-grid" class="journal-species-grid"></div>
+        <div class="section-label" style="margin-top: 4px">Tank Chronicle</div>
+        <div id="journal-entries" class="journal-entries"></div>
+      </aside>
+
+      <aside id="style-panel" class="paper-card style-panel hidden">
+        <button class="book-link" id="open-studio"><span>Postcard camera</span><small>Open ↗</small></button>
+        <section id="reef-controls" class="reef-only">
+          <div class="section-label">Reef lighting &amp; current</div>
+          <div class="reef-lamps">
+            <button class="mini-btn" id="reef-blue" aria-pressed="false">Blue hour</button>
+            <button class="mini-btn" id="reef-drift" aria-pressed="false">Reef drift</button>
+          </div>
+          <div class="flow" role="group" aria-label="Reef current">
+            <button class="mini-btn" data-flow="0.85">Gentle</button>
+            <button class="mini-btn" data-flow="1.25">Rolling</button>
+            <button class="mini-btn" data-flow="1.85">Surge</button>
+          </div>
+          <small id="reef-reading"></small>
+        </section>
+        <div class="section-label">Lighting Mood</div>
+        <div class="mood-grid">
+          <button class="mood-btn" data-mood="morning">Morning</button>
+          <button class="mood-btn active" data-mood="afternoon">Afternoon</button>
+          <button class="mood-btn" data-mood="golden">Golden</button>
+          <button class="mood-btn" data-mood="lamp">Lamplight</button>
+        </div>
+
+        <div class="section-label home-only" style="margin-top: 4px">Window Scene</div>
+        <div class="mood-grid home-only">
+          <button class="window-btn mood-btn active" data-window="garden">Sunlit Garden</button>
+          <button class="window-btn mood-btn" data-window="autumn">Autumn Maple</button>
+          <button class="window-btn mood-btn" data-window="rain">Rainy Day</button>
+          <button class="window-btn mood-btn" data-window="twilight">Lantern Dusk</button>
+        </div>
+
+        <div class="section-label">Substrate</div>
+        <div id="grounds" aria-label="Sand finish" role="group"></div>
+        <div id="ground-note"></div>
+        <details class="companion-settings">
+        <summary class="section-label">Potato</summary>
+        <div class="mood-grid">
+          <button class="cat-pose-btn mood-btn active" data-pose="watching">Watch Fish</button>
+          <button class="cat-pose-btn mood-btn" data-pose="sleeping">Sleeping</button>
+          <button class="cat-pose-btn mood-btn" data-pose="rolled">Rolled Over</button>
+          <button class="cat-pose-btn mood-btn" data-pose="windowsill">Window Sill</button>
+          <button class="cat-pose-btn mood-btn" data-pose="strolling">Desk Stroll</button>
+          <button class="cat-pose-btn mood-btn" data-pose="standing">Standing</button>
+        </div>
+        <label class="toggle-row" style="margin-top: 4px">
+          <span>Auto Routine (Potato)</span>
+          <input id="toggle-cat-auto" type="checkbox" checked />
+        </label>
+
+        </details>
+        <div class="section-label" style="margin-top: 4px">Ecosystem Rules</div>
+        <label class="toggle-row">
+          <span>Natural Aging &amp; Lifespan</span>
+          <input id="toggle-aging" type="checkbox" checked />
+        </label>
+        <label class="toggle-row">
+          <span>Mortality from Poor Health</span>
+          <input id="toggle-health-death" type="checkbox" checked />
+        </label>
+
+        <div class="section-label" style="margin-top: 4px">Ink &amp; Atmosphere</div>
+        <label class="slider-row">
+          <span class="slider-head"><span>Ink Outlines</span><output id="val-ink">45%</output></span>
+          <input id="slider-ink" type="range" min="0" max="1" step="0.01" value="0.45" />
+        </label>
+        <label class="slider-row">
+          <span class="slider-head"><span>Hand-Drawn Wobble</span><output id="val-wobble">35%</output></span>
+          <input id="slider-wobble" type="range" min="0" max="1" step="0.01" value="0.35" />
+        </label>
+        <label class="slider-row">
+          <span class="slider-head"><span>Paper Grain</span><output id="val-grain">28%</output></span>
+          <input id="slider-grain" type="range" min="0" max="1" step="0.01" value="0.28" />
+        </label>
+        <label class="slider-row">
+          <span class="slider-head"><span>Sunbeams &amp; Caustics</span><output id="val-sun">78%</output></span>
+          <input id="slider-sun" type="range" min="0" max="1.2" step="0.01" value="0.78" />
+        </label>
+
+        <div class="panel-footer">
+          <button id="btn-new-tank" class="mini-btn danger">New Empty Tank</button>
+        </div>
+      </aside>
+
+      <!-- Empty Tank Onboarding Card (1 Choice to Begin Your Ecosystem!) -->
+      <section id="starter-card" class="paper-card starter-card hidden" aria-label="Choose your first tank addition">
+        <div class="starter-head">
+          <h2>Choose your first addition</h2>
+          <p>You’re viewing a sample tank. Pick one free item to place in your own empty aquarium.</p>
+        </div>
+        <div id="starter-options" class="starter-grid"></div>
+        <button id="browse-tanks">Explore 6 ocean halls, 8 reefs &amp; 10 planted tanks <span aria-hidden="true">→</span></button>
+      </section>
+
+      <!-- Interactive 3D Placement & Rotation Bar -->
+      <div id="placement-bar" class="placement-bar hidden" role="toolbar" aria-label="3D Placement Controls">
+        <span id="placement-name" class="placement-title">Placing Driftwood</span>
+        <div class="dock-sep"></div>
+        <button id="btn-rot-left" class="dock-btn" title="Rotate left (Q)">↺</button>
+        <button id="btn-rot-right" class="dock-btn" title="Rotate right (E / R)">↻</button>
+        <button id="btn-place-confirm" class="dock-btn primary" title="Place here (Click tank)">✓ Place</button>
+        <button id="btn-place-cancel" class="dock-btn" title="Cancel placement (Esc)">×</button>
+      </div>
+
+      <!-- Bottom-Left: Clickable Individual Creature / Botanical Field Card -->
+      <aside id="creature-card" class="paper-card creature-card hidden" aria-live="polite">
+        <div class="creature-head">
+          <span id="field-art" aria-hidden="true"></span>
+          <div>
+            <div class="creature-name-row">
+              <h2 id="cc-name">Pip</h2>
+              <span id="cc-personality" class="badge-soft">Curious Explorer</span>
+            </div>
+            <div class="creature-species">
+              <span id="cc-species">Ember Tetra</span>
+              <em id="cc-latin">Hyphessobrycon amandae</em>
+            </div>
+            <div id="cc-lifecycle" class="creature-lifecycle"></div>
+          </div>
+          <div class="creature-head-actions">
+            <button id="btn-follow-creature" class="mini-btn" title="Follow with camera">Follow</button>
+            <button id="btn-close-card" class="close-btn" aria-label="Close">×</button>
+          </div>
+        </div>
+
+        <p id="cc-note" class="creature-note"></p>
+        <div id="cc-activity" class="creature-activity"></div>
+
+        <div id="cc-actions" class="cc-action-row hidden">
+          <button id="btn-spot-feed" class="mini-btn" title="Drop a treat right beside this creature">✦ Spot Feed</button>
+          <button id="btn-rename-creature" class="mini-btn" title="Give this creature a custom name">✎ Rename</button>
+          <button id="sketch" class="mini-btn">✎ Sketch</button>
+          <button id="btn-move-placed" class="mini-btn" title="Reposition & rotate in 3D">✥ Move</button>
+          <button id="btn-remove-placed" class="mini-btn danger" title="Remove and reclaim Vitality">× Remove</button>
+        </div>
+
+        <div id="cc-bars" class="creature-bars">
+          <div class="meter-row">
+            <div class="meter-label"><span id="cc-bar1-label">Health</span><output id="cc-health-val">95%</output></div>
+            <div class="meter-track"><div id="cc-health-bar" class="meter-fill health"></div></div>
+          </div>
+          <div class="meter-row">
+            <div class="meter-label"><span id="cc-bar2-label">Happiness</span><output id="cc-happy-val">88%</output></div>
+            <div class="meter-track"><div id="cc-happy-bar" class="meter-fill happy"></div></div>
+          </div>
+          <div class="meter-row">
+            <div class="meter-label"><span id="cc-bar3-label">Appetite</span><output id="cc-sat-val">72%</output></div>
+            <div class="meter-track"><div id="cc-sat-bar" class="meter-fill sat"></div></div>
+          </div>
+        </div>
+
+        <div id="cc-prefs-label" class="section-label" style="margin-top: 2px">Habitat &amp; Likes</div>
+        <div id="cc-prefs" class="pref-list"></div>
+      </aside>
+
+      <!-- Floating Grow Drawer (Plants · Decor · Fauna) -->
+      <aside id="grow-drawer" class="paper-card grow-drawer hidden">
+        <div class="grow-tabs">
+          <button class="grow-tab active" data-cat="plants"><span class="fresh-only">Plants</span><span class="reef-only">Living reef</span></button>
+          <button class="grow-tab" data-cat="decor">Ornaments</button>
+          <button class="grow-tab" data-cat="fauna">Fauna</button>
+          <button id="btn-close-grow" class="close-btn" aria-label="Close">×</button>
+        </div>
+        <div id="grow-goal" hidden></div>
+        <div id="fauna-filters" role="group" aria-label="Filter fauna" hidden>
+          <button class="mini-btn" data-filter="all" aria-pressed="true">All</button>
+          <button class="mini-btn" data-filter="available" aria-pressed="false">Available</button>
+          <button class="mini-btn" data-filter="new" aria-pressed="false"><span class="fresh-only">New species</span><span class="reef-only">Shoals</span></button>
+          <button class="mini-btn reef-only" data-filter="critters" aria-pressed="false">Critters</button>
+          <button class="mini-btn" data-filter="residents" aria-pressed="false">Residents</button>
+        </div>
+        <div id="grow-list" class="grow-list"></div>
+      </aside>
+
+      <!-- Bottom-Center: Minimalist Tactile Action Dock -->
+      <nav id="action-dock" class="action-dock" aria-label="Tank tending">
+        <button id="btn-feed" class="dock-btn primary" title="Sprinkle sinking food morsels (or double-click water)">
+          <svg class="glyph" aria-hidden="true"><use href="#glyph-feed"/></svg><span>Feed</span>
+        </button>
+        <button id="btn-ripple" class="dock-btn" title="Ripple & oxygenate water (or click water surface)">
+          <svg class="glyph" aria-hidden="true"><use href="#glyph-ripple"/></svg><span>Ripple</span>
+        </button>
+        <button id="btn-polish" class="dock-btn" title="Gently polish glass & trim stray algae">
+          <svg class="glyph" aria-hidden="true"><use href="#glyph-polish"/></svg><span>Polish</span>
+        </button>
+        <button id="btn-water-change" class="dock-btn" title="25% gentle fresh-water refresh (+Clarity, +O₂, dilutes blooms)">
+          <svg class="glyph" aria-hidden="true"><use href="#glyph-water-change"/></svg><span>Refresh</span>
+        </button>
+        <div class="dock-sep"></div>
+        <button id="btn-grow" class="dock-btn grow-trigger" title="Place plants, ornaments, and adopt fauna">
+          <svg class="glyph" aria-hidden="true"><use href="#glyph-grow"/></svg><span>Grow</span>
+        </button>
+      </nav>
+    </div>
+
+  </body>
+</html>
