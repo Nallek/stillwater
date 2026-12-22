@@ -6,6 +6,7 @@ import type { WindowSceneId } from '../scene/environment';
 
 export interface Habitat {
   id: string;
+  sea?: boolean;
   name: string;
   type: string;
   tier: TankTier;
@@ -36,6 +37,8 @@ const key: Record<string, PlaceableItemId> = {
   v:'vallisneria', j:'javaFern', l:'ludwigia', a:'anubias', m:'mossCushion',
   r:'riverStone', b:'lavaRock', q:'quartzPebbles', p:'amphora', t:'terracottaHide',
   f:'frogbit', d:'driftwood', h:'almondLeaf',
+  M:'magnifica', B:'bubbletip', S:'staghorn', P:'plate', F:'fan', D:'brain',
+  Z:'buttons', C:'clam', T:'torch', R:'rock', A:'arch', H:'conch',
   g:'hairgrass', c:'crypt', n:'fanwort', s:'stoneLamp', k:'basalt', o:'moonGate', u:'tigerLotus', w:'lace',
 };
 function layout(w: number, rows: string[], details: [string,number,number,number][]): PlacedItemRecord[] {
@@ -49,6 +52,43 @@ function layout(w: number, rows: string[], details: [string,number,number,number
   for (const [symbol,x,z,rotY] of details) items.push({id:key[symbol],x,z,rotY});
   return items;
 }
+
+// Reef shelves sit farther apart than the freshwater beds. Keep an open
+// foreground channel for the player and let the rock arch span two cells.
+function shelf(rows:string[],archX?:number) {
+  const items:PlacedItemRecord[]=[];
+  rows.forEach((row,j)=>{
+    for(let i=0;i<row.length;i++){
+      const id=key[row[i]];
+      if(id)items.push({id, x:(i-(row.length-1)/2)*1.04+.061*Math.sin(j*7+i*4),
+        z:(j-1)*.962+.051*Math.cos(i*5+j),rotY:.156*Math.sin(i*3+j*7)});
+    }
+  });
+  if(archX!==undefined)items.push({id:'arch',x:archX,z:.015,rotY:.065});
+  return items;
+}
+
+// The strait has two open channels either side of the host anemone.
+// Give the wider moving colonies clearance all the way out to full surge.
+const strait: PlacedItemRecord[] = [
+  { id: key.P, x: -3.14, z: -0.94, rotY: 0.09 },
+  { id: key.F, x: -2.19, z: -0.84, rotY: -0.33 },
+  { id: key.S, x: -1.04, z: -0.97, rotY: 0.07 },
+  { id: key.P, x: -0.08, z: -0.93, rotY: -0.15 },
+  { id: key.S, x: 1.02, z: -0.99, rotY: 0.1 },
+  { id: key.F, x: 2.01, z: -0.89, rotY: 0.33 },
+  { id: key.T, x: 3.15, z: -0.97, rotY: -0.05 },
+  { id: key.T, x: -3.12, z: -0.01, rotY: 0.06 },
+  { id: key.B, x: -2.06, z: 0.04, rotY: -0.08 },
+  { id: key.M, x: 0.03, z: 0.03, rotY: 0.016 },
+  { id: key.R, x: 1.89, z: 0.04, rotY: -0.25 },
+  { id: key.P, x: 3.08, z: 0.03, rotY: 0.02 },
+  { id: key.D, x: -3.16, z: 0.98, rotY: -0.04 },
+  { id: key.C, x: -1.97, z: 1, rotY: 0.35 },
+  { id: key.Z, x: -0.24, z: 1.01, rotY: 0.15 },
+  { id: key.H, x: 1.69, z: 0.93, rotY: 0.24 },
+  { id: key.B, x: 3.03, z: 0.972, rotY: 0 },
+];
 
 export const HABITATS: Habitat[] = [
   {
@@ -146,6 +186,38 @@ export const HABITATS: Habitat[] = [
       ['o',0,.014,.14],['f',2.35,.15,.49],['v',-1.936,-.025,.086],['j',1.969,-.016,-.032],
       ['a',-2.85,.66,.05],['r',2.03,.75,.026]]),
     goal:['crypt',4], description:'Grow two bronze rosettes in the shadow of the spires for the tiger barbs.',
+  },
+  {
+    id:'lagoon',name:'Clownfish Cove',sea:true,type:'Saltwater lagoon',tier:2,
+    liters:156,width:5.46,height:2.89,depth:3.19,baseCap:26,
+    mood:'morning',window:'garden',tint:'#10dccf',sand:'#fff7cf',wood:'#44868c',metal:'#ffd879',light:'#95faff',
+    flow:1.25,tannin:0,hero:'clown',residents:{clown:2,chromis:6,dart:2,cleaner:2},
+    planting:shelf(['FSPST','RBM.D','Z.H.C']),
+    goal:['buttons',3],description:'Plant two more Sunburst Zoanthids along the sand. Watch the clownfish return to their green host.',
+  },
+  {
+    id:'atoll',name:'Opal Atoll',sea:true,type:'Saltwater arch reef',tier:2,
+    liters:212,width:6.5,height:3.23,depth:3.22,baseCap:35,
+    mood:'golden',window:'autumn',tint:'#46caea',sand:'#ffdeb9',wood:'#623a65',metal:'#ffc076',light:'#adeeff',
+    flow:.85,tannin:0,hero:'gramma',residents:{gramma:1,mandarin:1,cardinal:2,chromis:5,cleaner:2},
+    planting:shelf(['SFTPSF','RB..TD','CZ..HR'],0),
+    goal:['clam',3],description:'Nestle two more electric clams in the clear sand below the arch. Look for the dragonet on the bottom.',
+  },
+  {
+    id:'shelf',name:'Sapphire Shelf',sea:true,type:'Saltwater barrier reef',tier:3,
+    liters:540,width:8.62,height:3.65,depth:3.25,baseCap:57,
+    mood:'afternoon',window:'rain',tint:'#007cfd',sand:'#d8eef4',wood:'#214778',metal:'#8ce4e9',light:'#72ddff',
+    flow:1.85,tannin:0,hero:'regal',residents:{regal:1,lemon:1,anthias:6,chromis:6,wrasse:1,cleaner:2},
+    planting:shelf(['SFSPTSFP','PR..BSDR','Z.C..H.Z'], -1.04),
+    goal:['staghorn',6],description:'Extend the blue thicket with two branching colonies. Leave a lane for two tangs to cross the crest.',
+  },
+  {
+    id:'dusk',name:'Lantern Strait',sea:true,type:'Saltwater twilight reef',tier:3,
+    liters:420,width:7.58,height:3.88,depth:3.25,baseCap:52,
+    mood:'lamp',window:'twilight',tint:'#395bea',sand:'#aba7cc',wood:'#252555',metal:'#e29d8d',light:'#6776ff',
+    flow:1.25,tannin:0,hero:'copper',residents:{copper:1,flame:1,cardinal:2,anthias:5,clown:2,cleaner:2},
+    planting:strait,
+    goal:['torch',4],description:'Add two Golden Torches to light the strait. Try blue hour in Style & Rules to see the fluorescent tips.',
   },
 ];
 

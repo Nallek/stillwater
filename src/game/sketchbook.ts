@@ -1,8 +1,10 @@
+import { isMarine } from './reef';
 import { CATALOG, CatalogItemId } from './catalog';
 import { activeHabitat } from './habitats';
 import type { EcosystemState } from './ecosystem';
 
-export const subjects = CATALOG.filter(item => item.category !== 'decor');
+export const subjects = CATALOG.filter(item => item.category !== 'decor')
+  .sort((a,b) => Number(isMarine(a.id)) - Number(isMarine(b.id)));
 export const grounds = [
   { name:'Original', color:'', needed:0 },
   { name:'Porcelain', color:'#fffceb', needed:0 },
@@ -11,7 +13,9 @@ export const grounds = [
   { name:'Jade river', color:'#91cbac', needed:8 },
   { name:'Red canyon', color:'#d48259', needed:16 },
   { name:'Blue dusk', color:'#8497d1', needed:28 },
-  { name:'Sunstone', color:'#ffcc67', needed:subjects.length },
+  { name:'Sunstone', color:'#ffcc67', needed:42 },
+  { name:'Sea glass', color:'#56d9db', needed:50 },
+  { name:'Pearl', color:'#f4deff', needed:subjects.length },
 ];
 
 export const BOOK_KEY = 'stillwater_sketchbook_v1';

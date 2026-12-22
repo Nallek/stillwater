@@ -29,6 +29,7 @@ import { createTankGlass } from './scene/tank';
 import { createWaterSystem } from './scene/water';
 import { createHud } from './ui/hud';
 
+import { isMarine } from './game/reef';
 import { activeHabitat, chooseHabitat, saveKey, Habitat } from './game/habitats';
 import { setupCollection } from './ui/collection';
 import { createPostcards } from './ui/postcards';
@@ -196,6 +197,9 @@ function boxesOverlapXZ(a: THREE.Box3, b: THREE.Box3): boolean {
 }
 
 function checkOverlapWithExisting(ghostBox: THREE.Box3, surfaceOnly: boolean, previous = aquascapeRig.placedBoxes.length): boolean {
+  // The rear of a reef rises high enough that branch tips can breach
+  // the water even when the footprint and sides fit.
+  if (activeHabitat?.sea && ghostBox.max.y > WATER_Y - .015) return true;
   _paddedGhostBox.copy(ghostBox);
   // Small clean margin so neighboring silhouettes never kiss or clip during sway/bobbing
   const pad = surfaceOnly ? 0.03 : 0.015;
@@ -333,7 +337,9 @@ function confirmPlacement() {
   if (!activePlacement) return;
   syncGhostTransform();
   if (!activePlacement.valid) {
-    hud.showToast('Too close to another plant or ornament — move slightly to clear space');
+    hud.showToast(activeHabitat?.sea
+      ? _ghostBox.max.y > WATER_Y - .015 ? 'Too tall here. Try lower sand.' : 'Leave a little more space for the reef.'
+      : 'Too close to another plant or ornament — move slightly to clear space');
     return;
   }
   const { item, isFreeStarter, movingOriginal, x, z, rotY } = activePlacement;
@@ -444,7 +450,8 @@ function tryLoadSavedGame(): boolean {
     eco.loadSaveData(parsed.eco);
     // Apply saved tank tier dimensions BEFORE placing saved items so wider Tier 2/3 placements stay in bounds!
     setTankDimensionsForTier(eco.state.tankTier);
-    const items = Array.isArray(parsed.eco.placedItems) ? parsed.eco.placedItems : [];
+    const items = Array.isArray(parsed.eco.placedItems) ? parsed.eco.placedItems.filter(p=>
+      p && getCatalogItem(p.id) && getCatalogItem(p.id)!.category!=='fauna' && isMarine(p.id)===!!activeHabitat?.sea) : [];
     // The real builds already recorded exact bounds before batching. Reuse
     // them to validate the save in placement order, without a second model
     // and a third build of every fern, stone and piece of driftwood.
@@ -520,7 +527,7 @@ function tryLoadSavedGame(): boolean {
     }
     if (Array.isArray(parsed.creatures)) {
       for (const cr of parsed.creatures) {
-        if (getCatalogItem(cr.speciesId)?.category === 'fauna') creaturesRig.addCreature(cr.speciesId, cr);
+        if (getCatalogItem(cr.speciesId)?.category === 'fauna' && isMarine(cr.speciesId)===!!activeHabitat?.sea) creaturesRig.addCreature(cr.speciesId, cr);
       }
       eco.syncFaunaCounts(creaturesRig.getFaunaCounts());
     }
@@ -548,6 +555,24 @@ const CAM_CYCLE: Array<{ key: string; label: string }> = [
 ];
 let camCycleIndex = 0;
 let cameraLerpActive = false;
+let driftTime=0, drifting=false;
+const driftButton=document.getElementById('reef-drift')!;
+function setDrift(on:boolean){
+  drifting=on;
+  driftButton.setAttribute('aria-pressed',String(on));
+  if(!on)return;
+  followSelected=cameraLerpActive=false;
+  driftTime=0;
+  camCycleIndex=CAM_CYCLE.length-1;
+  hud.setCameraLabel('Reef drift');
+  document.getElementById('style-panel')!.classList.add('hidden');
+  document.getElementById('btn-toggle-style')!.setAttribute('aria-expanded','false');
+}
+driftButton.addEventListener('click',()=>{
+  if(!activeHabitat?.sea||activePlacement)return;
+  setDrift(!drifting);
+  if(!drifting)hud.setCameraLabel('Detail');
+});
 const targetCamPos = new THREE.Vector3().copy(CAMERA_PRESETS.diorama.position);
 const targetOrbit = new THREE.Vector3().copy(CAMERA_PRESETS.diorama.target);
 
@@ -572,8 +597,9 @@ function applyWindowScene(ws: WindowSceneId, silent = false) {
 function applyMood(moodId: MoodId) {
   currentMood = moodId;
   document.body.classList.toggle('mood-lamp', moodId === 'lamp');
-  document.querySelectorAll<HTMLButtonElement>('.mood-btn').forEach(b => b.classList.toggle('active', b.dataset.mood === moodId));
+  document.querySelectorAll<HTMLButtonElement>('.mood-btn[data-mood]').forEach(b => b.classList.toggle('active', b.dataset.mood === moodId));
   const m = MOODS[moodId];
+  const blue=!!activeHabitat?.sea && eco.state.actinic;
   scene.background = new THREE.Color(m.bgColor);
   scene.fog = new THREE.Fog(m.fogColor, 16.0, 54.0);
   sunLight.color.set(m.sunColor);
@@ -585,13 +611,24 @@ function applyMood(moodId: MoodId) {
   fillLight.color.set(m.fillColor);
   fillLight.intensity = m.fillIntensity;
 
-  waterRig.setMood(m.waterTint, m.waterDeep, m.beamColor, m.causticColor, m.sunPos);
-  tankRig.setLighting(m.beamColor, m.lampOn);
+  // Blue hour uses an independent reef lamp. Retain the selected window
+  // and room mood so switching it off gets back to the original scene.
+  if(blue){
+    sunLight.intensity*=.44;
+    hemiLight.color.lerp(new THREE.Color('#87a4ff'),.66);
+    fillLight.color.set('#779cff');
+  }
+  const caustics=waterRig.causticUniforms;
+  caustics.uReefLight.value=blue?1:0;
+  caustics.uSurge.value.y=activeHabitat?.sea?eco.state.current:1;
+  waterRig.setMood(blue?'#56a1ff':m.waterTint,blue?'#161589':m.waterDeep,
+    blue?'#768fff':m.beamColor,blue?'#75acff':m.causticColor,m.sunPos);
+  tankRig.setLighting(m.beamColor,m.lampOn,blue);
   envRig.lampLight.intensity = m.lampOn * 6.1;
   envRig.lampBulbMat.emissiveIntensity = 0.15 + m.lampOn * 2.4;
 
   eco.setMoodLight(moodId);
-  inkPipeline.setParams({ warmth: m.warmth, inkColor: m.inkColor });
+  inkPipeline.setParams({ warmth: blue?.025:activeHabitat?.sea?m.warmth*.45:m.warmth, inkColor:activeHabitat?.sea?'#1d1643':m.inkColor });
   renderer.shadowMap.needsUpdate = true;
 }
 
@@ -636,7 +673,7 @@ const hud = createHud(eco, {
     creaturesRig.spawnBubbleBurst(0.25, 1.4, 0.15, 7);
     creaturesRig.notifyWaterAeration();
     soundscape.playWaterChange();
-    hud.showToast(`25% Fresh Water Refresh · Clarity & O₂ restored (+✦${res.vitalityGain})`);
+    hud.showToast(activeHabitat?.sea?'Reef refreshed · Salt restored to 35 ppt · +✦1.5':`25% Fresh Water Refresh · Clarity & O₂ restored (+✦${res.vitalityGain})`);
   },
   onToggleSound() {
     const on = soundscape.toggle();
@@ -697,6 +734,7 @@ const hud = createHud(eco, {
     saveGameNow();
   },
   onCycleCamera() {
+    setDrift(false);
     followSelected = false;
     camCycleIndex = (camCycleIndex + 1) % CAM_CYCLE.length;
     const entry = CAM_CYCLE[camCycleIndex];
@@ -705,6 +743,14 @@ const hud = createHud(eco, {
     targetOrbit.copy(preset.target);
     cameraLerpActive = true;
     return entry.label;
+  },
+  onReefChange(flow) {
+    if(!activeHabitat?.sea)return;
+    if(flow===undefined)eco.state.actinic=!eco.state.actinic;
+    else eco.state.current=flow;
+    applyMood(currentMood);
+    hud.refreshEcosystem(eco);
+    saveGameNow();
   },
   onMoodChange(mood) {
     applyMood(mood);
@@ -839,6 +885,7 @@ clearCardIfSelected = (id: string) => {
 };
 
 controls.addEventListener('start', () => {
+  if(drifting){setDrift(false);hud.setCameraLabel('Detail');}
   cameraLerpActive = false;
 });
 
@@ -1109,7 +1156,9 @@ window.addEventListener('resize', () => {
 // Switching homes leaves the original save key and room upgrade path intact.
 // Only the open tank advances. Models and the WebGL context stay resident.
 function openAquarium(h?: Habitat) {
+  setDrift(false);
   chooseHabitat(h?.id ?? null);
+  document.body.classList.toggle('marine',!!h?.sea);
   selectedCreatureId = selectedPlantId = selectedPlacedIndex = selectedDecorItem = null;
   followSelected = cameraLerpActive = false;
   camCycleIndex = 0;
@@ -1170,6 +1219,7 @@ function switchAquarium(h?: Habitat) {
 // Let the field guide find tiny swimmers or a plant hidden behind hardscape.
 // Use the live identity and placement index so all field-card actions still work.
 function locate(item:CatalogItem) {
+  setDrift(false);
   if(activePlacement || !eco.state.hasStarted || !eco.state.counts[item.id]) return false;
   hud.closeGrowDrawer();
   for(const id of ['journal-panel','eco-popover','style-panel'])document.getElementById(id)?.classList.add('hidden');
@@ -1280,7 +1330,21 @@ function animate() {
     }
   }
 
-  if (followSelected && selectedCreatureId && creaturesRig.getCreaturePosition(selectedCreatureId, followPos)) {
+  if (drifting && (activePlacement||followSelected)){
+    setDrift(false);hud.setCameraLabel('Detail');
+  }
+  if(drifting){
+    // The lens glides along the outside of the front pane. Leave the
+    // controls free so one touch or wheel movement can take over.
+    driftTime+=dt;
+    const angle=driftTime*.107, x=INNER_HALF_W*.63*Math.sin(angle);
+    const y=.46*WATER_Y+.18*Math.sin(angle*1.4);
+    targetOrbit.set(x,y,-.21);
+    targetCamPos.set(x+.71*Math.cos(angle),y+.32+.16*Math.cos(angle*1.15),INNER_HALF_D+1.18+.24*Math.cos(angle*.77));
+    const step=1-Math.exp(-dt*2.35);
+    camera.position.lerp(targetCamPos,step);
+    controls.target.lerp(targetOrbit,step);
+  }else if (followSelected && selectedCreatureId && creaturesRig.getCreaturePosition(selectedCreatureId, followPos)) {
     const t = 1 - Math.exp(-dt * 4.2);
     controls.target.lerp(followPos, t);
   } else if (cameraLerpActive) {

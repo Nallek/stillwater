@@ -1,9 +1,10 @@
+import { Colony, colonyCard, isColony } from './reef';
 import { GardenPlant, GARDEN_PLANTS } from './garden';
 import { MoodId } from '../scene/constants';
 import { EcosystemState } from './ecosystem';
 import { PreferenceCheck } from '../scene/creatures';
 
-export type PlantSpeciesId = GardenPlant
+export type PlantSpeciesId = Colony | GardenPlant
   | 'vallisneria'
   | 'javaFern'
   | 'anubias'
@@ -33,7 +34,7 @@ interface PlantProfile {
   nutrientDemand: 'low' | 'medium' | 'high';
 }
 
-const PLANT_PROFILES: Record<PlantSpeciesId, PlantProfile> = {
+const PLANT_PROFILES: Record<Exclude<PlantSpeciesId,Colony>, PlantProfile> = {
   ...GARDEN_PLANTS,
   vallisneria: {
     name: 'Vallisneria',
@@ -103,8 +104,9 @@ export function buildPlantSnapshot(
   eco: EcosystemState,
   mood: MoodId
 ): PlantSnapshot {
-  const prof = PLANT_PROFILES[id];
   const light = LIGHT_SCORE[mood] ?? 85;
+  if(isColony(id))return colonyCard(id,eco,light);
+  const prof = PLANT_PROFILES[id];
   const clarityMult = 0.65 + (eco.clarity / 100) * 0.35;
 
   // Photosynthesis responds directly to live Lighting Mood + Water Clarity!

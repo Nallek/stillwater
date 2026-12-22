@@ -127,6 +127,8 @@ export function createInkPipeline(
         uniform vec3 uDeep;
         uniform vec3 uBeam;
         uniform float uHaze;
+        uniform float uSea;
+        uniform float uReefLight;
         varying vec3 vSight;
         ${incidentGLSL}
 
@@ -150,8 +152,12 @@ export function createInkPipeline(
           // Let the room recede while keeping the warm fin and leaf pigments clear.
           density *= 1.-.39*submerged*(1.-uHaze);
           vec3 extinction=mix(vec3(.61,.31,.28),vec3(.5,.4,.53),uHaze);
+          // Stronger far-field scatter on the reef keeps the room soft
+          // while preserving the orange and red markings on nearby fish.
+          density*=1.+uSea*((1.-submerged)*(.62+.6*uReefLight)-.41*submerged);
           vec3 clarity=exp(-extinction*len*density);
           vec3 scatter=mix(uDeep*vec3(.26,.37,.47),uTint*vec3(.49,.82,.85),height*height);
+          scatter=mix(scatter,vec3(.009,.028,.258)*(1.+height*height*1.9),uReefLight*.78);
           vec3 waterCol=col*clarity+scatter*(1.-clarity);
           if(sun>0.){
             // Integrate a few samples along the actual path through water.
@@ -398,6 +404,7 @@ export function createInkPipeline(
       m = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
       m.onBeforeCompile = shader => {
         shader.uniforms.uTime = uniforms.uTime;
+        shader.uniforms.uSurge = uniforms.uSurge;
         shader.uniforms.uPlantLush = uniforms.uPlantLush;
         shader.uniforms.uSwayAmp = { value: amplitude };
         shader.vertexShader = swayDeclarations + shader.vertexShader.replace(

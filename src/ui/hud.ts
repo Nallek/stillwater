@@ -1,3 +1,5 @@
+import { isMarine, isColony, isReefFish } from '../game/reef';
+import { FIELD_GUIDE } from '../game/fieldGuide';
 import { gardenPlants } from '../game/garden';
 import { activeHabitat } from '../game/habitats';
 import { tankSpec } from '../scene/constants';
@@ -26,6 +28,7 @@ export interface HudCallbacks {
   onUpgradeVessel: () => void;
   onToggleSound: () => boolean;
   onCycleCamera: () => string;
+  onReefChange: (flow?:number)=>void;
   onMoodChange: (mood: MoodId) => void;
   onWindowSceneChange: (scene: WindowSceneId) => void;
   onSelectCatPose: (pose: CatActivity) => void;
@@ -228,6 +231,11 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
     }
   });
 
+  const blueButton=document.getElementById('reef-blue')!;
+  const flows=Array.from(document.querySelectorAll<HTMLButtonElement>('[data-flow]'));
+  blueButton.addEventListener('click',()=>cb.onReefChange());
+  for(const b of flows)b.addEventListener('click',()=>cb.onReefChange(Number(b.dataset.flow)));
+
   // Lighting moods
   const moodBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.mood-btn[data-mood]'));
   moodBtns.forEach((btn) => {
@@ -307,10 +315,11 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
     }
     filters.hidden = activeCategory !== 'fauna';
     const items = CATALOG.filter(it => {
+      if (isMarine(it.id)!==!!activeHabitat?.sea)return false;
       if (it.category !== activeCategory) return false;
       if (it.category !== 'fauna') return true;
       if (filter === 'available') return eco.canAfford(it);
-      if (filter === 'new') return GARDEN_FISH.some(id => id === it.id);
+      if (filter === 'new') return activeHabitat?.sea ? isReefFish(it.id) && FIELD_GUIDE[it.id].company>2 : GARDEN_FISH.some(id => id === it.id);
       if (filter === 'residents') return s.counts[it.id] > 0;
       return true;
     });
@@ -396,7 +405,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
   }
 
   function renderJournal(engine: EcosystemEngine) {
-    const faunaItems = CATALOG.filter((it) => it.category === 'fauna');
+    const faunaItems = CATALOG.filter((it) => it.category === 'fauna' && isMarine(it.id)===!!activeHabitat?.sea);
     faunaItems.sort((a,b)=>Number(engine.state.counts[b.id]>0)-Number(engine.state.counts[a.id]>0));
     const grid = document.getElementById('journal-species-grid');
     const countBadge = document.getElementById('journal-species-count');
@@ -442,6 +451,9 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
 
   let lastGrowRefresh = 0;
   let lastJournalRefresh = 0;
+  let menuHabitat:string|undefined;
+  const waterButton=document.getElementById('btn-water-change')!;
+  const freshHint=waterButton.title;
 
   return {
     showToast,
@@ -468,6 +480,24 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
     },
     refreshEcosystem(engine: EcosystemEngine) {
       const s = engine.state;
+      if(menuHabitat!==activeHabitat?.id){
+        menuHabitat=activeHabitat?.id;
+        filter='all';
+        buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.filter==='all')));
+        activeCategory='plants';
+        tabs.forEach(t=>t.classList.toggle('active',t.dataset.cat==='plants'));
+        growList.scrollTop=0;
+        waterButton.title=activeHabitat?.sea?'Top up evaporated water and refresh the reef':freshHint;
+        document.getElementById('btn-grow')!.title=activeHabitat?.sea?'Place living reef and rockwork or adopt marine life':'Place plants, ornaments, and adopt fauna';
+      }
+      if(activeHabitat?.sea){
+        const salt=s.salinity.toFixed(1)+' ppt';
+        document.getElementById('salt-value')!.textContent=salt;
+        document.getElementById('salt-care')!.textContent=s.salinity>36.5?'Concentrated salt · Tap Refresh now.':'Evaporation raises salinity. Refresh tops up to 35 ppt.';
+        document.getElementById('reef-reading')!.textContent=salt+(s.salinity>36.5?' · Tap Refresh':' · Salinity stable');
+        blueButton.setAttribute('aria-pressed',String(s.actinic));
+        for(const b of flows)b.setAttribute('aria-pressed',String(Number(b.dataset.flow)===s.current));
+      }
       (document.getElementById('hud-vitality')!).textContent = `${Math.floor(s.vitality)}`;
       (document.getElementById('hud-rate')!).textContent = `+${s.vitalityRate.toFixed(1)}/s`;
       (document.getElementById('hud-harmony')!).textContent = `${Math.round(s.harmony)}%`;
@@ -548,10 +578,10 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
         'tag-plant-health',
         s.plantHealth,
         s.plantHealth >= 72
-          ? { text: 'Lush', cls: '' }
+          ? { text: activeHabitat?.sea?'Thriving':'Lush', cls: '' }
           : s.plantHealth >= 48
             ? { text: 'Stressed', cls: 'warn' }
-            : { text: 'Overgrazed', cls: 'alert' }
+            : { text: activeHabitat?.sea?'Fading':'Overgrazed', cls: 'alert' }
       );
       setBar(
         'bar-maturity',
@@ -684,7 +714,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
 
       const stageLabel =
         snap.stage === 'fry'
-          ? snap.speciesId === 'shrimp' || snap.speciesId === 'blueShrimp'
+          ? snap.speciesId === 'shrimp' || snap.speciesId === 'blueShrimp'||snap.speciesId==='cleaner'
             ? 'Shrimplet'
             : snap.speciesId === 'snail'
               ? 'Baby Snail'
@@ -746,14 +776,15 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       } else {
         ccActions.classList.add('hidden');
       }
-      (document.getElementById('cc-bar1-label')!).textContent = 'Lushness';
-      (document.getElementById('cc-bar2-label')!).textContent = 'Photosynthesis (O₂)';
-      (document.getElementById('cc-bar3-label')!).textContent = 'Nutrient Uptake';
-      (document.getElementById('cc-prefs-label')!).textContent = 'Botanical Needs';
+      const reef=isColony(snap.id);
+      (document.getElementById('cc-bar1-label')!).textContent = reef?'Condition':'Lushness';
+      (document.getElementById('cc-bar2-label')!).textContent = reef?'Light exposure':'Photosynthesis (O₂)';
+      (document.getElementById('cc-bar3-label')!).textContent = reef?'Flow match':'Nutrient Uptake';
+      (document.getElementById('cc-prefs-label')!).textContent = reef?'Reef Conditions':'Botanical Needs';
 
       (document.getElementById('cc-name')!).textContent = snap.name;
       (document.getElementById('cc-personality')!).textContent = snap.role;
-      (document.getElementById('cc-species')!).textContent = 'Aquatic Flora';
+      (document.getElementById('cc-species')!).textContent = reef?'Living Reef':'Aquatic Flora';
       (document.getElementById('cc-latin')!).textContent = snap.latinName;
       (document.getElementById('cc-lifecycle')!).textContent = '';
       (document.getElementById('cc-note')!).textContent = snap.botanicalNote;

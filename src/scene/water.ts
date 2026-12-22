@@ -6,14 +6,24 @@ import { CURRENT_TANK_TIER, GLASS_THICK, INNER_HALF_D, INNER_HALF_W, TANK_H, WAT
 const MAX_RIPPLES = 6;
 
 // Shared by the color and linework passes so ink follows each moving leaf.
-export const swayDeclarations = 'uniform float uTime;\nuniform float uSwayAmp;\nuniform float uPlantLush;\n';
+export const swayDeclarations = 'uniform float uTime;\nuniform float uSwayAmp;\nuniform vec2 uSurge;\nuniform float uPlantLush;\n';
 export const swayVertex = `
         vec3 wp0 = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        if(uSwayAmp > .09) {
+          // Reuse the same local bending weights in the ink pass. The base
+          // stays anchored even as the flow rate changes mid-cycle.
+          float theta = uSurge.x + wp0.z*3.4 + wp0.x*3.8 + .45*uv.y;
+          float tip = uv.x * uSwayAmp * uSurge.y;
+          transformed.x += tip*(.72*sin(theta)+.21*sin(2.6*theta+uv.y));
+          transformed.z += tip*.71*cos(1.4*theta+uv.y);
+          transformed.y -= tip*.18*sin(theta)*sin(theta);
+        } else {
         float hMask = clamp((wp0.y - 0.24) / 1.12, 0.0, 1.0);
         transformed.y -= max(0.0, wp0.y - 0.26) * (1.0 - uPlantLush) * 0.45;
         float wBend = hMask * hMask * uSwayAmp;
         transformed.x += sin(uTime * 1.18 + wp0.x * 2.9 + wp0.z * 1.8 + wp0.y * 1.6) * wBend;
         transformed.z += cos(uTime * 0.94 + wp0.z * 2.5 - wp0.x * 1.7 + wp0.y * 1.3) * wBend * 0.85;
+        }
 `;
 
 export interface WaterRig {
@@ -31,6 +41,9 @@ export interface WaterRig {
     uCausticIntensity: { value: number };
     uCausticColor: { value: THREE.Color };
     uPlantLush: { value: number };
+    uSurge: { value: THREE.Vector2 };
+    uReefLight: { value: number };
+    uSea: {value:number};
     uWaterY: { value: number };
     uLightAtlas: { value: THREE.DataTexture };
     uSunSlope: { value: THREE.Vector2 };
@@ -62,7 +75,8 @@ export function enhanceUnderwaterMaterial(
   swayAmp = 0.0
 ): void {
   if (swayAmp > 0) mat.userData.current = { amplitude: swayAmp, uniforms: causticUniforms };
-  mat.customProgramCacheKey = () => `uw_v3_${swayAmp > 0 ? 'sway' : 'static'}`;
+  const luminous=!!mat.userData.fluorescent;
+  mat.customProgramCacheKey = () => `uw_v4_${luminous}_${swayAmp > 0 ? 'sway' : 'static'}`;
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, causticUniforms);
     shader.uniforms.uCausticAmount = { value: causticAmount };
@@ -96,6 +110,7 @@ export function enhanceUnderwaterMaterial(
         '#include <common>',
         `#include <common>
         uniform float uTime;
+        uniform float uReefLight;
         ${incidentGLSL}
         uniform float uCausticAmount;
         varying vec3 vUwWorldPos;
@@ -117,9 +132,12 @@ export function enhanceUnderwaterMaterial(
         gl_FragColor.rgb *= 1.0+(.51*dapple-.35)*sunlight*upFacing;
         gl_FragColor.rgb += uCausticColor*focus*upFacing*sunlight*(.06+.57*lit);
         // Transmitted light through thin leaves, concentrated at the crown.
-        ${swayAmp > 0 ? `float rim = 1.0 - abs(dot(normalize(cameraPosition - vUwWorldPos), normalize(vUwWorldNormal)));
+        ${swayAmp > 0 && !luminous ? `float rim = 1.0 - abs(dot(normalize(cameraPosition - vUwWorldPos), normalize(vUwWorldNormal)));
         gl_FragColor.rgb += diffuseColor.rgb * (0.18 + 0.52 * rim * rim) * (1.18 - depth) * uCausticIntensity;` : ''}
 
+        ${luminous?`vec3 phosphor=pow(max(vec3(0.0),diffuseColor.rgb),vec3(.72));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb*vec3(.44,.57,.75)+phosphor*vec3(.61,.68,.62), uReefLight);
+        gl_FragColor.rgb += .046*phosphor;`:''}
         #include <dithering_fragment>
         `
       );
@@ -141,6 +159,9 @@ export function createWaterSystem(): WaterRig {
     uCausticIntensity: { value: 0.78 },
     uCausticColor: { value: new THREE.Color('#fff5d8') },
     uPlantLush: { value: 1.0 },
+    uSurge: { value: new THREE.Vector2(0,1) },
+    uReefLight: { value: 0 },
+    uSea: {value:0},
     uWaterY: { value: WATER_Y },
     uSunSlope: { value: new THREE.Vector2(.41, .23) },
     uLightAtlas: { value: createLightAtlas() },
@@ -359,11 +380,13 @@ export function createWaterSystem(): WaterRig {
       );
       rippleCursor = (rippleCursor + 1) % MAX_RIPPLES;
     },
-    update(time: number) {
+    update(time: number, dt: number) {
       currentTime = time;
       causticUniforms.uTime.value = time;
+      causticUniforms.uSurge.value.x += dt * causticUniforms.uSurge.value.y * 1.58;
     },
     setMood(tint: string, deep: string, beam: string, caustic: string, sun?: [number, number, number]) {
+      causticUniforms.uSea.value=activeHabitat?.sea?1:0;
       baseTint.set(tint);
       if (sun) {
         const [x, y, z] = sun;

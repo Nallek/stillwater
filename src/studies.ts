@@ -1,6 +1,7 @@
 // Specimen review at /models.html. Uses the actual rigs without touching saves.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { reefFish, isMarine } from './game/reef';
 import { gardenItems } from './game/garden';
 import { GUIDE_IDS, GARDEN_FISH } from './game/fieldGuide';
 import { CATALOG, CatalogItem } from './game/catalog';
@@ -48,14 +49,18 @@ const groups = {
   Rivers: CATALOG.filter(x => GARDEN_FISH.slice(0,5).some(id => id === x.id)),
   Jewels: CATALOG.filter(x => GARDEN_FISH.slice(5).some(id => id === x.id)),
   Gardens: gardenItems,
+  Lagoon: CATALOG.filter(x=>reefFish.slice(0,6).some(id=>id===x.id)),
+  Ocean: CATALOG.filter(x=>reefFish.slice(6).some(id=>id===x.id)),
+  Corals: CATALOG.filter(x=>['staghorn','plate','brain','buttons','fan','torch'].includes(x.id)),
+  Tidepool: CATALOG.filter(x=>['magnifica','bubbletip','clam','arch','rock','conch','cleaner'].includes(x.id)),
   Invertebrates: CATALOG.filter(x => ['shrimp', 'blueShrimp', 'snail'].includes(x.id)),
-  Plants: CATALOG.filter(x => x.category === 'plants' && !gardenItems.includes(x)),
-  Hardscape: CATALOG.filter(x => x.category === 'decor' && !gardenItems.includes(x)),
+  Plants: CATALOG.filter(x => x.category === 'plants' && !gardenItems.includes(x) && !isMarine(x.id)),
+  Hardscape: CATALOG.filter(x => x.category === 'decor' && !gardenItems.includes(x) && !isMarine(x.id)),
 };
 const groupButtons = new Map<CatalogItem[], HTMLButtonElement>();
 const items: THREE.Object3D[] = [];
 let potato: CatRig | undefined;
-let portrait = false;
+let portrait = false, flowing = false;
 const studio = new THREE.Group();
 let shelf: THREE.Mesh;
 const focus = new THREE.Vector3();
@@ -97,6 +102,7 @@ function fit() {
   const single = items.length === 1;
   const flat = !!items[0].userData.wide;
   const extent = single ? (flat ? .74 : 1.05) : rows * 1.015;
+  caption.style.top = innerWidth<=1680 ? header.offsetTop+header.offsetHeight+6+'px' : '';
   const room = Math.max(.42, 1 - (header.offsetHeight + nav.offsetHeight + 70) / innerHeight);
   camera.position.set(0, 0, Math.max(extent / room, columns * 1.11 / camera.aspect) * 1.94);
   orbit.update();
@@ -120,6 +126,8 @@ function clearDisplay() {
 function display(list: CatalogItem[]) {
   clearDisplay();
   portrait = false;
+  flowing = list.some(item => ['magnifica','bubbletip','torch'].includes(item.id));
+  lastTime = 0;
   caption.textContent = list.length === 1
     ? names[list[0].id] ?? list[0].tagline.split(' · ')[0] : '';
   for (const [group, trigger] of groupButtons) {
@@ -143,7 +151,8 @@ function display(list: CatalogItem[]) {
     } else {
       root.userData.placeable = true;
       pivot.add(decor.createPlaceableModel(item.id as Parameters<typeof decor.createPlaceableModel>[0]));
-      pivot.rotation.x = item.id === 'frogbit' ? .95 : item.id === 'almondLeaf' ? 1.1 : item.category === 'decor' ? .37 : .22;
+      pivot.rotation.x = item.id === 'clam' ? .88 : item.id === 'buttons' ? .69 :
+        item.id === 'magnifica' || item.id === 'bubbletip' ? .43 : item.id === 'frogbit' ? .95 : item.id === 'almondLeaf' ? 1.1 : item.category === 'decor' ? .37 : .22;
       pivot.rotation.y = item.id === 'terracottaHide' ? -.96 : item.id === 'amphora' ? .76 : .28;
     }
     const bounds = new THREE.Box3();
@@ -176,6 +185,7 @@ const catTab = button('Potato', header, showPotato);
 function showPotato() {
   clearDisplay();
   portrait = true;
+  flowing = false;
   catTab.classList.add('active');
   catTab.setAttribute('aria-pressed', 'true');
   if (!potato) {
@@ -236,8 +246,14 @@ function invalidate() {
     pending = false;
     orbit.update();
     if (portrait) renderPotato(now);
+    if (flowing) {
+      const dt = lastTime ? Math.min((now - lastTime) * .001, .05) : 0;
+      elapsed += dt;
+      lastTime = now;
+      water.update(elapsed, dt);
+    }
     pipeline.render(scene, camera, elapsed);
-    if (portrait) invalidate();
+    if (portrait || flowing) invalidate();
   });
 }
 orbit.addEventListener('change', invalidate);

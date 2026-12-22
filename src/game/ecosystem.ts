@@ -1,14 +1,15 @@
+import { colonies, colonyIds, formations, formationIds, isMarine, flowScore } from './reef';
 import { gardenPlants, gardenStones, GARDEN_PLANTS, GARDEN_STONES } from './garden';
 import { activeHabitat } from './habitats';
 import { MoodId, tankSpec } from '../scene/constants';
 import {
-  CatalogItem,
+  CATALOG, CatalogItem,
   CatalogItemId,
   DecorItemId,
   FaunaItemId,
   PlaceableItemId,
   PlantItemId,
-  getEffectiveMaxCount, emptyFaunaCounts, FAUNA_IDS, faunaLoad, faunaVitality, grazerDemand,
+  getEffectiveMaxCount, FAUNA_IDS, faunaLoad, faunaVitality, grazerDemand,
 } from './catalog';
 
 export interface PlacedItemRecord {
@@ -24,7 +25,7 @@ export interface LifecycleSettings {
 }
 
 export interface ImbalanceAlert {
-  kind: 'overgrazing' | 'algaeBloom' | 'lowOxygen' | 'crowded' | 'lowNutrients';
+  kind: 'salinity' | 'overgrazing' | 'algaeBloom' | 'lowOxygen' | 'crowded' | 'lowNutrients';
   title: string;
   advice: string;
 }
@@ -37,6 +38,9 @@ export interface JournalEntry {
 
 export interface EcosystemState {
   hasStarted: boolean;
+  salinity: number;
+  current: number;
+  actinic: boolean;
   dayCount: number; // In-game tank days (~1 day per 45 real seconds)
   vitality: number;
   vitalityRate: number;
@@ -107,23 +111,7 @@ const LIGHT_BY_MOOD: Record<MoodId, number> = {
 export const SECONDS_PER_TANK_DAY = 45;
 
 export function createEmptyCounts(): Record<CatalogItemId, number> {
-  return {
-    mossCushion: 0,
-    vallisneria: 0,
-    javaFern: 0,
-    anubias: 0,
-    ludwigia: 0,
-    frogbit: 0,
-    driftwood: 0,
-    riverStone: 0,
-    terracottaHide: 0,
-    lavaRock: 0,
-    almondLeaf: 0,
-    amphora: 0,
-    quartzPebbles: 0,
-    hairgrass:0, crypt:0, tigerLotus:0, fanwort:0, lace:0, basalt:0, stoneLamp:0, moonGate:0,
-    ...emptyFaunaCounts(),
-  };
+  return Object.fromEntries(CATALOG.map(item=>[item.id,0])) as Record<CatalogItemId,number>;
 }
 
 export function createEcosystemEngine(): EcosystemEngine {
@@ -131,6 +119,9 @@ export function createEcosystemEngine(): EcosystemEngine {
 
   const state: EcosystemState = {
     hasStarted: false,
+    salinity: 35,
+    current: activeHabitat?.flow ?? 1,
+    actinic: activeHabitat?.id === 'dusk',
     dayCount: 1,
     vitality: 20, // Cozy starting reserve once you place your free first spark!
     vitalityRate: 0.25,
@@ -166,6 +157,7 @@ export function createEcosystemEngine(): EcosystemEngine {
   };
 
   function totalPlants(): number {
+    if(activeHabitat?.sea)return colonyIds.reduce((n,id)=>n+state.counts[id],0);
     return (
       gardenPlants.reduce((n,id)=>n+state.counts[id],0) +
       state.counts.mossCushion +
@@ -192,7 +184,7 @@ export function createEcosystemEngine(): EcosystemEngine {
 
   function recalcCapacityAndBioload() {
     const baseCap = tankSpec(state.tankTier).baseCap;
-    const lavaBonus = state.counts.lavaRock * 3.0 +
+    const lavaBonus = formationIds.reduce((n,id)=>n+state.counts[id]*formations[id].bonus,0) + state.counts.lavaRock * 3.0 +
       gardenStones.reduce((n,id)=>n+state.counts[id]*GARDEN_STONES[id].bonus,0);
     const woodBonus = state.counts.driftwood * 1.4;
     const plantBonus = totalPlants() * 0.9;
@@ -204,6 +196,7 @@ export function createEcosystemEngine(): EcosystemEngine {
   }
 
   function isUnlocked(item: CatalogItem): boolean {
+    if (isMarine(item.id) !== !!activeHabitat?.sea) return false;
     if (!state.hasStarted) return false;
     if (!item.requires) return true;
     const r = item.requires;
@@ -314,6 +307,7 @@ export function createEcosystemEngine(): EcosystemEngine {
     },
     onActiveWaterChange() {
       state.recentWaterChange = 1.0;
+      if(activeHabitat?.sea)state.salinity=35;
       state.clarity = Math.min(100, state.clarity + 12.0);
       state.oxygen = Math.min(100, state.oxygen + 5.0);
       // 25% gentle fresh-water dilution reduces excess algae blooms & high nutrient spikes
@@ -395,7 +389,16 @@ export function createEcosystemEngine(): EcosystemEngine {
         state.bioMaturity = Math.min(100, state.bioMaturity + surfaceSeedRate * clampedDt);
       }
 
-      const rawPlantPower =
+      // The closed reef circulates water through a surface skimmer. Only
+      // open aquariums evaporate. Refresh combines a top-up and water change.
+      const sea=activeHabitat?.sea;
+      let filtration=0, symbiosis=0;
+      if(sea){
+        if(state.hasStarted)state.salinity=Math.min(38,state.salinity+clampedDt*.0038);
+        for(const id of formationIds)filtration+=state.counts[id]*formations[id].bonus;
+        for(const id of colonyIds)symbiosis+=state.counts[id]*colonies[id].power*flowScore(id,state.current)/100;
+      }
+      const rawPlantPower = symbiosis +
         gardenPlants.reduce((n,id)=>n+state.counts[id]*GARDEN_PLANTS[id].power,0) +
         state.counts.vallisneria * 1.8 +
         state.counts.javaFern * 1.6 +
@@ -408,12 +411,12 @@ export function createEcosystemEngine(): EcosystemEngine {
       const plantVitalityMult = 0.35 + (state.plantHealth / 100) * 0.65;
       const plantPower = rawPlantPower * plantVitalityMult;
 
-      const grazerPower =
+      const grazerPower = state.counts.cleaner*.64+state.counts.lemon*1.04 +
         state.counts.shrimp * grazerDemand('shrimp') +
         state.counts.blueShrimp * grazerDemand('blueShrimp') +
         state.counts.snail * grazerDemand('snail');
 
-      const bioFilterPower =
+      const bioFilterPower = filtration*.7 +
         1.2 +
         state.counts.lavaRock * 2.8 +
         state.counts.driftwood * 1.6 +
@@ -460,7 +463,7 @@ export function createEcosystemEngine(): EcosystemEngine {
       const overgrazingRate = Math.max(0, state.grazingPressure - 1.0) * 3.8 + (state.algae < 11 && grazerPower > 2.5 ? 1.4 : 0);
       const smotherRate = Math.max(0, state.algae - 58) * 0.08;
       const nutrientStarve = totalPlants() >= 3 && state.nutrients < 16 ? 0.55 : 0;
-      const totalPlantDamage = overgrazingRate + smotherRate + nutrientStarve;
+      const totalPlantDamage = (sea?Math.max(0,state.salinity-36.5)*.28:0) + overgrazingRate + smotherRate + nutrientStarve;
 
       if (totalPlantDamage > 0.05 && totalPlants() > 0) {
         state.plantHealth = Math.max(15, state.plantHealth - totalPlantDamage * clampedDt);
@@ -472,7 +475,7 @@ export function createEcosystemEngine(): EcosystemEngine {
       // 3. Oxygen: surface gas exchange + healthy plant photosynthesis + Tier 2/3 diffuser + ripples vs fauna respiration
       const tierO2Bonus = state.tankTier === 3 ? 11 : state.tankTier === 2 ? 6.5 : 0;
       const effectiveLight = state.tankTier >= 2 ? Math.max(lightFactor, 0.88) : lightFactor;
-      const exchange = activeHabitat ? (activeHabitat.flow - 1) * 6 : 0;
+      const exchange = sea ? 17+state.current*6 : activeHabitat ? (activeHabitat.flow - 1) * 6 : 0;
       const targetO2 = Math.min(
         100,
         Math.max(
@@ -486,7 +489,7 @@ export function createEcosystemEngine(): EcosystemEngine {
       const organicBase = state.hasStarted ? 16 + (state.counts.driftwood * 5 + state.counts.almondLeaf * 4) / dilution : 10;
       const targetNutrients = Math.min(
         95,
-        Math.max(10, organicBase + (state.bioload * 6.0 - plantPower * 1.7 - state.counts.frogbit * 3.5) / dilution)
+        Math.max(10, organicBase + (state.bioload * (sea?4.65:6.0) - plantPower * 1.7 - state.counts.frogbit * 3.5) / dilution)
       );
       state.nutrients += (targetNutrients - state.nutrients) * clampedDt * 0.24;
 
@@ -517,36 +520,38 @@ export function createEcosystemEngine(): EcosystemEngine {
       // 6. Active Imbalance Diagnosis (surfaces clear cause-and-effect to the player!)
       if (!state.hasStarted) {
         state.imbalance = null;
+      } else if (sea && state.salinity>36.5){
+        state.imbalance={kind:'salinity',title:'Evaporation · concentrated salt',advice:'Tap Refresh to top up and bring the reef back to 35 ppt.'};
       } else if (state.grazingPressure > 1.05 || (state.algae < 12 && grazerPower >= 3.0)) {
         state.imbalance = {
           kind: 'overgrazing',
           title: 'Overgrazing — Biofilm Depleted',
-          advice:
+          advice: sea?'Feed the cleaning crew or extend the living reef.':
             'Too many shrimp/snails for available biofilm! Hungry grazers are nibbling plant shoots. Drop Feed, or add Java Moss, Driftwood & Almond Leaves.',
         };
       } else if (state.bioload > state.capacity + 0.5) {
         state.imbalance = {
           kind: 'crowded',
           title: 'Bioload Overloaded',
-          advice: 'Too much animal waste for current filtration! Add Porous Lava Rock or more plants to improve filtration.',
+          advice: sea?'Add Coralline Rock to increase reef filtration.':'Too much animal waste for current filtration! Add Porous Lava Rock or more plants to improve filtration.',
         };
       } else if (state.algae >= 52) {
         state.imbalance = {
           kind: 'algaeBloom',
           title: 'Algae Bloom',
-          advice: 'Light & nutrients are outpacing grazers, clouding the water. Polish glass, add Snails/Shrimp, or plant Amazon Frogbit.',
+          advice: sea?'Polish the glass, refresh the reef or add Sunburst Zoanthids.':'Light & nutrients are outpacing grazers, clouding the water. Polish glass, add Snails/Shrimp, or plant Amazon Frogbit.',
         };
       } else if (state.oxygen < 48 && totalFauna() > 0) {
         state.imbalance = {
           kind: 'lowOxygen',
           title: 'Low Dissolved Oxygen',
-          advice: 'Fish & shrimp are running short on O₂! Ripple the water surface or plant Vallisneria / Red Ludwigia.',
+          advice: sea?'Ripple the surface or increase reef flow in Style & Rules.':'Fish & shrimp are running short on O₂! Ripple the water surface or plant Vallisneria / Red Ludwigia.',
         };
       } else if (totalPlants() >= 3 && state.nutrients < 16) {
         state.imbalance = {
           kind: 'lowNutrients',
-          title: 'Low Plant Nutrients',
-          advice: 'Your lush plants have used up dissolved nutrients. Feed the tank or welcome a few more animals.',
+          title: sea?'Low Reef Nutrients':'Low Plant Nutrients',
+          advice: sea?'Feed the reef or add a few more fish.':'Your lush plants have used up dissolved nutrients. Feed the tank or welcome a few more animals.',
         };
       } else {
         state.imbalance = null;
@@ -580,6 +585,7 @@ export function createEcosystemEngine(): EcosystemEngine {
     toSaveData() {
       return {
         hasStarted: state.hasStarted,
+        ...(activeHabitat?.sea ? {salinity:state.salinity,current:state.current,actinic:state.actinic}:{}),
         dayCount: state.dayCount,
         vitality: state.vitality,
         oxygen: state.oxygen,
@@ -600,6 +606,11 @@ export function createEcosystemEngine(): EcosystemEngine {
       };
     },
     loadSaveData(data: Partial<EcosystemState>) {
+      if(activeHabitat?.sea){
+        if(Number.isFinite(data.salinity))state.salinity=Math.max(35,Math.min(38,data.salinity!));
+        if([.85,1.25,1.85].includes(data.current!))state.current=data.current!;
+        if(typeof data.actinic==='boolean')state.actinic=data.actinic;
+      }
       if (data.hasStarted !== undefined) state.hasStarted = data.hasStarted;
       if (data.dayCount !== undefined) state.dayCount = data.dayCount;
       if (data.vitality !== undefined) state.vitality = data.vitality;

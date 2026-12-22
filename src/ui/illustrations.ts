@@ -1,15 +1,48 @@
 import type { CatalogItemId } from '../game/catalog';
+import { isMarine } from '../game/reef';
 import { isGuideFish } from '../game/fieldGuide';
-import { isGardenPlant, isGardenStone, GardenPlant, GardenStone } from '../game/garden';
+import { isGardenPlant, isGardenStone } from '../game/garden';
 import { specimenPlate } from '../scene/freshwater';
 
 const prints = new Map<string,string>();
-function gardenPrint(id:GardenPlant|GardenStone) {
+function gardenPrint(id:CatalogItemId) {
   let url = prints.get(id);
   if (url) return url;
   const repeat=(n:number,draw:(i:number)=>string)=>Array.from({length:n},(_,i)=>draw(i)).join('');
   let body='';
-  if (id==='moonGate') {
+  if (id==='magnifica'||id==='bubbletip'||id==='torch'){
+    const rose=id==='bubbletip';
+    body='<path fill="#874465" d="M26 90 34 62 20 45H80L66 67 74 90Z"/>'+repeat(25,i=>{
+      const x=i*17%82+9,y=12+(i*19)%35+Math.abs(50-x)*.25;
+      const tint=rose?i%2?'#ed376c':'#ff8851':id==='torch'?'#f6a929':i%2?'#61b45f':'#bad742';
+      const d='M'+(38+x*.28)+' 69 Q'+(x+Math.sin(i*4)*18)+' 53 '+x+' '+y;
+      return '<path stroke="#593658" stroke-width="6" d="'+d+'"/><path stroke-width="4" stroke="'+tint+'" d="'+d+'"/><circle stroke-width="1" fill="'+(rose?tint:'#d9ffd5')+'" cx="'+x+'" cy="'+y+'" r="'+(rose?4.8:2.7)+'"/>';
+    });
+  }else if(id==='staghorn'||id==='fan'){
+    body=repeat(11,i=>{
+      const x=8+i*8,y=11+Math.abs(i-5)*4+Math.cos(i*5)*7;
+      const d='M50 89 Q'+x+' 65 '+x+' '+y+'m0 25l-8 -13m9 2 7 -8';
+      return '<path d="'+d+'" stroke="#432f64" stroke-width="7"/><path stroke-width="4" d="'+d+'" stroke="'+(id==='fan'?'#d76db0':'#729eee')+'"/>';
+    });
+  }else if(id==='plate'){
+    body=repeat(6,i=>'<ellipse cx="'+(50+Math.sin(i*2.4)*15)+'" cy="'+(78-i*12)+'" rx="'+(33-i)+'" ry="11" fill="#e55532" stroke="#ffbc6d"/>');
+  }else if(id==='brain'){
+    body='<ellipse cx="50" cy="56" rx="43" ry="33" fill="#165466"/>'+repeat(10,i=>
+      '<path d="M'+(17+i*7)+' '+(29+Math.abs(5-i)*3)+'q-9 8 0 14t0 14t0 13" stroke-width="4" stroke="#74f4a2"/>');
+  }else if(id==='buttons'){
+    body=repeat(15,i=>'<g transform="translate('+(18+i%5*16)+' '+(32+Math.floor(i/5)*17+Math.sin(i)*6)+')"><circle fill="#934369" r="12"/><circle fill="#ffd532" r="8" stroke="#6cfdb2" stroke-width="3" stroke-dasharray="2 2"/><circle fill="#7d241b" r="3"/></g>');
+  }else if(id==='clam'){
+    body='<path fill="#ffe0b9" d="M6 45Q47 136 94 45Z"/><path fill="#3557d2" stroke="#14385c" stroke-width="3" d="M5 40 Q14 12 24 32Q31 8 49 28Q65 7 72 32Q86 15 95 40Q84 68 75 50Q61 73 48 50Q30 74 25 52Q10 70 5 40Z"/>'+repeat(24,i=>'<circle stroke="none" fill="aqua" cx="'+(14+i*31%72)+'" cy="'+(33+i*11%17)+'" r="2"/>');
+  }else if(id==='arch'||id==='rock'){
+    body=repeat(13,i=>{
+      const a=i*Math.PI/12,arch=id==='arch';
+      return '<circle fill="'+(i%3?'#946988':'#cb7191')+'" cx="'+(arch?50+33*Math.cos(a):50+Math.sin(i*9)*22)+'" cy="'+(arch?74-48*Math.sin(a):54+Math.sin(i*5)*13)+'" r="'+(arch?13:20)+'"/>';
+    });
+  }else if(id==='conch'){
+    body='<path fill="#f6d6a8" d="M7 66 29 46 34 33 44 38 63 12 68 28 85 23 82 38 96 49Q93 73 56 77Z"/><ellipse fill="#ea795d" cx="65" cy="59" rx="23" ry="11"/><path d="M25 51 33 69M34 41 48 73M52 35 60 47"/>';
+  }else if(id==='cleaner'){
+    body='<path d="M9 70Q32 35 74 51L88 63 69 62Q37 56 9 70Z" fill="#e43427"/><path stroke="white" stroke-width="4" d="M15 66Q38 43 75 54"/><path stroke="#ab6238" d="M15 65 4 37M36 61 29 75M44 61 39 75M54 61 48 72M75 55Q89 21 48 14M75 55Q108 34 89 14"/><circle fill="#142632" cx="71" cy="55" r="4"/>';
+  }else if (id==='moonGate') {
     body='<rect x="14" y="79" width="72" height="10" fill="#444351"/><circle cx="50" cy="47" r="36" stroke="#323b4f" stroke-width="14"/><circle cx="50" cy="47" r="36" stroke="#b44927" stroke-width="6"/><circle cx="50" cy="47" r="36" stroke="#ffd884" stroke-width="3" stroke-dasharray="3 14.4"/>';
   } else if (id==='stoneLamp') {
     body='<path fill="#65675f" d="M23 90L33 55H67L77 90H67Q50 59 33 90Z"/><path fill="#ffb732" d="M31 35H69V60H31Z"/><path stroke-width="4" d="M31 34V60M69 34V60M50 34V61M20 61H80"/><path fill="#616664" d="M8 36Q32 32 50 9Q64 30 92 36L79 41H21Z"/><circle fill="#b7b093" cx="50" cy="12" r="6"/>';
@@ -47,7 +80,7 @@ export function illustrate(el: HTMLElement, id: CatalogItemId) {
   if (el.dataset.specimen === id) return;
   el.dataset.specimen = id;
   el.setAttribute('aria-hidden','true');
-  if (isGuideFish(id) || isGardenPlant(id) || isGardenStone(id)) {
+  if (isMarine(id) || isGuideFish(id) || isGardenPlant(id) || isGardenStone(id)) {
     const url=isGuideFish(id)?specimenPlate(id):gardenPrint(id);
     el.style.background = 'center / contain no-repeat url("' + url + '")';
     return;

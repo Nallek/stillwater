@@ -193,11 +193,13 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
   group.add(chips);
   const pebble = new THREE.Object3D();
   const pigments = ['#bd8a5e', '#6e5a52', '#d99d5b', '#fff1cb', '#968173', '#a06b51', '#526563', '#cdb195', '#423b40', '#917064', '#eac488'].map(hex => new THREE.Color(hex));
+  const shellChips = ['#ffeaca', '#fffadf', '#e6bfa9', '#e3ced2', '#c8b395', '#fff6d9', '#eead85', '#afa7b9', '#7a6b81'].map(hex => new THREE.Color(hex));
   let lastCount = -1;
   let lastBox: PlacedBoxRecord | undefined;
 
   function settleBed() {
     lastCount = placedBoxes.length;
+    const palette = activeHabitat?.sea ? shellChips : pigments;
     lastBox = placedBoxes[lastCount - 1];
     const { position, color } = sandMesh.geometry.attributes;
     for (let i = 0; i < position.count; i++) {
@@ -215,7 +217,11 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
       const ridges = Math.sin(x * 9.5 + z * 4.7) * Math.cos(z * 11.2 - x * 3.4);
       const bank = THREE.MathUtils.smoothstep(channelDistance(x, z) + ridges * .21, .58, 1.52);
       ao *= 1 - .29 * bank + .08 * ridges - .16 * back;
-      color.setXYZ(i, ao * (1.08 - .50 * back), ao * (1.02 - .13 * bank - .22 * back), ao * (1.02 - .21 * bank + .05 * back));
+      if (activeHabitat?.sea) {
+        const wave = .5+.5*Math.cos(z*25+2*Math.sin(3*x+z)+Math.cos(x*5));
+        ao *= 1.18 + .19*wave*wave;
+        color.setXYZ(i, ao*(.97-.53*back), ao*(1.03-.38*back), ao*(1.02-.1*back));
+      } else color.setXYZ(i, ao * (1.08 - .50 * back), ao * (1.02 - .13 * bank - .22 * back), ao * (1.02 - .21 * bank + .05 * back));
     }
     color.needsUpdate = true;
 
@@ -237,7 +243,7 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
       const w = r * (1.08 + .49 * rand());
       pebble.rotation.set(rand() * .42 - .21, rand() * 6, rand() * .41 - .2, 'YXZ');
       pebble.scale.set(w, r * (.29 + .34 * rand()), r * .88);
-      const pigment = pigments[Math.floor(rand() * pigments.length)];
+      const pigment = palette[Math.floor(rand() * palette.length)];
       if (Math.abs(x) + w > INNER_HALF_W || Math.abs(z) + w > INNER_HALF_D) continue;
       // Do not consume more random values after culling. Adding a plant
       // must not shuffle the unoccupied portions of the bed.

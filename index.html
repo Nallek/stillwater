@@ -104,6 +104,10 @@
 
           <div id="eco-imbalance" class="eco-imbalance hidden"></div>
 
+          <div class="reef-only salt-strip">
+            <strong>Salinity <output id="salt-value">35.0 ppt</output></strong>
+            <div id="salt-care"></div>
+          </div>
           <div class="meter-list">
             <div class="meter-row">
               <div class="meter-label">
@@ -114,7 +118,7 @@
                 <div class="sweet-zone" style="left: 60%; width: 40%" title="Target: 60–100%"></div>
                 <div id="bar-o2" class="meter-fill o2"></div>
               </div>
-              <div class="meter-hint">Made by plants &amp; ripples · Needed by fish (60%+ unlocks Tetras)</div>
+              <div class="meter-hint"><span class="fresh-only">Made by plants &amp; ripples · Needed by fish (60%+ unlocks Tetras)</span><span class="reef-only">Oxygen rises with reef flow, light and surface ripples.</span></div>
             </div>
 
             <div class="meter-row">
@@ -126,7 +130,7 @@
                 <div class="sweet-zone" style="left: 72%; width: 28%" title="Target: 72–100%"></div>
                 <div id="bar-clarity" class="meter-fill clarity"></div>
               </div>
-              <div class="meter-hint">Boosted by Lava Rock, Frogbit &amp; Polish · Keeps fauna healthy</div>
+              <div class="meter-hint"><span class="fresh-only">Boosted by Lava Rock, Frogbit &amp; Polish · Keeps fauna healthy</span><span class="reef-only">Coralline rock and clean glass keep the water clear.</span></div>
             </div>
 
             <div class="meter-row">
@@ -138,31 +142,31 @@
                 <div class="sweet-zone" style="left: 15%; width: 28%" title="Sweet spot: 15–43%"></div>
                 <div id="bar-algae" class="meter-fill algae"></div>
               </div>
-              <div class="meter-hint">Sweet spot 15–43% · Feeds Snails &amp; Shrimp · Too high clouds water</div>
+              <div class="meter-hint"><span class="fresh-only">Sweet spot 15–43% · Feeds Snails &amp; Shrimp · Too high clouds water</span><span class="reef-only">Aim for 15–43% · Reef grazers forage here.</span></div>
             </div>
 
             <div class="meter-row">
               <div class="meter-label">
-                <span>Plant Nutrients <em id="tag-nutrients" class="status-tag">Low</em></span>
+                <span><span class="fresh-only">Plant</span><span class="reef-only">Reef</span> Nutrients <em id="tag-nutrients" class="status-tag">Low</em></span>
                 <output id="val-nutrients">14%</output>
               </div>
               <div class="meter-track">
                 <div class="sweet-zone" style="left: 25%; width: 42%" title="Sweet spot: 25–67%"></div>
                 <div id="bar-nutrients" class="meter-fill nutrients"></div>
               </div>
-              <div class="meter-hint">Made by fauna &amp; feeding · Fuels lush plant growth &amp; O₂ pearling</div>
+              <div class="meter-hint"><span class="fresh-only">Made by fauna &amp; feeding · Fuels lush plant growth &amp; O₂ pearling</span><span class="reef-only">Feeding and fish waste fuel algae inside living reef tissue.</span></div>
             </div>
 
             <div class="meter-row">
               <div class="meter-label">
-                <span>Plant Health <em id="tag-plant-health" class="status-tag">Lush</em></span>
+                <span><span class="fresh-only">Plant</span><span class="reef-only">Reef</span> Health <em id="tag-plant-health" class="status-tag">Lush</em></span>
                 <output id="val-plant-health">90%</output>
               </div>
               <div class="meter-track">
                 <div class="sweet-zone" style="left: 70%; width: 30%" title="Target: 70–100%"></div>
                 <div id="bar-plant-health" class="meter-fill health"></div>
               </div>
-              <div class="meter-hint">Drops if hungry shrimp/snails overgraze or heavy algae shades leaves</div>
+              <div class="meter-hint"><span class="fresh-only">Drops if hungry shrimp/snails overgraze or heavy algae shades leaves</span><span class="reef-only">Check salinity, light and flow on each reef field card.</span></div>
             </div>
 
             <div class="meter-row">
@@ -174,7 +178,7 @@
                 <div class="sweet-zone" style="left: 65%; width: 35%" title="Mature: 65–100%"></div>
                 <div id="bar-maturity" class="meter-fill maturity"></div>
               </div>
-              <div class="meter-hint">Beneficial bacteria colonizes Lava Rock, Driftwood &amp; sand over days (+clarity &amp; cap)</div>
+              <div class="meter-hint"><span class="fresh-only">Beneficial bacteria colonizes Lava Rock, Driftwood &amp; sand over days (+clarity &amp; cap)</span><span class="reef-only">Bacteria settle into porous reef stone and sand.</span></div>
             </div>
           </div>
 
@@ -227,12 +231,13 @@
           <button aria-label="Close aquariums" id="close-collection">×</button>
         </header>
         <nav class="shelf-nav" aria-label="Aquarium sets">
-          <button aria-pressed="true" data-set="wild">Wild Gardens</button>
+          <button aria-pressed="true" data-set="sea">Saltwater</button>
+          <button aria-pressed="false" data-set="wild">Wild Gardens</button>
           <button aria-pressed="false" data-set="classic">Original six</button>
           <button aria-pressed="false" data-set="all">All tanks</button>
         </nav>
         <div id="tank-shelf"></div>
-        <footer><span id="habitat-awards"></span><button id="shelf-book">Sketchbook →</button><a href="./models.html#jewels" target="_blank" rel="noopener">3D studies ↗</a></footer>
+        <footer><span id="habitat-awards"></span><button id="shelf-book">Sketchbook →</button><a href="./models.html#lagoon" target="_blank" rel="noopener">3D studies ↗</a></footer>
       </dialog>
 
       <dialog id="sketchbook" aria-labelledby="book-title">
@@ -244,6 +249,7 @@
             <nav id="book-filter" class="shelf-nav" aria-label="Sketch filters">
               <button aria-pressed="true" data-list="all">All</button>
               <button aria-pressed="false" data-list="here">In this tank</button>
+              <button aria-pressed="false" data-list="reef">Marine</button>
               <button aria-pressed="false" data-list="flora">Plants</button>
               <button aria-pressed="false" data-list="missing">Missing</button>
               <button aria-pressed="false" data-list="done">Sketched</button>
@@ -269,6 +275,19 @@
 
       <aside id="style-panel" class="paper-card style-panel hidden">
         <button class="book-link" id="open-studio"><span>Postcard camera</span><small>Open ↗</small></button>
+        <section id="reef-controls" class="reef-only">
+          <div class="section-label">Reef lighting &amp; current</div>
+          <div class="reef-lamps">
+            <button class="mini-btn" id="reef-blue" aria-pressed="false">Blue hour</button>
+            <button class="mini-btn" id="reef-drift" aria-pressed="false">Reef drift</button>
+          </div>
+          <div class="flow" role="group" aria-label="Reef current">
+            <button class="mini-btn" data-flow="0.85">Gentle</button>
+            <button class="mini-btn" data-flow="1.25">Rolling</button>
+            <button class="mini-btn" data-flow="1.85">Surge</button>
+          </div>
+          <small id="reef-reading"></small>
+        </section>
         <div class="section-label">Lighting Mood</div>
         <div class="mood-grid">
           <button class="mood-btn" data-mood="morning">Morning</button>
@@ -344,7 +363,7 @@
           <p>You’re viewing a sample tank. Pick one free item to place in your own empty aquarium.</p>
         </div>
         <div id="starter-options" class="starter-grid"></div>
-        <button id="browse-tanks">Or explore 10 planted aquariums <span aria-hidden="true">→</span></button>
+        <button id="browse-tanks">Explore 4 saltwater reefs &amp; 10 planted tanks <span aria-hidden="true">→</span></button>
       </section>
 
       <!-- Interactive 3D Placement & Rotation Bar -->
@@ -411,7 +430,7 @@
       <!-- Floating Grow Drawer (Plants · Decor · Fauna) -->
       <aside id="grow-drawer" class="paper-card grow-drawer hidden">
         <div class="grow-tabs">
-          <button class="grow-tab active" data-cat="plants">Plants</button>
+          <button class="grow-tab active" data-cat="plants"><span class="fresh-only">Plants</span><span class="reef-only">Living reef</span></button>
           <button class="grow-tab" data-cat="decor">Ornaments</button>
           <button class="grow-tab" data-cat="fauna">Fauna</button>
           <button id="btn-close-grow" class="close-btn" aria-label="Close">×</button>
@@ -420,7 +439,7 @@
         <div id="fauna-filters" role="group" aria-label="Filter fauna" hidden>
           <button class="mini-btn" data-filter="all" aria-pressed="true">All</button>
           <button class="mini-btn" data-filter="available" aria-pressed="false">Available</button>
-          <button class="mini-btn" data-filter="new" aria-pressed="false">New species</button>
+          <button class="mini-btn" data-filter="new" aria-pressed="false"><span class="fresh-only">New species</span><span class="reef-only">Shoals</span></button>
           <button class="mini-btn" data-filter="residents" aria-pressed="false">Residents</button>
         </div>
         <div id="grow-list" class="grow-list"></div>

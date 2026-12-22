@@ -1280,7 +1280,7 @@ button:focus-visible, summary:focus-visible { outline: 3px solid #c87535; outlin
 }
 .shelf-nav button[aria-pressed=true] { background:#2e5948; color:#fff8ec; }
 #shelf-book { font:inherit; font-weight:600; background:none; border:none; color:var(--moss); cursor:pointer; }
-#tank-shelf[data-view=wild] { grid-template-columns:repeat(2,minmax(0,1fr)); }
+#tank-shelf[data-view=wild], #tank-shelf[data-view=sea] { grid-template-columns:repeat(2,minmax(0,1fr)); }
 #tank-shelf button[hidden], #sketch[hidden] { display:none; }
 #tank-shelf[data-view=wild] .miniature { background-size:100% 115%; }
 #collection footer { gap:6px; flex-wrap:wrap; }
@@ -1295,7 +1295,7 @@ button:focus-visible, summary:focus-visible { outline: 3px solid #c87535; outlin
 .book-link small { font-weight:600; }
 .journal-species-grid { flex:none; overflow:auto; max-height:32vh; }
 .journal-entries { flex:none; }
-#grounds { display:grid; grid-template-columns:repeat(8,1fr); gap:5px; }
+#grounds { display:grid; grid-template-columns:repeat(5,1fr); gap:5px; }
 #grounds button { display:grid; place-items:center; border-radius:100%; aspect-ratio:1; font-size:11px;
   cursor:pointer; border:1px solid #45251238; padding:0; font-weight:bold; color:#1b332c; text-shadow:0 1px 3px #fff; }
 #grounds button[disabled] { opacity:.62; border-style:dashed; cursor:default; }
@@ -1447,4 +1447,28 @@ button:focus-visible, summary:focus-visible { outline: 3px solid #c87535; outlin
   #print-room .mini-btn { padding:7px 6px; }
   #print-room select { padding:6px 2px; }
   #print-room footer { max-width:88vw; margin:9px auto 0; }
+}
+
+/* Saltwater field notes and circulation controls */
+body:not(.marine) .reef-only, .marine .fresh-only { display:none !important; }
+.salt-strip, #reef-controls {
+  background:linear-gradient(120deg,#cdf1eb,#dae3f6); padding:10px; border:1px solid #36748d40;
+  border-radius:12px; color:#214559; font-size:11px; line-height:1.4;
+}
+.salt-strip strong { display:flex; justify-content:space-between; margin-bottom:3px; font-size:13px; }
+#reef-controls .section-label { color:#19516d; }
+.reef-lamps,.flow { display:flex; gap:4px; margin:6px auto; }
+#reef-controls .mini-btn { flex:1; padding:7px 6px; }
+#reef-controls [aria-pressed=true] { background:#25517a; color:#fff8e3; }
+#reef-blue[aria-pressed=true] { background:linear-gradient(130deg,#185f87,#513590); }
+#reef-reading { display:block; text-align:center; font-size:11px; }
+#tank-shelf [data-bank=sea] .miniature { background-size:100% 100%; }
+#tank-shelf [data-bank=sea] .habitat-info span { color:#20647e; }
+.shelf-nav button[data-set=sea][aria-pressed=true] { background:#20597a; }
+#grounds { padding:0 3px; row-gap:8px; justify-items:center; }
+#grounds button { width:100%; max-width:32px; }
+@media(max-width:450px){
+  #collection nav button { padding:6px 5px; font-size:10px; }
+  #book-filter button { font-size:9.5px; }
+  #book-filter { flex-wrap:wrap; }
 }

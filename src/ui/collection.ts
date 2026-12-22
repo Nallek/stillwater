@@ -24,7 +24,25 @@ function miniature(h: Habitat) {
     c.fillStyle='#fffcdb20';c.beginPath();c.moveTo(x,0);c.lineTo(x+random()*28,0);
     c.lineTo(x-58,117);c.lineTo(x-83,117);c.fill();
   }
-  for(let layer=0;layer<3;layer++){
+  if(h.sea){
+    // Watercolour negative space between the two reef walls.
+    const coral=(x:number,y:number,length:number,a:number,depth:number)=>{
+      const u=x+length*Math.sin(a), v=y-length*Math.cos(a);
+      c.lineWidth=2.3*depth;c.lineCap='round';
+      c.beginPath();c.moveTo(x,y);c.quadraticCurveTo(x,y-length*.5,u,v);c.stroke();
+      if(depth>1)for(const s of [-1,1])coral(u,v,length*(.59+.2*random()),a+s*(.21+.52*random()),depth-1);
+    };
+    for(let i=0;i<31;i++){
+      const x=random()*315;
+      c.strokeStyle=['#04374e92','#325483ac','#765386ae','#ed795aac','#651d56ac'][Math.floor(i/7)];
+      coral(x,123,6+random()*26*Math.abs(x/158-1),random()*.8-.4,4);
+    }
+    c.fillStyle='#062c4ac0';
+    for(let j=0;j<37;j++){
+      const x=random()*315;
+      c.beginPath();c.ellipse(x,121,17,random()*28,0,0,Math.PI*2);c.fill();
+    }
+  }else for(let layer=0;layer<3;layer++){
     c.fillStyle=['#21484446','#143f4766','#0e343cc4'][layer];
     for(let i=0;i<48;i++){
       const x=random()*315, y=117-(.16+Math.abs(x/158-1))*random()*(103-layer*24);
@@ -60,7 +78,7 @@ function saved(h?: Habitat): Partial<EcosystemState> | undefined {
 export function setupCollection(eco: EcosystemEngine, switchTo: (h?: Habitat)=>void) {
   const panel = document.querySelector<HTMLDialogElement>('#collection')!;
   const shelf = document.getElementById('tank-shelf')!;
-  let selectedSet='wild';
+  let selectedSet='sea';
   const controls=Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-set]'));
   function showSet(id:string) {
     selectedSet=id;
@@ -73,8 +91,10 @@ export function setupCollection(eco: EcosystemEngine, switchTo: (h?: Habitat)=>v
   function open() {
     shelf.replaceChildren();
     let awards = 0;
-    const wild=HABITATS.slice(6);
-    for (const h of [undefined,...wild,...HABITATS.slice(0,6)]) {
+    const wild=HABITATS.slice(6).filter(h=>!h.sea);
+    const sea=HABITATS.filter(h=>h.sea);
+    const bank=(h:Habitat)=>h.sea?'sea':wild.includes(h)?'wild':'classic';
+    for (const h of [undefined,...sea,...wild,...HABITATS.slice(0,6)]) {
       const current = h === activeHabitat;
       const state = current ? eco.state : saved(h);
       const started = !!state?.hasStarted;
@@ -86,7 +106,7 @@ export function setupCollection(eco: EcosystemEngine, switchTo: (h?: Habitat)=>v
       const label=h?.name ?? 'Home aquarium';
       const info = h ? h.liters + 'L · ' + h.type : TANK_TIERS[state?.tankTier ?? 1].name + ' · ' + (started ? 'Day '+Math.floor(state.dayCount ?? 1) : 'Build from scratch');
       if(h){
-        card.dataset.bank=wild.includes(h)?'wild':'classic';
+        card.dataset.bank=bank(h);
         const scene = document.createElement('span');
         scene.className='miniature';
         scene.style.backgroundImage='url('+miniature(h)+')';
@@ -116,7 +136,7 @@ export function setupCollection(eco: EcosystemEngine, switchTo: (h?: Habitat)=>v
       shelf.append(card);
     }
     document.getElementById('habitat-awards')!.textContent='★ ' + awards + ' / ' + HABITATS.length + ' habitat goals';
-    if(activeHabitat && selectedSet!=='all') selectedSet=wild.includes(activeHabitat)?'wild':'classic';
+    if(activeHabitat && selectedSet!=='all') selectedSet=bank(activeHabitat);
     showSet(selectedSet);
     panel.showModal();
     panel.scrollTop=0;

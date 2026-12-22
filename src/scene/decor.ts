@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { DecorItemId, PlaceableItemId, PlantItemId } from '../game/catalog';
 import { PlacedItemRecord } from '../game/ecosystem';
 import { AquascapeRig } from './aquascape';
+import { isColony, isFormation, colonyIds } from '../game/reef';
+import { reefModels } from './reefModels';
 import { gardenModels } from './gardenModels';
 import { isGardenPlant, isGardenStone, gardenPlants } from '../game/garden';
 import { activeHabitat } from '../game/habitats';
@@ -1449,6 +1451,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   group.add(settledGroup);
   let batchDirty = false;
   const garden = gardenModels(waterRig);
+  const reef = reefModels(waterRig);
   const sways: DynamicSway[] = [];
   const floats: DynamicFloat[] = [];
   const popIns: PopInAnim[] = [];
@@ -1936,6 +1939,21 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   ): THREE.Vector3 | null {
     const sy = sandHeightAt(x, z);
 
+    if(isColony(id)){
+      const {model,walls}=reef(id);
+      if(preview){preview.add(model);return null;}
+      model.position.set(x,sy,z);
+      model.rotation.y=rotY;
+      addSettledPiece(model,animatePopIn);
+      recordPlacedBox(id,model,false,.032);
+      const height=_tmpBox.max.y-sy;
+      for(const {a,b,radius} of walls)aquascape.colliders.capsules.push({
+        a:a.applyMatrix4(model.matrixWorld),b:b.applyMatrix4(model.matrixWorld),radius,
+      });
+      aquascape.habitat.plantClusterCount++;
+      addAddedPlantHit(id,x,sy+height*.6,z,Math.min(height*.38,.24));
+      return model.position.clone();
+    }
     if (isGardenPlant(id)) {
       const plant = garden.herb(id);
       if (preview) {
@@ -2575,8 +2593,8 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     preview?: THREE.Group
   ): THREE.Vector3 | null {
     const sy = sandHeightAt(x, z);
-    if (isGardenStone(id)) {
-      const {model,walls,perches} = garden.carve(id);
+    if (isGardenStone(id) || isFormation(id)) {
+      const {model,walls,perches} = isFormation(id) ? reef(id) : garden.carve(id);
       if (preview) {
         preview.add(model);
         return null;
@@ -3073,7 +3091,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   }
 
   const PLANT_IDS = new Set<string>([
-    ...gardenPlants,
+    ...gardenPlants, ...colonyIds,
     'mossCushion',
     'vallisneria',
     'javaFern',

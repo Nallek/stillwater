@@ -127,7 +127,7 @@ export function setTankDimensionsForTier(tier: TankTier): TankTierSpec {
     const tall = activeHabitat.id === 'lantern' || activeHabitat.id === 'lotus';
     view.target.y += delta + (tall ? .13 : 0);
     view.position.y += delta;
-    const clearance = {lantern:1.2, lotus:1.4, tea:.55, moon:.45, court:.85, orchard:.35}[activeHabitat.id] ?? 0;
+    const clearance = {lantern:1.2, lotus:1.4, tea:.55, moon:.45, court:.85, orchard:.35, lagoon:1.08, atoll:1.25, shelf:1.3, dusk:1.24}[activeHabitat.id] ?? 0;
     view.position.z += Math.max(0,delta*2.9) + clearance;
     CAMERA_PRESETS.top.position.y += Math.max(0,delta*2);
     CAMERA_PRESETS.room.position.z += Math.max(0,delta*2);
@@ -160,6 +160,14 @@ export function sandHeightAt(x: number, z: number): number {
   const relief = bank * (.025 + .013 * Math.sin(x * 7.5 - z * 4.1))
     + .005 * Math.cos(z * 17.8 + Math.sin(x * 6.6) * 1.4 + x * 2.3);
   const h = activeHabitat;
+  // Keep the front channel smooth enough for low clams and shells.
+  // A scalloped bank behind it breaks the skyline of the reef.
+  if (h?.sea) {
+    const crest = THREE.MathUtils.smoothstep(-nz + .098 * Math.sin(2.6*x), .04, .84);
+    const knoll = .5 + .5 * Math.cos(2.28*x + z + h.width);
+    const lift = CURRENT_TANK_TIER === 3 ? .38 : .235;
+    return .202 + backSlope + sideMound + .58*ripples + relief + crest * (.057 + lift * knoll);
+  }
   const bankLift = h?.id === 'rapids' ? .115 * Math.abs(nz) + .045 * Math.sin(3*x+z) :
     h?.id === 'moon' ? .24 * nx * nx : h?.id === 'tea' ? .09 * (1 - nx) : 0;
   return 0.202 + backSlope + sideMound + ripples + relief + bankLift;

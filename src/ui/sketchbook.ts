@@ -1,3 +1,4 @@
+import { isMarine, isColony } from '../game/reef';
 import { CatalogItem, CatalogItemId, FaunaItemId, getCatalogItem } from '../game/catalog';
 import { FIELD_GUIDE, isGuideFish } from '../game/fieldGuide';
 import { Habitat, HABITATS, activeHabitat } from '../game/habitats';
@@ -74,7 +75,7 @@ export function setupBook(eco:EcosystemEngine, actions:{
     page.querySelector('p')!.textContent=fish?.note??plant?.botanicalNote??effectText;
     page.querySelector('small')!.textContent=ob?[ob.name,ob.tank,'Day '+ob.day].filter(Boolean).join(' · '):
       here?'View this resident and select Sketch on its field card to earn ✦ 20.':
-      start?'Found in the original planting of '+start.name+'.':'Find it in Grow → '+(category==='plants'?'Plants':'Fauna')+'. '+(selected.unlockHint??'');
+      start?'Found in the original layout of '+start.name+'.':'Find it in Grow → '+(isColony(id)?'Living reef':category==='plants'?'Plants':'Fauna')+'. '+(selected.unlockHint??'');
     const row=page.querySelector('.book-actions')!;
     if(here || start){
       const button=document.createElement('button');
@@ -96,13 +97,13 @@ export function setupBook(eco:EcosystemEngine, actions:{
   }
   function draw(){
     const list=subjects.filter(s=>filter==='here'?eco.state.hasStarted&&eco.state.counts[s.id]>0:
-      filter==='flora'?s.category==='plants':filter==='done'?entries[s.id]:filter==='missing'?!entries[s.id]:true);
+      filter==='reef'?isMarine(s.id):filter==='flora'?s.category==='plants'&&!isMarine(s.id):filter==='done'?entries[s.id]:filter==='missing'?!entries[s.id]:true);
     for(const b of filters)b.setAttribute('aria-pressed',String(b.dataset.list===filter));
     if(!list.includes(selected) && list.length) selected=list[0];
     grid.replaceChildren();
     if(!list.length){
       page.replaceChildren();
-      grid.textContent=filter==='done'?'Select a fish or plant in your aquarium and tap Sketch on its field card.':
+      grid.textContent=filter==='done'?'Select a resident in your aquarium and tap Sketch on its field card.':
         filter==='here'?'Start a tank or visit a planted aquarium first.':'You have sketched every species!';
       return;
     }

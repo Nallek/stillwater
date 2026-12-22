@@ -165,6 +165,7 @@ function checkGoalRoom(h) {
     for(let x=-c.INNER_HALF_W; need && x<c.INNER_HALF_W; x+=.04) {
       const y = surfaceOnly ? c.WATER_Y+.008 : c.sandHeightAt(x,z)
       const b = box.clone().translate(new T.Vector3(x,y,z))
+      if(h.sea && b.max.y > c.WATER_Y-.015) continue
       if(b.min.x < -c.INNER_HALF_W+pad || b.max.x > c.INNER_HALF_W-pad ||
          b.min.z < -c.INNER_HALF_D+pad || b.max.z > c.INNER_HALF_D-pad) continue
       b.expandByVector(new T.Vector3(.03,0,.03))
@@ -179,6 +180,9 @@ function checkGoalRoom(h) {
   assert.equal(need,0,h.name + ' needs more planting room for ' + id)
 }
 
+const { isMarine, colonyIds } = require('./src/game/reef.ts')
+const allItems = require('./src/game/catalog.ts').CATALOG
+const reefSeen = new Set()
 const featured = new Set()
 for(const h of HABITATS) {
   chooseHabitat(h.id)
@@ -207,9 +211,18 @@ for(const h of HABITATS) {
   const sim = createEcosystemEngine()
   sim.setMoodLight(h.mood)
   sim.loadSaveData({hasStarted:true,tankTier:h.tier,oxygen:88,algae:23,nutrients:30,clarity:92,bioMaturity:75,vitality:85,harmony:82,plantHealth:96})
-  for(const p of h.planting) sim.recordPlacedItem({...p})
+  for(const p of h.planting) {
+    assert.equal(isMarine(p.id),!!h.sea,h.name+' mixed water types')
+    if(h.sea)reefSeen.add(p.id)
+    sim.recordPlacedItem({...p})
+  }
+  for(const item of allItems)if(isMarine(item.id)!==!!h.sea){
+    assert.equal(sim.isUnlocked(item),false,item.name+' wrong habitat')
+    assert.equal(sim.canAfford(item),false)
+  }
   const ids = []
   for(const [id,n] of Object.entries(h.residents)) {
+    assert.equal(isMarine(id),!!h.sea)
     assert.ok(FAUNA_IDS.includes(id))
     assert.ok(n <= getEffectiveMaxCount(getCatalogItem(id),h.tier))
     for(let i=0;i<n;i++) ids.push(animals.addCreature(id).id)
@@ -236,6 +249,15 @@ for(const h of HABITATS) {
   for(let i=0;i<2000;i++) sim.update(.1)
   assert.equal(sim.state.imbalance,null,h.name+' '+sim.state.imbalance?.kind)
   assert.ok(sim.state.harmony>=80,h.name+' harmony')
+  if(h.sea){
+    assert.ok(sim.state.salinity>35 && sim.state.salinity<36.5)
+    assert.ok(sim.state.oxygen>=70)
+    sim.state.current=.85
+    sim.state.actinic=!sim.state.actinic
+    sim.state.salinity=36.8
+    sim.update(.1)
+    assert.equal(sim.state.imbalance?.kind,'salinity')
+  }
   sim.state.habitatComplete = true
   sim.state.ground = 'Jade river'
   const before = sand.sandMesh.geometry
@@ -250,8 +272,18 @@ for(const h of HABITATS) {
   assert.deepEqual(reopened.state.counts,sim.state.counts)
   assert.equal(reopened.state.habitatComplete,true)
   assert.equal(reopened.state.ground,'Jade river')
+  if(h.sea) {
+    assert.equal(reopened.state.current,.85)
+    assert.equal(reopened.state.actinic,sim.state.actinic)
+    assert.equal(reopened.state.salinity,sim.state.salinity)
+    reopened.onActiveWaterChange()
+    reopened.update(.1)
+    assert.equal(reopened.state.imbalance,null)
+    assert.ok(reopened.state.salinity<35.01)
+  }
   console.log(h.name, ids.length,'residents',h.planting.length,'placements', Math.round(sim.state.harmony)+'% harmony')
 }
+for(const id of colonyIds)assert.ok(reefSeen.has(id),id+' missing from reefs')
 for(const id of Object.keys(FIELD_GUIDE)) assert.ok(featured.has(id),id+' missing from habitats')
 chooseHabitat(null)
 animals.clearPreview()
@@ -268,6 +300,8 @@ const storage={getItem:key=>bookStore.get(key)??null,setItem:(key,v)=>bookStore.
 const sim=createEcosystemEngine()
 assert.equal(new Set(CATALOG.map(i=>i.id)).size,CATALOG.length)
 assert.equal(grounds.at(-1).needed,subjects.length)
+assert.equal(grounds.find(g=>g.name==='Sunstone').needed,42)
+assert.equal(subjects.filter(s=>isMarine(s.id)).length,22)
 assert.equal(recordSketch(storage,sim.state,'ram','Test'),undefined)
 sim.loadSaveData({hasStarted:true,dayCount:4.2})
 assert.equal(recordSketch(storage,sim.state,'ram','Test'),undefined)

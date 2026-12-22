@@ -1,3 +1,4 @@
+import { isReefFish } from './reef';
 import type { CatalogItem, PlaceableItemId } from './catalog';
 
 type Zone = 'Surface' | 'Upper' | 'Midwater' | 'Lower' | 'Sand';
@@ -85,6 +86,42 @@ export const FIELD_GUIDE = {
   shark: fish('Red-tailed Black Shark', 'Epalzeorhynchos bicolor', '#953635', 'Sand', 'basalt',
     1, 3, 76, 99, 3.25, 1.67, .84, 'Cinder Coal Onyx',
     'Skimming the dark rock ledges', 'A high black sail and a forked scarlet tail belong to this territorial relative of the carps. Give it a stretch of riverbed to patrol alone.'),
+  clown: fish('Ocellaris Clownfish','Amphiprion ocellaris','#fb6020','Lower','magnifica',
+    2,2,50,36,1.3,1.31,.69,'Saffron Pomelo Tangelo Chili Clementine Pip',
+    'Bobbing along the reef edge','Three white bars cross an orange flank. Introduce a Magnificent Anemone and watch the pair circle their host.'),
+  chromis: fish('Blue-green Chromis','Chromis viridis','#46dbbd','Upper','staghorn',
+    5,2,48,20,.85,.98,1.1,'Foam Tide Spritz Mint Opal Puddle Ray',
+    'Sweeping above the reef','As the shoal changes direction, the silver belly and blue-green back catch the light in turn.'),
+  gramma: fish('Royal Gramma','Gramma loreto','#904fea','Lower','arch',
+    1,2,62,52,1.26,1.22,.59,'Regal Grape Violet Iris',
+    'Peeking out along a shaded ledge','A dark slash crosses the eye and a scatter of purple dots marks the transition from violet to golden yellow.'),
+  dart: fish('Fire Goby','Nemateleotris magnifica','#fa6449','Midwater','rock',
+    2,2,56,33,1.04,1.13,.75,'Spark Flicker Cinder Flint Coral',
+    'Hovering with the signal fin raised','A white pennant rises high on the back, and the porcelain body deepens to red at the tail.'),
+  cardinal: fish('Banggai Cardinalfish','Pterapogon kauderni','#605b72','Midwater','staghorn',
+    2,2,65,44,1.4,1.24,.48,'Dusk Star Poppy Pepper Rook',
+    'Hanging almost still above the branches','Three charcoal bands and white pinpoints cover a silver flank. The deeply forked tail trails two long streamers.'),
+  mandarin: fish('Mandarin Dragonet','Synchiropus splendidus','#13a8cb','Sand','rock',
+    1,2,76,82,1.6,1.23,.46,'Marble Maze Lagoon Indigo',
+    'Studying the sand for tiny prey','Bright blue channels divide pools of copper and olive. Follow the broad head and high eyes near the sand.'),
+  regal: fish('Regal Blue Tang','Paracanthurus hepatus','#275cf5','Midwater','arch',
+    1,3,72,96,3.6,1.9,.9,'Reef Cobalt Delft Azure',
+    'Sailing the length of the reef','A midnight palette shape wraps around a blue island on the flank. Dark margins frame the yellow tail.'),
+  lemon: fish('Yellow Tang','Zebrasoma flavescens','#f8c924','Lower','rock',
+    1,3,69,88,3.15,1.72,.79,'Zest Lemon Citron Sun',
+    'Browsing the face of the rocks','Follow the pointed mouth along the reef. A pale horizontal spine marks the narrow base of the tail.'),
+  copper: fish('Copperband Butterflyfish','Chelmon rostratus','#ed9432','Midwater','fan',
+    1,3,78,105,3.4,1.84,.56,'Brass Penny Honey Gilt',
+    'Probing crevices with a long snout','One copper band crosses the true eye. A second, false eye sits high near the tail.'),
+  flame: fish('Flame Angelfish','Centropyge loricula','#fb4314','Lower','plate',
+    1,2,70,70,2.1,1.43,.83,'Fuego Apricot Maple Lava',
+    'Slipping between the shelves','Uneven black bars cross a blazing red body. The rear edges of the fins carry short electric-blue streaks.'),
+  wrasse: fish('Six-line Wrasse','Pseudocheilinus hexataenia','#b94d92','Midwater','buttons',
+    1,2,67,53,1.2,1.12,1.14,'Dash Skipper Silk Ribbon',
+    'Threading small gaps in the reef','Six fine orange stripes run along a violet body. Look for a tiny ink spot against the green tail base.'),
+  anthias: fish('Lyretail Anthias','Pseudanthias squamipinnis','#fa8741','Upper','fan',
+    5,3,62,42,1.35,1.21,1.06,'Melon Sorbet Peach Coral Poppy Fizz Goldie',
+    'Turning into the open current','A violet flash extends from the eye towards the pectoral fin. Watch the two curved points of the tail.'),
 };
 
 export const GARDEN_FISH = ['guppy','swordtail','zebra','cloud','tiger','ram','peacock','krib','hatchet','shark'] as const;
@@ -99,7 +136,7 @@ export function guideEntries(plants: CatalogItem[]): CatalogItem[] {
     const f = FIELD_GUIDE[id];
     const favorite = plants.find(p => p.id === f.favorite)!.name;
     const social = f.company === 1 ? 'Solitary' : 'Group of ' + f.company + '+';
-    const tier = ['', '', 'Studio or larger · ', 'Gallery · '][f.tier];
+    const tier = isReefFish(id) ? (f.tier===3?'Large reef · ':'Saltwater · ') : ['', '', 'Studio or larger · ', 'Gallery · '][f.tier];
     return {
       id, category: 'fauna', name: f.name, accentColor: f.accent, cost: f.cost,
       tagline: f.latin + ' · ' + f.zone, effectText: social + ' · ' + f.zone + ' · ' + favorite,

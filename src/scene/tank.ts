@@ -7,7 +7,7 @@ import { disposeSubtreeGeometries, mergeGroupByMaterial } from './mergeUtils';
 export interface TankGlassRig {
   group: THREE.Group;
   edgeLines: THREE.LineSegments;
-  setLighting: (highlight: string, lamp: number) => void;
+  setLighting: (highlight: string, lamp: number, actinic?:boolean) => void;
   setTier: (tier: TankTier) => void;
   setBiofilmHaze: (level: number) => void;
   triggerPolishShimmer: () => void;
@@ -84,6 +84,7 @@ export function createTankGlass(): TankGlassRig {
   const tankSize = { value: new THREE.Vector3() };
   const clock = { value: 0 };
   let lampLevel = 0;
+  let reefBlue=false;
   const growLights: THREE.PointLight[] = [];
 
   // Crystal-clear low-iron glass pane shader with live biofilm haze & Polish shimmer wave
@@ -630,7 +631,41 @@ export function createTankGlass(): TankGlassRig {
         }
       }
       lily(frame,0,.035,front+.003,.076);
-      if (h.id === 'court' || h.id === 'forge') {
+      if (h.sea) {
+        // Rimless reef lights. A pair of folded brass brackets supports
+        // modular vented housings entirely above the water.
+        const span=TANK_W*.88,y=TANK_H+.27;
+        const count=h.id==='lagoon'?2:h.id==='shelf'?4:3;
+        for(const sign of [-1,1]){
+          const x=sign*span*.42, rear=-TANK_D*.5-.06;
+          piece(frame,walnutDeepMat,x,TANK_H-.11,rear,.174,.36,.1);
+          piece(frame,brassMat,x,TANK_H+.13,rear,.051,.43,.048);
+          piece(frame,brassMat,x,y+.042,rear*.5,.05,.04,-rear+.09);
+          piece(frame,brassMat,x,y-.022,0,.052,.147,.05);
+        }
+        piece(frame,walnutDeepMat,0,y,0,span,.084,.19);
+        for(let j=0;j<count;j++){
+          const x=span*((j+.5)/count-.5), size=span/count*.87;
+          for(const [dy,w,d,thickness,mat] of [
+            [-.028,size,.62,.067,walnutMat],[-.065,size+.018,.64,.017,brassMat],
+            [-.093,size-.027,.61,.04,walnutDeepMat],[-.12,size-.095,.536,.017,ledStripMat]
+          ] as const)piece(frame,mat,x,y+dy,0,w,thickness,d);
+          for(let k=0;k<16;k++)piece(frame,walnutDeepMat,x+(k-7.5)*size/18,y+.026,0,.02,.044,.5);
+          for(let k=0;k<4;k++)piece(frame,k?brassMat:ledStripMat,x+size*.26+k*.07,y-.025,.312,.043,.02,.016);
+          if(count!==4||j!==1){
+            const gl=new THREE.PointLight(h.light,1,7.2,1.46);
+            gl.position.set(count===4?(j===2?0:x):x,y-.16,0);
+            growLights.push(gl);vesselGroup.add(gl);
+          }
+        }
+        for(const sign of [-1,1]){
+          for(let k=0;k<4;k++){
+            const curve=new THREE.CatmullRomCurve3(Array.from({length:23},(_,i)=>
+              new THREE.Vector3(sign*(.11+(TANK_W*.5-.35)*i/22),.066+.018*Math.sin(i*1.3+k*.6),front+.006)));
+            frame.add(new THREE.Mesh(new THREE.TubeGeometry(curve,44,.0027,4),brassMat));
+          }
+        }
+      } else if (h.id === 'court' || h.id === 'forge') {
         const wide = h.id === 'forge';
         // A shallow stepped lintel with upswept eaves and two inlaid rails.
         for(const [height,thick,extra,mat] of [
@@ -963,6 +998,13 @@ export function createTankGlass(): TankGlassRig {
       light.intensity = (gallery ? 2.65 : 1.65) * (1 + .83 * lampLevel);
       light.color.set(activeHabitat?.light ?? '#fff4d8').lerp(new THREE.Color('#c8faff'), lampLevel * (activeHabitat ? .22 : 1));
     }
+    if(activeHabitat?.sea){
+      for(const light of growLights){
+        light.intensity=reefBlue?3.7:3.3;
+        light.color.set(reefBlue?'#526fff':activeHabitat.light);
+      }
+      ledStripMat.emissive.set(reefBlue?'#6260ff':activeHabitat.light);
+    }
     ledStripMat.emissiveIntensity = 1.45 + lampLevel * 1.1;
   }
 
@@ -973,7 +1015,8 @@ export function createTankGlass(): TankGlassRig {
   return {
     group,
     edgeLines,
-    setLighting(highlight, lamp) {
+    setLighting(highlight, lamp, actinic=false) {
+      reefBlue=actinic;
       keyColor.value.set(highlight);
       lampLevel = lamp;
       updateLights();

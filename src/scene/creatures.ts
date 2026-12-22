@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { bodies, bodyQuads } from './fishSculpts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FaunaItemId, emptyFaunaCounts, faunaLoad, grazerDemand, getCatalogItem, getEffectiveMaxCount } from '../game/catalog';
+import { isReefFish, type ReefFish } from '../game/reef';
 import { FIELD_GUIDE, GUIDE_IDS, GuideId, isGuideFish } from '../game/fieldGuide';
 import { blades, forms, freshwaterMap, sculptFish, tailShape } from './freshwater';
 import { EcosystemState, SECONDS_PER_TANK_DAY } from '../game/ecosystem';
@@ -132,6 +133,10 @@ const SPECIES_PROFILES: Record<SpeciesId, SpeciesProfile> = {
     speciesNote:
       'Tireless crimson gardeners that comb driftwood moss and almond leaves for biofilm, keeping every leaf sparkling.',
   },
+  cleaner: {
+    speciesName:'Scarlet Cleaner Shrimp',latinName:'Lysmata amboinensis',role:'Reef cleaner',
+    speciesNote:'Snow-white antennae sweep over the reef. A pale line runs along the centre of the red saddle to the fan of the tail.',
+  },
   blueShrimp: {
     speciesName: 'Blue Velvet Shrimp',
     latinName: 'Neocaridina davidi var. blue',
@@ -191,6 +196,11 @@ const NAME_POOLS: Record<Exclude<SpeciesId, GuideId>, Array<{ name: string; pers
     { name: 'Cinnamon', personality: 'Shy Nibbler', favoriteThing: 'Quiet mossy nooks' },
     { name: 'Ember', personality: 'Antenna Waver', favoriteThing: 'Fallen food crumbs' },
     { name: 'Poppy', personality: 'Sun-Bather', favoriteThing: 'Warm mossy arches' },
+  ],
+  cleaner: [
+    {name:'Linen',personality:'Careful Attendant',favoriteThing:'Coralline Rock'},
+    {name:'Buttons',personality:'Busy Explorer',favoriteThing:'Tidal Arch'},
+    {name:'Scampi',personality:'Tireless Cleaner',favoriteThing:'Coralline Rock'},
   ],
   blueShrimp: [
     { name: 'Cobalt', personality: 'Jewel Gardener', favoriteThing: 'Crystal clarity & velvet moss' },
@@ -257,7 +267,7 @@ function getGrowthScale(ageDays: number, baseScale: number): number {
 }
 
 function randomLifespanDays(species: SpeciesId): number {
-  if (species === 'shrimp' || species === 'blueShrimp') return 32 + Math.random() * 12;
+  if (species === 'shrimp' || species === 'blueShrimp' || species === 'cleaner') return 32 + Math.random() * 12;
   if (species === 'snail') return 36 + Math.random() * 14;
   return 56 + Math.random() * 18;
 }
@@ -562,7 +572,7 @@ function resolveElongatedCollision(
 // ---------------------------------------------------------------------------
 type FishSpeciesId = 'rasbora' | 'danio' | 'corydoras' | 'gourami';
 
-const _shrimpTexCache: Partial<Record<'shrimp' | 'blueShrimp', THREE.CanvasTexture>> = {};
+const _shrimpTexCache: Partial<Record<'shrimp' | 'blueShrimp' | 'cleaner', THREE.CanvasTexture>> = {};
 let _snailShellTexCache: THREE.CanvasTexture | null = null;
 let _foodTexCache: THREE.CanvasTexture | null = null;
 
@@ -747,7 +757,7 @@ function getFishFinTexture(species: FishSpeciesId): THREE.CanvasTexture {
   return finalizeTexture(canvas);
 }
 
-function getShrimpShellTexture(species: 'shrimp' | 'blueShrimp'): THREE.CanvasTexture {
+function getShrimpShellTexture(species: 'shrimp' | 'blueShrimp' | 'cleaner'): THREE.CanvasTexture {
   const cached = _shrimpTexCache[species];
   if (cached) return cached;
 
@@ -822,6 +832,16 @@ function getShrimpShellTexture(species: 'shrimp' | 'blueShrimp'): THREE.CanvasTe
     ctx.beginPath();
     ctx.ellipse(x,y,.12+i%6*.12,.22+i%8*.38,i*.03,0,Math.PI*2);
     ctx.fill();
+  }
+  if(species==='cleaner'){
+    ctx.fillStyle='#f99c32';ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='#df2014';ctx.fillRect(0,0,W,44);
+    ctx.fillStyle='#fffce1';ctx.fillRect(0,0,W,9);
+    for(let j=0;j<6;j++){
+      ctx.fillStyle='#fcefab9c';ctx.fillRect(56+j*12,0,2,128);
+      ctx.fillStyle='white';ctx.beginPath();ctx.arc(58+j*12,47,2.5,0,Math.PI*2);ctx.fill();
+    }
+    ctx.fillRect(116,0,5,85);
   }
   const tex = finalizeTexture(canvas, true);
   _shrimpTexCache[species] = tex;
@@ -981,6 +1001,10 @@ function buildFishBodyGeometry(species: FishSpeciesId) {
 
 // Individual eye sockets follow the curved skull, with one continuous
 // cornea over the pupil and flecked iris. All details share one draw call.
+const marineRadius:Record<ReefFish,number>={
+  clown:.093,chromis:.08,gramma:.074,dart:.151,cardinal:.125,mandarin:.09,
+  regal:.098,lemon:.125,copper:.118,flame:.1,wrasse:.068,anthias:.098,
+};
 type SwimmerId = FishSpeciesId | GuideId;
 function buildEyes(species:SwimmerId, body:THREE.Mesh) {
   const { eye:[along,up,orbit],nose }=isGuideFish(species) ? forms[species] : bodies[species];
@@ -1607,10 +1631,10 @@ function getFishSpeciesAssets(species: SwimmerId): FishSpeciesAssets {
       color: tint,
       roughness: 0.38,
       metalness: isDanio || isGourami ? 0.08 : 0.04,
-      transparent: true,
-      opacity: 0.92,
+      transparent: !isReefFish(species),
+      opacity: isReefFish(species) ? 1 : .92,
       alphaTest: 0.03,
-      depthWrite: false,
+      depthWrite: isReefFish(species),
       side: THREE.DoubleSide,
     });
   });
@@ -1785,6 +1809,9 @@ function buildFishMesh(species: SwimmerId, hueShift: number, sizeScale: number, 
   const assets = getFishSpeciesAssets(species);
   const variantIdx = hueShift < -0.005 ? 0 : hueShift > 0.005 ? 2 : 1;
   const finMat = assets.finMats[variantIdx];
+  // Put opaque, patterned reef fins into the depth pass too. Otherwise
+  // the garden defocus filter behind the tank smears away their edges.
+  const skipFinOutline = !isReefFish(species);
 
   const bodyMesh = new THREE.Mesh(assets.bodyGeo, assets.bodyMats[variantIdx]);
   bodyMesh.castShadow = true;
@@ -1797,18 +1824,18 @@ function buildFishMesh(species: SwimmerId, hueShift: number, sizeScale: number, 
 
   // Merged static fins (dorsal + anal + pelvics = 1 draw call!)
   const staticFins = new THREE.Mesh(assets.staticFinsGeo, finMat);
-  staticFins.userData.skipOutline = true;
+  staticFins.userData.skipOutline = skipFinOutline;
   bodyPivot.add(staticFins);
 
   // Animated pectoral fins
   const leftFin = new THREE.Mesh(assets.leftFinGeo, finMat);
   leftFin.position.set(-assets.finX,assets.finY,assets.finZ);
-  leftFin.userData.skipOutline = true;
+  leftFin.userData.skipOutline = skipFinOutline;
   bodyPivot.add(leftFin);
 
   const rightFin = new THREE.Mesh(assets.rightFinGeo, finMat);
   rightFin.position.set(assets.finX,assets.finY,assets.finZ);
-  rightFin.userData.skipOutline = true;
+  rightFin.userData.skipOutline = skipFinOutline;
   bodyPivot.add(rightFin);
 
   const feelers: THREE.Object3D[] = [];
@@ -1828,7 +1855,7 @@ function buildFishMesh(species: SwimmerId, hueShift: number, sizeScale: number, 
   bodyPivot.add(tailPivot);
 
   const tailMesh = new THREE.Mesh(assets.tailGeo, assets.tailMat ?? finMat);
-  tailMesh.userData.skipOutline = true;
+  tailMesh.userData.skipOutline = skipFinOutline;
   tailPivot.add(tailMesh);
 
   root.scale.setScalar(sizeScale);
@@ -1849,9 +1876,9 @@ interface ShrimpSpeciesAssets {
   antMat: THREE.MeshBasicMaterial;
 }
 
-const shrimpAssetsCache: Partial<Record<'shrimp' | 'blueShrimp', ShrimpSpeciesAssets>> = {};
+const shrimpAssetsCache: Partial<Record<'shrimp' | 'blueShrimp' | 'cleaner', ShrimpSpeciesAssets>> = {};
 
-function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp'): ShrimpSpeciesAssets {
+function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp' | 'cleaner'): ShrimpSpeciesAssets {
   const existing = shrimpAssetsCache[species];
   if (existing) return existing;
 
@@ -1869,7 +1896,7 @@ function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp'): ShrimpSpecies
   });
 
   const translucentMat = new THREE.MeshStandardMaterial({
-    color: isBlue ? '#6fb5f7' : '#f46e50',
+    color: species==='cleaner'?'#ffe89a':isBlue ? '#6fb5f7' : '#f46e50',
     emissive: new THREE.Color(isBlue ? '#14386e' : '#5e140a'),
     emissiveIntensity: 0.22,
     roughness: 0.26,
@@ -1942,7 +1969,7 @@ function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp'): ShrimpSpecies
   shGlintPair.dispose();
 
   const antMat = new THREE.MeshBasicMaterial({
-    color: isBlue ? '#659ecb' : '#cf6f49',
+    color: species==='cleaner'?'#fffdf4':isBlue ? '#659ecb' : '#cf6f49',
     transparent: true,
     opacity: 0.84,
   });
@@ -1965,6 +1992,11 @@ function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp'): ShrimpSpecies
         Array.from({ length: n + 1 }, (_, i) => r*(1 - 0.78*i/n)), 5);
     const g1 = thread(primaryCurve, 18, 0.00094);
     const g2 = thread(shortCurve, 10, 0.0008);
+    if(species==='cleaner'){
+      g1.scale(1.72,2.4,1.5);
+      g2.scale(2.6,1.25,1.52);
+      g2.rotateX(-.65);
+    }
     const merged = mergeGeometries([g1, g2], false) ?? g1;
     g1.dispose();
     g2.dispose();
@@ -2045,7 +2077,7 @@ function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp'): ShrimpSpecies
   return assets;
 }
 
-function buildShrimpMesh(species: 'shrimp' | 'blueShrimp', scale: number, creatureId: string) {
+function buildShrimpMesh(species: 'shrimp' | 'blueShrimp' | 'cleaner', scale: number, creatureId: string) {
   const root = new THREE.Group();
   const hitMesh = makeHitSphere(0.17, creatureId);
   hitMesh.position.y = 0.04;
@@ -2247,7 +2279,7 @@ export function createCreatures(
     const satiety = opts?.satiety ?? 74;
     const breedReadiness = opts?.breedReadiness ?? 0;
 
-    if (species !== 'shrimp' && species !== 'blueShrimp' && species !== 'snail') {
+    if (species !== 'shrimp' && species !== 'blueShrimp' && species !== 'cleaner' && species !== 'snail') {
       const guide = isGuideFish(species) ? FIELD_GUIDE[species] : undefined;
       const idx = fishes.length;
       const hueShift = ((idx % 5) - 2) * 0.012;
@@ -2305,7 +2337,7 @@ export function createCreatures(
       return { id: identity.id, name };
     }
 
-    if (species === 'shrimp' || species === 'blueShrimp') {
+    if (species === 'shrimp' || species === 'blueShrimp' || species === 'cleaner') {
       const idx = shrimps.length;
       const perches = aquascape.shrimpPerches;
       let perchIdx = 0;
@@ -2325,7 +2357,7 @@ export function createCreatures(
         p = opts?.spawnNear ? opts.spawnNear.clone() : fallbackSandPerch(idx);
       }
 
-      const baseScale = 0.94 + (idx % 2) * 0.12;
+      const baseScale = (species==='cleaner'?1.24:.94) + (idx % 2) * 0.12;
       const built = buildShrimpMesh(species, getGrowthScale(ageDays, baseScale), identity.id);
       pickables.push(built.hitMesh);
       built.root.position.copy(p);
@@ -2345,7 +2377,7 @@ export function createCreatures(
         health,
         happiness,
         satiety,
-        activity: ageDays < 4 ? 'Tiny shrimplet grazing biofilm!' : 'Grazing velvet moss & biofilm',
+        activity: species==='cleaner'?'Inspecting a ledge':ageDays < 4 ? 'Tiny shrimplet grazing biofilm!' : 'Grazing velvet moss & biofilm',
         ...built,
         pos: p,
         radius: 0.085,
@@ -2659,6 +2691,7 @@ export function createCreatures(
 
   function evaluateShrimpTargetHappiness(sh: ShrimpAgent, eco: EcosystemState): number {
     let score = 58;
+    if(sh.speciesId==='cleaner')return Math.min(100,score+(eco.counts.rock+eco.counts.arch>0?23:6)+eco.clarity*.19);
     score += eco.counts.mossCushion + eco.counts.driftwood > 0 ? 14 : 4;
     score += eco.counts.almondLeaf > 0 ? 12 : 3;
     score += eco.clarity >= 78 ? 10 : 4;
@@ -2697,7 +2730,7 @@ export function createCreatures(
         { label: getCatalogItem(guide.favorite)!.name, status: eco.counts[guide.favorite] ? 'thriving' : 'wants',
           detail: eco.counts[guide.favorite] ? 'Favourite habitat present' : 'Add a favourite place to explore' },
         { label: 'Oxygen · ' + Math.round(eco.oxygen) + '%', status: eco.oxygen >= 70 ? 'thriving' : 'wants',
-          detail: 'Keep oxygen above 70% with plants or ripples' },
+          detail: activeHabitat?.sea?'Keep oxygen above 70% with reef flow or ripples':'Keep oxygen above 70% with plants or ripples' },
       ] : fish.speciesId === 'rasbora'
           ? [
               {
@@ -2824,7 +2857,11 @@ export function createCreatures(
     const sh = shrimps.find((x) => x.id === id);
     if (sh) {
       const prof = SPECIES_PROFILES[sh.speciesId];
-      const prefs: PreferenceCheck[] = [
+      const prefs: PreferenceCheck[] = sh.speciesId==='cleaner'?[
+        {label:'Cleaning station',status:eco.counts.rock+eco.counts.arch?'thriving':'wants',detail:'Add Coralline Rock or a Tidal Arch for a place to perch.'},
+        {label:'Reef clarity',status:eco.clarity>75?'thriving':'wants',detail:'Polish the glass to clear the view.'},
+        {label:'Salt balance',status:eco.salinity<=36.5?'thriving':'wants',detail:eco.salinity.toFixed(1)+' ppt · Refresh restores the reef.'},
+      ]:[
         {
           label: 'Java Moss & Driftwood',
           status: eco.counts.mossCushion + eco.counts.driftwood > 0 ? 'thriving' : 'wants',
@@ -3124,7 +3161,7 @@ export function createCreatures(
           const school = shoals.get(fish.speciesId)!;
           const lane = INNER_HALF_W * (isCory ? .69 : .59);
           const sweep = time * (.42 / Math.sqrt(INNER_HALF_W)) * (guide?.speed ?? .89)
-            * (.69 + .31 * (activeHabitat?.flow ?? 1));
+            * (.69 + .31 * eco.current);
           const orbitGoal = tmpVec.set(
             Math.sin(sweep + (guide ? guide.scale * 17 : 0) + fish.phase * .13) * lane,
             isCory
@@ -3132,7 +3169,17 @@ export function createCreatures(
               : fish.preferredY + Math.sin(time * (isGourami ? 0.24 : 0.36) + fish.phase) * (isGourami ? 0.14 : 0.2),
             Math.cos(time * (isGourami ? 0.16 : 0.24) + fish.phase * 0.45) * (isCory ? 0.66 : 0.58)
           );
-          steer.addScaledVector(orbitGoal.sub(fish.pos), 0.34);
+          // Re-evaluate after every move or removal, including a host that's
+          // just been picked up. Feed chases above still take priority.
+          const host=fish.speciesId==='clown' ? aquascape.placedBoxes.find(p=>p.id==='magnifica') : null;
+          if(host){
+            const b=host.bounds;
+            const t=time*.74+i*2.4+.14*Math.sin(fish.phase);
+            const sweepOut=.43+.58*Math.max(0,Math.sin(time*.27))**4;
+            orbitGoal.set((b.min.x+b.max.x)*.5+Math.cos(t)*sweepOut,
+              b.max.y+.19+.15*Math.cos(t*2.4),(b.min.z+b.max.z)*.5+Math.sin(t)*sweepOut);
+          }
+          steer.addScaledVector(orbitGoal.sub(fish.pos),host ? .98 : .34);
 
           if (!isGourami) {
             tmpVec.subVectors(school.sum, fish.pos);
@@ -3156,7 +3203,7 @@ export function createCreatures(
           fish.nearbyFriends = friends;
 
           const slowGlide = Math.sin(time * 0.6 + fish.phase * 1.9);
-          fish.activity = guide ? guide.activity : isCory
+          fish.activity = host?'Circling the Magnificent Anemone':guide ? guide.activity : isCory
             ? slowGlide < -0.25
               ? 'Sifting sunlit sand with wiggling barbels'
               : 'Hovering playfully over the sandbed'
@@ -3230,8 +3277,8 @@ export function createCreatures(
           fish.vel,
           _fwd,
           0.145 * fSc,
-          (fish.speciesId === 'swordtail' ? .28 : fish.speciesId === 'guppy' ? .235 : .215) * fSc,
-          (fish.speciesId === 'angel' || fish.speciesId === 'discus' ? .131 :
+          (fish.speciesId==='cardinal' || fish.speciesId==='anthias' ? .263 : fish.speciesId === 'swordtail' ? .28 : fish.speciesId === 'guppy' ? .235 : .215) * fSc,
+          (isReefFish(fish.speciesId) ? marineRadius[fish.speciesId] : fish.speciesId === 'angel' || fish.speciesId === 'discus' ? .131 :
             fish.speciesId === 'betta' || fish.speciesId === 'skirt' || fish.speciesId === 'threadfin' || fish.speciesId === 'ram' ||
             fish.speciesId === 'hatchet' || fish.speciesId === 'tiger' || fish.speciesId === 'shark' ? .105 :
             fish.speciesId === 'gourami' ? .078 : .068) * fSc,
@@ -3315,8 +3362,8 @@ export function createCreatures(
           fish.vel,
           _fwd,
           0.145 * fSc,
-          (fish.speciesId === 'swordtail' ? .28 : fish.speciesId === 'guppy' ? .235 : .215) * fSc,
-          (fish.speciesId === 'angel' || fish.speciesId === 'discus' ? .131 :
+          (fish.speciesId==='cardinal' || fish.speciesId==='anthias' ? .263 : fish.speciesId === 'swordtail' ? .28 : fish.speciesId === 'guppy' ? .235 : .215) * fSc,
+          (isReefFish(fish.speciesId) ? marineRadius[fish.speciesId] : fish.speciesId === 'angel' || fish.speciesId === 'discus' ? .131 :
             fish.speciesId === 'betta' || fish.speciesId === 'skirt' || fish.speciesId === 'threadfin' || fish.speciesId === 'ram' ||
             fish.speciesId === 'hatchet' || fish.speciesId === 'tiger' || fish.speciesId === 'shark' ? .105 :
             fish.speciesId === 'gourami' ? .078 : .068) * fSc,
@@ -3409,7 +3456,7 @@ export function createCreatures(
           sh.root.position.copy(sh.pos);
           sh.root.rotation.set(0, curYaw, 0);
         } else if (sh.mode === 'graze') {
-          sh.activity =
+          sh.activity = sh.speciesId==='cleaner'?'Sweeping the reef with white antennae':
             sh.ageDays < 4 ? 'Tiny shrimplet grazing velvet moss!' : 'Grazing velvet moss & biofilm';
           sh.timer -= clampedDt;
           sh.legPhase += clampedDt * 11.5;
@@ -3460,7 +3507,7 @@ export function createCreatures(
             }
           }
         } else {
-          sh.activity = 'Swim-hopping to a fresh moss patch';
+          sh.activity = sh.speciesId==='cleaner'?'Heading to a new cleaning station':'Swim-hopping to a fresh moss patch';
           sh.hopProgress += clampedDt * 0.52;
           const t = Math.min(1, sh.hopProgress);
           const smoothT = t * t * (3 - 2 * t);

@@ -1,10 +1,11 @@
+import { Colony, Formation, reefItems } from './reef';
 import { gardenItems, GardenPlant, GardenStone } from './garden';
 import { FIELD_GUIDE, GuideId, guideEntries, isGuideFish } from './fieldGuide';
 
 export type CatalogCategory = 'plants' | 'decor' | 'fauna';
 
-export type PlantItemId = GardenPlant | 'vallisneria' | 'javaFern' | 'anubias' | 'mossCushion' | 'ludwigia' | 'frogbit';
-export type DecorItemId = GardenStone
+export type PlantItemId = Colony | GardenPlant | 'vallisneria' | 'javaFern' | 'anubias' | 'mossCushion' | 'ludwigia' | 'frogbit';
+export type DecorItemId = Formation | GardenStone
   | 'driftwood'
   | 'riverStone'
   | 'terracottaHide'
@@ -12,7 +13,7 @@ export type DecorItemId = GardenStone
   | 'almondLeaf'
   | 'amphora'
   | 'quartzPebbles';
-export type FaunaItemId = GuideId | 'rasbora' | 'shrimp' | 'snail' | 'blueShrimp' | 'danio' | 'corydoras' | 'gourami';
+export type FaunaItemId = 'cleaner' | GuideId | 'rasbora' | 'shrimp' | 'snail' | 'blueShrimp' | 'danio' | 'corydoras' | 'gourami';
 export type PlaceableItemId = PlantItemId | DecorItemId;
 export type CatalogItemId = PlaceableItemId | FaunaItemId;
 
@@ -316,15 +317,15 @@ export const CATALOG: CatalogItem[] = [
   },
 ];
 
-CATALOG.push(...gardenItems);
+CATALOG.push(...gardenItems, ...reefItems);
 CATALOG.push(...guideEntries(CATALOG));
 
 export const FAUNA_IDS = CATALOG.filter(item => item.category === 'fauna').map(item => item.id as FaunaItemId);
 export function emptyFaunaCounts() {
   return Object.fromEntries(FAUNA_IDS.map(id => [id, 0])) as Record<FaunaItemId, number>;
 }
-const originalLoad = { rasbora: 1.15, danio: 1.35, corydoras: .9, gourami: 1.85, shrimp: .45, blueShrimp: .5, snail: .4 };
-const originalYield = { rasbora: .32, danio: .6, corydoras: .44, gourami: 1.05, shrimp: .24, blueShrimp: .52, snail: .2 };
+const originalLoad = { cleaner:.7, rasbora: 1.15, danio: 1.35, corydoras: .9, gourami: 1.85, shrimp: .45, blueShrimp: .5, snail: .4 };
+const originalYield = { cleaner:.42, rasbora: .32, danio: .6, corydoras: .44, gourami: 1.05, shrimp: .24, blueShrimp: .52, snail: .2 };
 export function grazerDemand(id: FaunaItemId) {
   return id === 'shrimp' ? 1.45 : id === 'blueShrimp' ? 1.6 : id === 'snail' ? 1.55 : 0;
 }
