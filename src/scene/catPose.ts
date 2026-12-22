@@ -16,7 +16,7 @@ const tail = [
 function leg(side: number, front: boolean) {
   return front
     ? [v(34 * side, 185, 155), v(34 * side, 115, 131), v(29 * side, 32, 139), v(28 * side, 13, 150)]
-    : [v(35 * side, 190, -137), v(34 * side, 119, -106), v(26 * side, 54, -178), v(24 * side, 13, -161)];
+    : [v(35 * side, 190, -137), v(37 * side, 119, -99), v(26 * side, 77, -179), v(24 * side, 13, -161)];
 }
 const limbs = [leg(1, true), leg(-1, true), leg(1, false), leg(-1, false)];
 const torso = [...spine, ...neck];
@@ -66,9 +66,11 @@ function weighCoat(geometry: THREE.BufferGeometry) {
     }
     if (limbWeight > 0) {
       const base = LEGS + 4 * limb;
-      const elbow = smooth(y, front ? 91 : 86, front ? 145 : 152);
-      const wrist = smooth(y, front ? 22 : 32, front ? 49 : 73);
-      const toes = smooth(y, 8, 23);
+      // The raised feline heel sits well above the toe pads. Blend along
+      // the angled shin and keep the front of each hind paw on the pad.
+      const elbow = front ? smooth(y, 91, 145) : smooth(y + .22 * (z + 119), 91, 148);
+      const wrist = front ? smooth(y, 22, 49) : smooth(y, 54, 99);
+      const toes = front ? smooth(y, 8, 23) : smooth(y + .045 * (z + 161), 7, 43);
       weights[base] = limbWeight * elbow;
       weights[base + 1] = limbWeight * (wrist - elbow);
       weights[base + 2] = limbWeight * (toes - wrist);
@@ -87,6 +89,7 @@ function weighCoat(geometry: THREE.BufferGeometry) {
 export interface Posture {
   sit: number; lie: number; curl: number; roll: number;
   stride: number; phase: number; turn: number;
+  forward: number; lateral: number; push: number;
   crouch: number; flight: number; jumpPitch: number;
   yaw: number; pitch: number; purr: number;
   wall?: number; edge?: number;
@@ -160,15 +163,26 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
   const shoulder = new V(), rump = new V(), head = new V();
   const rear = new Q(), chest = new Q(), tilt = new Q();
   const bend = new V(), foot = new V(), wrist = new V(), joint = new V();
-  const frame = new Q(), palm = new Q();
+  const frame = new Q(), palm = new Q(), inverse = new Q(), hipTilt = new Q();
   const base = new V(), tip = new V(), tailQ = new Q();
 
   let breathPhase = 0, lastTime = 0;
   function pose(p: Posture, time: number) {
     const { phase, stride, crouch, flight, purr } = p;
     // Ease the endpoints without changing the controller's timing on a reversal.
-    const sit = smoothstep(p.sit, 0, 1), lie = smoothstep(p.lie, 0, 1);
-    const curl = smoothstep(p.curl, 0, 1), roll = smoothstep(p.roll, 0, 1);
+    // The haunches settle before the chest. Reverse the same contact
+    // sequence on rising, with a short forward rock over the front pads.
+    const seat = smoothstep(p.sit, .29, .965);
+    const lie = smoothstep(p.lie, .115, .96);
+    const sit = seat * (1 - lie);
+    const curl = smoothstep(p.curl, 0, 1);
+    const roll = smoothstep(p.roll, 0, 1);
+    const rollHip = smoothstep(p.roll, .11, 1);
+    const leanIn = smoothstep(p.sit, 0, .30) * (1 - smoothstep(p.sit, .34, .84));
+    const brace = Math.sin(p.lie * Math.PI);
+    const balance = Math.sin(Math.PI * 2 * smoothstep(p.sit, 0, .566));
+    const braceShift = Math.sin(Math.PI * 2 * smoothstep(p.lie, 0, .72));
+    const rock = Math.sin(Math.PI * roll);
     const blinkTime = (time + .24 * Math.sin(.9 * time)) % 5.74;
     const blink = Math.max(curl,
       smoothstep(blinkTime, 0, .085) * (1 - smoothstep(blinkTime, .12, .30)),
@@ -184,21 +198,29 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
     const breath = Math.sin(breathPhase) + purr * .16 * Math.sin(time * 28);
     const sway = Math.sin(phase * 2 * Math.PI) * stride;
     const bob = -Math.cos(phase * 4 * Math.PI) * stride;
-    const low = lie + crouch * .64;
     const rollAngle = 2.41 * roll;
-    const ribHeight = 195 - 10 * curl - 111 * low - 142 * sit + 3 * bob + 6 * roll + 14 * Math.sin(Math.PI * roll);
-    const rootZ = -135 + 42 * sit + 21 * lie + 21 * curl - 22 * roll;
+    const flat = lie - curl - roll;
+    const stand = 1 - seat;
+    const push = p.push * smoothstep(p.sit, .42, .81);
+    const settle = Math.sin(Math.PI * smoothstep(p.sit, .74, 1)) * (1 - p.push);
+    const ribHeight = 195 - 132 * seat + 21 * lie - 10 * curl - 71 * crouch
+      - 8 * leanIn + 3 * bob + 6 * roll + 10 * rock - 5 * flat + 7 * stand - 4 * settle;
+    const rootZ = -135 + 43 * seat - 7 * lie + 6 * curl - 37 * roll + 7 * flat
+      + 18 * leanIn - 6 * brace + 12 * push;
     const spineBend = -1.55 * curl;
     tilt.setFromEuler(euler.set(0, 0, rollAngle));
-    rump.set(6 * sway + 14 * curl, ribHeight, rootZ);
+    hipTilt.setFromEuler(euler.set(0, 0, 2.41 * rollHip));
+    rump.set(6 * sway - 9 * balance + 14 * curl - 17 * rock, ribHeight, rootZ);
     spinePos.copy(rump);
 
     // Smoothly integrate the tangent of the back from sacrum to chest.
     for (let i = 0; i < spine.length; i++) {
       const u = i / (spine.length - 1);
-      const lean = sit * (-1.15 + .99 * u) - .010 * breath * u + p.jumpPitch * (1 - 2 * u);
-      const yaw = spineBend * (1 - 1.93 * u) + .052 * sway * (1 - 2 * u);
-      rotation.setFromEuler(euler.set(lean, yaw, .038 * sway * (1 - 2 * u))).premultiply(tilt);
+      const lean = .026 * stand + .041 * push + sit * (-.753 + .408 * u) + .037 * leanIn + .025 * brace - .023 * flat
+        - .010 * breath * u + p.jumpPitch * (1 - 2 * u);
+      const yaw = spineBend * (1 - 1.93 * u) + .052 * sway * (1 - 2 * u) - .045 * u * braceShift;
+      rotation.setFromEuler(euler.set(lean, yaw, .038 * sway * (1 - 2 * u)))
+        .premultiply(half.copy(hipTilt).slerp(tilt, u));
       if (i > 0) {
         half.copy(previous).slerp(rotation, .5);
         spinePos.add(step.set(0, 0, 45).applyQuaternion(half));
@@ -206,13 +228,18 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
       // The rib cage spreads slightly as her weight settles onto the mat.
       joints[i].scale.set(1 + .11 * curl + .07 * sit + breath * .007, 1 - .13 * curl, 1);
       at(i, spinePos, rotation);
+      // Soften the abdominal line into the cushion between two supporting
+      // pairs of legs, easing the load onto the side as she rolls over.
+      const contact = Math.sin(Math.PI * u) ** 2;
+      joints[i].position.y -= .001 * contact * (14 * lie - 12 * roll + 4 * rock);
       previous.copy(rotation);
     }
     chest.copy(rotation);
     shoulder.copy(spinePos);
     const yawn = .07 * roll;
     const yaw = 1.77 * curl;
-    const nod = .87 * curl + .49 * (lie - curl) - .29 * sit + .25 * crouch + yawn;
+    const nod = .54 * curl + .49 * (lie - curl) - .39 * sit + .25 * crouch + yawn
+      + .15 * leanIn + .12 * brace + .16 * push;
     for (let i = 0; i < neck.length; i++) {
       const k = spine.length + i;
       rotation.setFromEuler(euler.set(nod + .23 * p.pitch, yaw + i * .50 * curl + .38 * p.yaw, 0)).premultiply(tilt);
@@ -220,10 +247,12 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
       spinePos.addScaledVector(step, 1 - .12 * sit - .22 * curl - .19 * roll);
       if (i === 2) {
         rotation.setFromEuler(euler.set(
-          p.pitch + .4 * curl + .16 * roll + .015 * breath - .14 * purr,
-          p.yaw + 3.29 * curl - .61 * roll,
+          p.pitch + .42 * curl + .16 * roll + .015 * breath - .14 * purr
+          + .104 * leanIn + .12 * brace - .054 * Math.sin(Math.PI * seat) + .12 * push + .043 * settle,
+          p.yaw + 2.33 * curl - .61 * roll,
           .1 * purr + .05 * Math.sin(time * .73) * (1 - lie) - .34 * curl - .96 * roll
         )).premultiply(tilt);
+        spinePos.y -= 12 * roll;
         head.copy(spinePos);
       }
       at(k, spinePos, rotation);
@@ -237,62 +266,85 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
       const pivot = front ? shoulder : rump;
       const heading = front ? chest : rear;
       const origin = front ? spine[6] : spine[0];
-      frame.setFromEuler(euler.set(0, (front ? 2.32 : -.86) * curl, 0)).premultiply(tilt);
+      frame.setFromEuler(euler.set(0, (front ? 2.32 : -1.23) * curl, 0)).premultiply(front ? tilt : hipTilt);
       joint.subVectors(pts[0], origin).applyQuaternion(heading).add(pivot);
 
       // Four footfalls per cycle. The grounded half moves backward by the
       // distance travelled. The recovery arc lifts, passes and reaches.
-      const t = (phase + (front ? .22 : 0) + (side < 0 ? .5 : 0)) % 1;
+      const t = (phase + (front ? 0 : .23) + (side < 0 ? .5 : 0)) % 1;
       const pass = clamp((t - .61) / .39, 0, 1);
       const swingLift = Math.sin(Math.PI * pass) ** 2;
       const reach = (.5 - t / .61 + smoothstep(pass, 0, 1) / .61) * stride;
-      const advance = reach * (105 - side * p.turn * 25);
-      const lift = swingLift * stride * (front ? 32 : 27);
-      const folded = front ? lie * 121 - (85 + side * 15) * roll - 39 * curl : lie * 76 + 88 * sit - (69 + side * 22) * roll;
-      const toeZ = (front ? 15 : -26) + folded + advance + flight * (front ? 103 : -102);
-      const toeY = 14 + lift - (front ? 32 + side * 9 + purr * 12 * Math.sin(time * 7 + side) : 18 + side * 17) * roll + flight * (front ? 50 : 63);
-      const spread = (front ? 30 : 28) + (front ? 2 : 38) * sit + (front ? 6 : 38) * lie + (front ? -8 : -18) * roll;
-      const tucked = spread - (front ? 13 : 32) * curl;
-      foot.set(side * tucked, toeY - ribHeight, toeZ).applyQuaternion(frame).add(pivot);
-      if (roll === 0) foot.y = toeY;
-      if (p.ground && roll === 0) foot.y += p.ground(foot.x, foot.z);
-      const flex = front ? -.62 * lie + 1.51 * roll : -.76 * lie - .93 * sit + 1.04 * roll;
-      palm.setFromEuler(euler.set(flex + .42 * flight, 0, 0)).premultiply(frame);
-      wrist.subVectors(pts[2], pts[3]).applyQuaternion(palm).add(foot);
-      // Analytic two-link IK. The elbow points back and the stifle forward.
-      const upper = pts[0].distanceTo(pts[1]), lower = pts[1].distanceTo(pts[2]);
-      direction.subVectors(wrist, joint);
-      const distance = Math.max(.01, direction.length());
-      direction.multiplyScalar(1 / distance);
-      const d = clamp(distance, Math.abs(upper - lower) + .5, upper + lower - .5);
-      const along = (upper * upper - lower * lower + d * d) / (2 * d);
-      axis.set(side * (front ? .16 * lie : .48 * lie + .46 * sit), 0, front ? -1 : 1).applyQuaternion(frame);
-      axis.addScaledVector(direction, -axis.dot(direction)).normalize();
-      bend.copy(joint).addScaledVector(direction, along * distance / d)
-        .addScaledVector(axis, Math.sqrt(Math.max(0, upper * upper - along * along)));
-      if (!front) {
-        // Fold the shins flat beside the belly, then draw the knees up.
-        // This is a pole correction for the nearly closed IK triangle.
-        const tuck = Math.min(1, sit + lie) * (1 - smoothstep(roll, 0, .42));
-        const support = p.ground?.(foot.x, foot.z) ?? 0;
-        step.set(side * (59 - 19 * curl), 51 - ribHeight, 73 - 16 * curl).applyQuaternion(frame).add(pivot);
-        step.y += support;
-        bend.lerp(step, tuck);
-        wrist.y = lerp(wrist.y, 30 + support, tuck);
-        if (roll > 0) {
-          step.set(side * 45, -107, 47).applyQuaternion(frame).add(pivot);
-          bend.lerp(step, roll * .64);
+      // Sweep an arc around the body in a pivot, rather than walking
+      // forward while the whole cat rotates under her feet.
+      const steer = reach * .396 * p.turn;
+      const advance = reach * 105 * p.forward;
+      const lift = swingLift * stride * (front ? 28 : 25) * (1 - .35 * Math.abs(p.turn));
+      // Re-seat the hind feet one at a time under the pelvis. The wrists
+      // stay planted while sitting, then reach separately to lie down.
+      const startStep = side > 0 ? 0 : .5;
+      const place = smoothstep(front ? p.lie / .72 : p.sit / .566, startStep, startStep + .5);
+      const arcLift = Math.sin(Math.PI * place) * (front ? 17 : 21);
+      const onBack = front ? roll : rollHip;
+      const spread = front ? 31 + 5 * place - 13 * curl - 8 * roll
+        : 28 + 29 * place - 14 * curl - 13 * rollHip;
+      const padZ = front ? 150 + 86 * place : -161 + 122 * place;
+      const toeY = 14 + lift + arcLift + flight * (front ? 50 : 63);
+      const rollPaw = front ? 32 + side * 9 + purr * 12 * Math.sin(time * 7 + side) : 42 + side * 10;
+      // Targets at rest live in mat space, independent of the breathing spine.
+      // Blend into body space for the lateral curl and belly-up stretch.
+      const padX = side * spread;
+      const stepX = padX * Math.cos(steer) + padZ * Math.sin(steer) + reach * 84 * p.lateral;
+      const dz = padZ * Math.cos(steer) - padX * Math.sin(steer);
+      foot.set(side * Math.max(9, side * stepX), toeY, dz + advance + flight * (front ? 103 : -102));
+      inverse.copy(frame).invert();
+      if (curl || onBack) {
+        // Keep each ankle clear of its hip on the way over. A fully closed
+        // leg would leave no stable direction for the knee to bend into.
+        const localZ = front ? 58 - (7 + side * 15) * roll
+          : 53 + 13 * curl - (84 + side * 13) * rollHip;
+        step.set(padX, toeY - ribHeight - rollPaw * onBack, localZ);
+        if (front && curl) {
+          // The two sides of a curled ribcage follow different arcs.
+          // Bring each wrist just ahead of its own rotating shoulder.
+          tangent.subVectors(joint, pivot).applyQuaternion(inverse);
+          step.x = tangent.x + side * 4;
+          step.z = tangent.z + 39;
         }
+        step.applyQuaternion(frame).add(pivot);
+        foot.lerp(step, smoothstep(curl + onBack, 0, .34));
       }
-      if (front && lie > 0 && roll < .7) {
-        // Rest on the forearm as the chest meets the floor.
-        bend.y = Math.max(bend.y, (23 + 3 * curl) * lie * (1 - smoothstep(roll, 0, .7)));
-      }
-      if (roll > 0 && roll < 1) {
-        foot.y = Math.max(foot.y, 16);
-        bend.y = Math.max(bend.y, 23);
-        wrist.y = Math.max(wrist.y, 19);
-      }
+      const support = (p.ground?.(foot.x, foot.z) ?? 0) * (1 - smoothstep(onBack, 0, .49));
+      foot.y = Math.max(foot.y, 14) + support;
+      const flex = front ? -.62 * lie + 1.51 * roll
+        : -1.035 * seat - .035 * flat + 1.115 * rollHip + .24 * reach * p.forward;
+      palm.setFromEuler(euler.set(flex + .42 * flight, steer, 0)).premultiply(frame);
+      wrist.subVectors(pts[2], pts[3]).applyQuaternion(palm).add(foot);
+      wrist.y = Math.max(wrist.y, 21 + support);
+
+      // Solve the knee in a sagittal plane attached to the pelvis. Project
+      // each link onto that plane after allowing for the lateral knee track.
+      // The signed perpendicular stays continuous when the hock passes the hip.
+      direction.subVectors(wrist, joint).applyQuaternion(inverse);
+      const dx = direction.x;
+      const track = .53 * dx + side * (front ? 3 + 6 * lie : 1 + 12 * seat);
+      const upper = Math.sqrt(Math.max(1, pts[0].distanceToSquared(pts[1]) - track * track));
+      const lower = Math.sqrt(Math.max(1, pts[1].distanceToSquared(pts[2]) - (dx - track) ** 2));
+      const length = Math.max(.001, Math.hypot(direction.y, direction.z));
+      direction.set(0, direction.y / length, direction.z / length);
+      const limit = upper + lower;
+      const slack = 13;
+      const soft = length < limit - slack ? length :
+        limit - slack * Math.exp((limit - slack - length) / slack);
+      const d = clamp(soft, Math.abs(upper - lower) + 2, limit - .4);
+      const along = (upper * upper - lower * lower + d * d) / (2 * d);
+      axis.set(0, direction.z, -direction.y);
+      const offset = Math.sqrt(Math.max(0, upper * upper - along * along));
+      bend.copy(direction).multiplyScalar(along + (length - d) * .5)
+        .addScaledVector(axis, front ? -offset : offset);
+      bend.x = track;
+      bend.applyQuaternion(frame).add(joint);
+      bend.y = Math.max(bend.y, (front ? 22 : 28) + support);
       for (let i = 0; i < 2; i++) {
         const a = i ? bend : joint, b = i ? wrist : bend;
         tangent.subVectors(pts[i + 1], pts[i]).normalize().applyQuaternion(frame);
@@ -301,7 +353,7 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
         at(start + i, a, swing);
       }
       at(start + 2, wrist, palm);
-      palm.setFromEuler(euler.set(.58 * roll + .34 * flight + .32 * swingLift * stride, 0, 0)).premultiply(frame);
+      palm.setFromEuler(euler.set(.58 * onBack + .34 * flight + .32 * swingLift * stride, steer, 0)).premultiply(frame);
       at(start + 3, foot, palm);
     }
 
@@ -309,7 +361,7 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
     // reaches the tip during a nap, with a larger sweep while walking.
     base.subVectors(tail[0], spine[0]).applyQuaternion(rear).add(rump);
     base.y = Math.max(29, base.y);
-    const wrap = Math.min(1, sit + lie);
+    const wrap = smoothstep(p.sit, .19, 1);
     for (let i = 0; i < tail.length; i++) {
       const u = i / (tail.length - 1);
       const flick = Math.sin(1.47 * time - u * 2.5) * (.35 - .28 * lie + .14 * purr);
@@ -334,5 +386,5 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
     }
   }
   const pads = limbs.map((_, i) => joints[LEGS + i * 4 + 3].position);
-  return { group, pose, head, pads };
+  return { group, pose, head, pads, pelvis: joints[0].position, chest: joints[6].position };
 }

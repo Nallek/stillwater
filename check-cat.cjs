@@ -41,8 +41,65 @@ async function check() {
   const point = new T.Vector3(), fish = new T.Vector3(0, 1.1, 0)
   const last = new T.Vector3()
   let time = 0
+  // Inspect the actual animated bones every frame. Sampling the coat only
+  // at the end of a pose misses a transient knee inversion or sliding paw.
+  const limbs = mesh.skeleton.bones.slice(-16)
+  const lastRot = limbs.map(j => j.quaternion.clone())
+  const pads = [3, 7, 11, 15].map(i => limbs[i].position)
+  const seatedPaws = pads.slice(0, 2).map(p => p.clone())
+  const tick = () => {
+    cat.update(time += 1 / fps, 1 / fps, fish)
+    for (let j = 0; j < 16; j++) {
+      const bone = limbs[j]
+      const rate = bone.quaternion.angleTo(lastRot[j]) * fps
+      assert(rate < 28, 'joint ' + j + ' snapped at ' + time.toFixed(2) + ' s (' + rate.toFixed(2) + ' rad/s)')
+      lastRot[j].copy(bone.quaternion)
+      if (j < 8 || j % 4 === 3) continue
+      const length = bone.position.distanceTo(limbs[j + 1].position)
+      const ref = [.081, .091, .067][j % 4]
+      assert(Math.abs(length - ref) < .009, 'hind link ' + j + ' changed length to ' + length + ' at ' + time.toFixed(2))
+    }
+  }
+  const rest = (name, seconds, onFrame) => {
+    cat.setPose(name)
+    for (let i = 0; i < Math.round(fps * seconds); i++) {
+      tick()
+      onFrame?.()
+    }
+  }
   for (const tier of [1, 2, 3]) {
     cat.setTier(tier)
+    cat.update(time, 0, fish)
+    limbs.forEach((bone, j) => lastRot[j].copy(bone.quaternion))
+    for (let k = 0; k < 2; k++)seatedPaws[k].copy(pads[k])
+    const facing = root.rotation.y
+    const stableFront = () => {
+      for (let k = 0; k < 2; k++)assert(pads[k].distanceTo(seatedPaws[k]) < .0001, 'sliding front paw')
+    }
+    const stayLow = () => {
+      assert(Math.abs(root.rotation.y - facing) < .001, 'turned in place while lying down')
+      assert(mesh.skeleton.bones[0].position.y < .115, 'stood up between resting poses')
+    }
+    rest('standing', 1.5, stableFront)
+    assert(mesh.skeleton.bones[0].position.y > .17)
+    const raised = [false, false]
+    rest('watching', 2, () => {
+      stableFront()
+      const up = pads.slice(2).map(p => p.y > .026)
+      assert(!up.every(Boolean), 'both rear paws lost support')
+      up.forEach((v, i) => raised[i] ||= v)
+    })
+    assert(raised.every(Boolean), 'both rear paws must take a step')
+    rest('sleeping', 3, stayLow)
+    rest('rolled', 3, stayLow)
+    rest('watching', 3, stayLow)
+    rest('standing', .48, stableFront)
+    rest('watching', .26, stableFront)
+    rest('standing', .51, stableFront)
+    rest('watching', 1.9, stableFront)
+    rest('rolled', 1.68, stayLow)
+    rest('sleeping', .74, stayLow)
+    rest('watching', 3, stayLow)
     const halfWidth = TANK_TIERS[tier].width / 2
     const halfDepth = TANK_TIERS[tier].depth / 2
     const pause = (name, seconds, settle = true) => {
@@ -51,9 +108,8 @@ async function check() {
       let step = 0
       const count = Math.round(fps * seconds)
       for (let frame = 0; frame < count; frame++) {
-        time += 1 / fps
         last.copy(root.position)
-        cat.update(time, 1 / fps, fish)
+        tick()
         step = Math.max(step, last.distanceTo(root.position))
         if (frame % interval !== 0 && frame < count - 1) continue
         cat.group.updateMatrixWorld(true)
@@ -100,7 +156,7 @@ async function check() {
     assert.equal(cat.isAutoMode(), false)
     cat.setAutoMode(true)
     assert.equal(cat.isAutoMode(), true)
-    console.log('Potato passed 14 pose and transition checks in tier', tier, 'at', fps, 'FPS')
+    console.log('Potato passed contact, joint, interruption and route checks in tier', tier, 'at', fps, 'FPS')
   }
 }
 check().catch(err => { console.error(err); process.exitCode = 1 })

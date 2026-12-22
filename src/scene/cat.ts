@@ -219,11 +219,11 @@ export function createCozyCat(): CatRig {
   const fish = new THREE.Vector3();
   const head = new THREE.Vector3();
   const state: Posture = {
-    sit: 1, lie: 0, curl: 0, roll: 0, stride: 0, phase: 0, turn: 0,
+    sit: 1, lie: 0, curl: 0, roll: 0, stride: 0, phase: 0, turn: 0, forward: 0, lateral: 0, push: 0,
     crouch: 0, flight: 0, jumpPitch: 0, yaw: 0, pitch: 0, purr: 0
   };
-  // One soft pool of shade beneath the torso and four smaller contact
-  // shadows that follow the pads. The light's shadow map updates less often.
+  // Contact shade under the chest, haunches and four paws follows the rig,
+  // even between shadow-map updates. All seven patches share one draw.
   const [shadeCanvas, shadeCtx] = makeCanvas(64, 64);
   const falloff = shadeCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
   falloff.addColorStop(0, '#211816bb');
@@ -235,7 +235,7 @@ export function createCozyCat(): CatRig {
   patch.rotateX(-Math.PI / 2);
   const shade = new THREE.InstancedMesh(patch, new THREE.MeshBasicMaterial({
     map: new THREE.CanvasTexture(shadeCanvas), transparent: true, depthWrite: false,
-  }), 5);
+  }), 7);
   shade.frustumCulled = false;
   shade.userData.skipOutline = true;
   group.add(shade);
@@ -243,16 +243,18 @@ export function createCozyCat(): CatRig {
   function contacts() {
     shade.visible = !!rig && leap < 0;
     if (!rig || !shade.visible) return;
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 7; i++) {
       if (i === 4) stamp.position.copy(catRoot.position);
-      else stamp.position.copy(rig.pads[i]).multiplyScalar(scale)
+      else stamp.position.copy(i === 5 ? rig.pelvis : i === 6 ? rig.chest : rig.pads[i]).multiplyScalar(scale)
         .applyQuaternion(catRoot.quaternion).add(catRoot.position);
       const pos = stamp.position;
       const floor = perched ? sill.y : deck(pos.x, pos.z);
-      const weight = 1 - smoothstep(pos.y - floor, .047, .165);
+      const body = i > 4;
+      const weight = 1 - smoothstep(pos.y - floor, body ? .29 : .047, body ? .48 : .165);
       stamp.rotation.y = catRoot.rotation.y;
-      stamp.scale.set(i === 4 ? .69 + .34 * state.lie : .23 * weight, 1, i === 4 ? 1.45 : .29 * weight);
-      pos.y = floor + (i === 4 && !perched ? .022 : .006);
+      if (i === 4) stamp.scale.set(.69 + .34 * state.lie, 1, 1.45);
+      else stamp.scale.set((body ? .79 : .23) * weight, 1, (body ? .87 : .29) * weight);
+      pos.y = floor + (i >= 4 && !perched ? .022 : .006);
       stamp.updateMatrix();
       shade.setMatrixAt(i, stamp.matrix);
     }
@@ -262,7 +264,18 @@ export function createCozyCat(): CatRig {
   let activity: CatActivity = 'watching';
   let autoMode = true, stateTimer = 32, purrTimer = 0, zzzTimer = 2;
   let strollIndex = 0, perched = false, leap = -1, takeoffYaw = 0;
-  let speed = 0;
+  let speed = 0, yawSpeed = 0;
+  let aisle: 'desk' | 'window' | null = null;
+  // Sit is the hindquarter fold. Lie is a second, independent forequarter
+  // fold. The order is reversed on the way up, including mid-motion changes.
+  const rates = { sit: 0, lie: 0, curl: 0, roll: 0 };
+  function fold(key: keyof typeof rates, down: boolean, duration: number, dt: number) {
+    const goal = down ? 1 : 0;
+    const velocity = Math.sign(goal - state[key]) / duration;
+    rates[key] += clamp(velocity - rates[key], -dt * 8.5, dt * 8.5);
+    state[key] = clamp(state[key] + rates[key] * dt, 0, 1);
+    if (state[key] === 0 || state[key] === 1) rates[key] = 0;
+  }
   const watchYaw = () => tier === 3 ? -1.83 : Math.atan2(-home.x, -home.z);
   const diff = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle));
   const route = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), home];
@@ -280,7 +293,8 @@ export function createCozyCat(): CatRig {
     leap = -1;
     catRoot.position.copy(perched ? sill : home);
     catRoot.rotation.y = perched ? -1.53 : watchYaw();
-    speed = state.stride = state.crouch = state.flight = state.jumpPitch = 0;
+    aisle = null;
+    speed = yawSpeed = state.forward = state.lateral = state.turn = state.stride = state.crouch = state.flight = state.jumpPitch = 0;
   }
   setTier(1);
   function select(next: CatActivity) {
@@ -294,10 +308,15 @@ export function createCozyCat(): CatRig {
     return .002 + (.06 + .02 * smoothstep(d, .12, .54)) * (1 - smoothstep(d, .775, .91));
   };
   state.ground = (x, z) => {
-    if (perched || leap >= 0) return 0;
+    if (perched && leap < 0) return 0;
+    // Retain the height of the cushion through compression and touchdown.
+    const contact = leap < 0 ? 1 : perched ? smoothstep(leap, .71, .84) : 1 - smoothstep(leap, .18, .31);
+    if (!contact) return 0;
     const c = Math.cos(catRoot.rotation.y), s = Math.sin(catRoot.rotation.y);
     const unit = scale * .001;
-    return (deck(catRoot.position.x + (c * x + s * z) * unit, catRoot.position.z + (c * z - s * x) * unit) - catRoot.position.y) / unit;
+    const x0 = catRoot.position.x, z0 = catRoot.position.z;
+    const base = leap < 0 ? catRoot.position.y : deck(x0, z0);
+    return contact * (deck(x0 + (c * x + s * z) * unit, z0 + (c * z - s * x) * unit) - base) / unit;
   };
   function move(dt: number) {
     const pos = catRoot.position;
@@ -305,29 +324,39 @@ export function createCozyCat(): CatRig {
     const stroll = activity === 'strolling' && !perched;
     const destination = jumping ? (perched ? sill : course) : perched ? sill : stroll ? route[strollIndex] : home;
     walkTo.copy(destination);
-    // Walk the outside edge in both directions to keep clear of the glass.
-    if (!perched && tier === 3 && (pos.z < 1.88 || destination === course)) {
-      if (destination === course && pos.x < 4.76) walkTo.set(4.83, 0, 2.05);
-      if (destination !== course && pos.z < 1.88) walkTo.set(4.79, 0, 2.05);
+    // There is no room to turn across the narrow end of the gallery.
+    // Finish the current leg to a clear corner on an interrupted trip.
+    if (!perched && tier === 3 && leap < 0) {
+      if (aisle === 'window' && pos.z <= course.z + .025) aisle = null;
+      if (aisle === 'desk' && pos.z >= 2.025) aisle = null;
+      if (!aisle && pos.z < 1.88 && destination !== course) aisle = 'desk';
+      if (!aisle && pos.z > 1.88 && pos.x >= 4.76 && destination === course) aisle = 'window';
+      if (aisle === 'desk' || (!aisle && destination === course && pos.x < 4.76))
+        walkTo.set(4.82, 0, 2.05);
+      if (aisle === 'window') walkTo.copy(course);
     }
     const distance = Math.hypot(walkTo.x - pos.x, walkTo.z - pos.z);
     const traveling = !perched && distance > .025;
     const resting = !jumping && !traveling && leap < 0 && !stroll;
     let yaw = perched ? -1.53 : watchYaw();
-    if (resting && activity === 'sleeping') yaw = tier === 3 ? -2.04 : -2.48;
-    if (resting && activity === 'rolled') yaw = -1.21;
     if (traveling) yaw = angleTo(walkTo);
     else if (jumping) yaw = perched ? -1.53 : angleTo(sill);
     let turn = diff(yaw - catRoot.rotation.y);
-    const settled = resting && Math.abs(turn) < .11;
+    const settled = resting && Math.abs(turn) < .065 && Math.abs(yawSpeed) < .1 && speed < .03 && state.stride < .01;
     const bed = settled && (perched || activity === 'sleeping' || activity === 'rolled');
+    const sitDown = settled && (bed || activity === 'watching');
     const approach = (a: number, b: number, rate: number) => a + clamp(b - a, -dt * rate, dt * rate);
-    // Uncurl first. A change requested in flight is handled after landing.
-    state.curl = approach(state.curl, bed && activity === 'sleeping' && state.lie > .84 ? 1 : 0, 1.16);
-    state.roll = approach(state.roll, bed && activity === 'rolled' && state.lie > .95 && state.curl < .04 ? 1 : 0, 1.12);
-    state.lie = approach(state.lie, (bed && state.sit < .06) || state.curl + state.roll > .01 ? 1 : 0, 1.67);
-    state.sit = approach(state.sit, settled && activity === 'watching' && state.lie < .06 ? 1 : 0, 1.42);
-    const ready = state.lie + state.sit < .04;
+
+    // Unwind on the cushion. Switching between a nap and a roll passes
+    // through the sphinx pose without getting up or spinning in place.
+    fold('curl', bed && activity === 'sleeping' && state.lie === 1 && !state.roll, 1.17, dt);
+    fold('roll', bed && activity === 'rolled' && state.lie === 1 && !state.curl, 1.21, dt);
+    fold('lie', (bed && state.sit === 1) || !!(state.curl || state.roll), bed ? 1.13 : .86, dt);
+    fold('sit', sitDown || state.lie > 0, sitDown ? 1.35 : .99, dt);
+    // A rising cat leans over her front legs before extending the hips.
+    // Lag the push slightly so a reversal never snaps the head backward.
+    state.push = lerp(state.push, clamp(-rates.sit, 0, 1), 1 - Math.exp(-13 * dt));
+    const ready = state.sit === 0 && state.lie === 0;
     if (tier === 3 && Math.abs(pos.z) < 1.7 && pos.x > 4.62) {
       // The four-metre wall is on her left in this aisle.
       turn = diff(yaw - Math.PI / 2) - diff(catRoot.rotation.y - Math.PI / 2);
@@ -335,10 +364,12 @@ export function createCozyCat(): CatRig {
       // Turn toward the room on the narrow strip in front of the gallery.
       turn = diff(yaw) - diff(catRoot.rotation.y);
     }
-    const turnSpeed = 3.55 * (1 - smoothstep(state.sit + state.lie, .055, .47));
-    const delta = clamp(turn, -dt * turnSpeed, dt * turnSpeed);
+    const turnSpeed = Math.sign(turn) * Math.min(2.12, Math.sqrt(17 * Math.abs(turn)));
+    yawSpeed = ready && leap < 0 ? approach(yawSpeed, turnSpeed, 9.5) : 0;
+    const delta = Math.sign(yawSpeed) * Math.min(Math.abs(turn), Math.abs(yawSpeed) * dt);
     const strideLength = scale * .105 / .61;
     let steps = 0;
+    const xBefore = pos.x, zBefore = pos.z;
     if (leap >= 0) {
       const up = !perched;
       leap = Math.min(1, leap + dt / (up ? 1.42 : 1.27));
@@ -360,29 +391,38 @@ export function createCozyCat(): CatRig {
       if (leap >= 1) { perched = up; leap = -1; }
     } else {
       catRoot.rotation.y += delta;
-      const desired = traveling && ready ? Math.min(1.06, Math.sqrt(distance * 3.4)) * smoothstep(Math.cos(turn), .5, .99) : 0;
+      const desired = traveling && ready ? Math.min(.98, Math.sqrt(distance * 3.4)) * smoothstep(Math.cos(turn), .5, .99) : 0;
       speed = approach(speed, desired, 3.9);
-      const step = Math.min(distance, dt * speed);
+      const step = traveling ? Math.min(distance, dt * speed * smoothstep(Math.cos(turn), .12, .88)) : 0;
       if (traveling) {
         pos.x += (walkTo.x - pos.x) * step / distance;
         pos.z += (walkTo.z - pos.z) * step / distance;
-        pos.y = deck(pos.x, pos.z);
+        // Average over the body footprint as she steps off the cushion.
+        const d = Math.hypot(pos.x - home.x, pos.z - home.z);
+        pos.y = .002 + (.06 + .016 * smoothstep(d, .12, .48)) * (1 - smoothstep(d, .51, 1.18));
       } else if (stroll) {
         strollIndex = (strollIndex + 1) % route.length;
         if (!strollIndex && autoMode) select('watching');
-      } else if (jumping && ready && Math.abs(turn) < .08) {
+      } else if (jumping && ready && state.stride < .04 && Math.abs(turn) < .02) {
         leapFrom.copy(pos);
         leapTo.copy(perched ? course : sill);
         leap = 0;
         takeoffYaw = catRoot.rotation.y;
       }
-      steps = step + Math.abs(delta) * .21 * (ready ? 1 : 0);
+      steps = Math.hypot(step, delta * .55);
     }
     state.wall = 1 - smoothstep(pos.z, -2.38, -1.65);
     const facesRoom = smoothstep(Math.cos(catRoot.rotation.y), .16, .63);
     state.edge = Math.max(smoothstep(pos.x, 4.18, 4.95), tier === 3 ? facesRoom : 0);
     state.phase = (state.phase + steps / strideLength) % 1;
-    state.turn = lerp(state.turn, clamp(turn, -1, 1), 1 - Math.exp(-8 * dt));
+    if (steps > 0) {
+      const c = Math.cos(catRoot.rotation.y), s = Math.sin(catRoot.rotation.y);
+      const dx = pos.x - xBefore, dz = pos.z - zBefore;
+      const rate = 1 - Math.exp(-17 * dt);
+      state.forward = lerp(state.forward, (dx * s + dz * c) / steps, rate);
+      state.lateral = lerp(state.lateral, (dx * c - dz * s) / steps, rate);
+      state.turn = lerp(state.turn, delta * .55 / steps, rate);
+    }
     state.stride = approach(state.stride, clamp(steps / (dt || 1) / .55, 0, 1), 5.1);
     if (autoMode && leap < 0 && (stateTimer -= dt) <= 0) {
       const choices = (Object.keys(POSE_LABELS) as CatActivity[]).filter(a => a !== activity);
