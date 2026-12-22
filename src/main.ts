@@ -385,14 +385,7 @@ function applyTankTier(tier: TankTier, animateCamera: boolean) {
   tankRig.setTier(tier);
   envRig.setTankTier(tier);
 
-  // 2. Keep Potato's rug neatly clear of the expanded panoramic & full-wall glass without touching cat.ts!
-  if (tier === 1) {
-    catRig.group.position.set(0, 0, 0);
-  } else if (tier === 2) {
-    catRig.group.position.set(0.85, 0, 0.25);
-  } else {
-    catRig.group.position.set(0.45, 0, 1.32);
-  }
+  catRig.setTier(tier);
 
   // 3. Re-seat all placed plants & ornaments on the expanded terrain/water surface & expand creature bounds!
   decorRig.clearAndRebuild(eco.state.placedItems);

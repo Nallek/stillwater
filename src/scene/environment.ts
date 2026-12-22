@@ -813,9 +813,9 @@ export function createEnvironment(): EnvironmentRig {
   // Interior windowsill lip with subtle rounded bullnose front edge + under-sill apron
   const sillShape = new THREE.Shape();
   sillShape.moveTo(0, -0.13);
-  sillShape.lineTo(0.32, -0.13);
-  sillShape.quadraticCurveTo(0.4, -0.13, 0.4, -0.065);
-  sillShape.quadraticCurveTo(0.4, 0, 0.32, 0);
+  sillShape.lineTo(0.75, -0.13);
+  sillShape.quadraticCurveTo(0.83, -0.13, 0.83, -0.065);
+  sillShape.quadraticCurveTo(0.83, 0, 0.75, 0);
   sillShape.lineTo(0, 0);
   sillShape.closePath();
 
@@ -1922,9 +1922,9 @@ export function createEnvironment(): EnvironmentRig {
       potGroup.visible = true;
       potGroup.position.set(-4.35, 0.0, -1.58);
       lampGroup.visible = true;
-      lampGroup.position.set(3.38, 0.0, -1.52);
+      lampGroup.position.set(4.91, 0.0, -1.35);
       deskBooks.visible = true;
-      deskBooks.position.set(4.65, 0.0, -1.72);
+      deskBooks.position.set(4.58, 0.0, -2.32);
       jarGroup.visible = true;
       jarGroup.position.set(2.62, 0.0, -1.68);
     } else {

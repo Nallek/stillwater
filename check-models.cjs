@@ -40,10 +40,12 @@ for(let t of [1,2,3]){
  c.setTankDimensionsForTier(t)
  water.rebuildForTier()
  sand.rebuildForTier()
- for(const id of ['mossCushion','vallisneria','javaFern','anubias','ludwigia','frogbit']){
+ for(const id of ['mossCushion','vallisneria','javaFern','anubias','ludwigia','frogbit','driftwood','lavaRock','riverStone','quartzPebbles','amphora','terracottaHide','almondLeaf']){
    decor.clearAndRebuild([])
    const ghost=decor.createGhostPreview(id)
-   if(sand.placedBoxes.length||sand.colliders.plantCapsules.length||sand.plantPickables.length)throw Error("leak "+id)
+   assert.ok(!sand.placedBoxes.length && !sand.plantPickables.length && !sand.placedPickables.length &&
+     !sand.shrimpPerches.length && !sand.stonePerches.length && !sand.plantPearlPoints.length &&
+     Object.values(sand.colliders).every(list=>!list.length), 'preview changed tank for '+id)
    const a=.57*t
    ghost.position.y=id==='frogbit'?c.WATER_Y+.008:c.sandHeightAt(0,0)
    ghost.rotation.y=a

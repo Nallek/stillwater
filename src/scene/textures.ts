@@ -176,9 +176,9 @@ export function createDriftwoodTexture(): THREE.CanvasTexture {
   const rand = seededRand(204);
 
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0, '#724d31');
-  grad.addColorStop(0.5, '#5d3d26');
-  grad.addColorStop(1, '#4b301d');
+  grad.addColorStop(0, '#bb8150');
+  grad.addColorStop(0.5, '#805333');
+  grad.addColorStop(1, '#532e20');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
@@ -212,7 +212,7 @@ export function createDriftwoodTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 3);
+  tex.anisotropy=4;
   return tex;
 }
 

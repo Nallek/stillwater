@@ -8,6 +8,7 @@ import { disposeSubtreeGeometries } from './scene/mergeUtils';
 import { createDecorSystem } from './scene/decor';
 import { createCreatures } from './scene/creatures';
 import { createInkPipeline } from './post/inkPipeline';
+import { createCozyCat, CatRig, CatActivity } from './scene/cat';
 import { MOODS } from './scene/constants';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -33,13 +34,27 @@ scene.add(models);
 const header = document.querySelector('header')!;
 const nav = document.querySelector('nav')!;
 const caption = document.querySelector('figcaption')!;
-const names:Record<string,string> = {
-  anubias:'Anubias barteri var. nana', mossCushion:'Taxiphyllum barbieri',
-  javaFern:'Microsorum pteropus', vallisneria:'Vallisneria spiralis',
-  frogbit:'Limnobium laevigatum', ludwigia:'Ludwigia repens'
+const names: Record<string, string> = {
+  anubias: 'Anubias barteri var. nana', mossCushion: 'Taxiphyllum barbieri',
+  javaFern: 'Microsorum pteropus', vallisneria: 'Vallisneria spiralis',
+  frogbit: 'Limnobium laevigatum', ludwigia: 'Ludwigia repens'
 };
-const options = CATALOG.filter(item => item.category !== 'decor');
+const groups = {
+  Fish: CATALOG.filter(x => ['rasbora', 'danio', 'gourami', 'corydoras'].includes(x.id)),
+  Invertebrates: CATALOG.filter(x => ['shrimp', 'blueShrimp', 'snail'].includes(x.id)),
+  Plants: CATALOG.filter(x => x.category === 'plants'),
+  Hardscape: CATALOG.filter(x => x.category === 'decor'),
+};
+const groupButtons = new Map<CatalogItem[], HTMLButtonElement>();
 const items: THREE.Object3D[] = [];
+let potato: CatRig | undefined;
+let portrait = false;
+const studio = new THREE.Group();
+let shelf: THREE.Mesh;
+const focus = new THREE.Vector3();
+const lastFocus = new THREE.Vector3();
+const look = new THREE.Vector3();
+let elapsed = 0, lastTime = 0;
 
 function button(text: string, parent: Element, callback: () => void) {
   const b = document.createElement('button');
@@ -56,44 +71,73 @@ function fit() {
   pipeline.resize(innerWidth, innerHeight, dpr);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  const columns = Math.min(items.length, items.length===4 && camera.aspect>2.25 ? 4 : camera.aspect < 1 || items.length===4 ? 2 : 3);
+  if (portrait) {
+    const room = Math.max(.38, 1 - (header.offsetHeight + nav.offsetHeight + 82) / innerHeight);
+    const range = Math.max(1.95 / room, 2.73 / camera.aspect) * 1.96;
+    camera.position.set(-.68, .34, .75).setLength(range);
+    orbit.target.set(0, 0, 0);
+    orbit.update();
+    invalidate();
+    return;
+  }
+  const columns = Math.min(items.length, (items.length === 4 && camera.aspect > 2.25 || items.length === 7 && camera.aspect > 1.2) ? 4 : camera.aspect < 1 || items.length === 4 ? 2 : 3);
   const rows = Math.ceil(items.length / columns);
-  items.forEach((root,i) => {
-    const n = Math.min(columns, items.length - columns*Math.floor(i / columns));
-    root.position.set((i%columns - (n-1)/2)*1.1, ((rows-1)/2 - Math.floor(i/columns)), 0);
+  items.forEach((root, i) => {
+    const n = Math.min(columns, items.length - columns * Math.floor(i / columns));
+    root.position.set((i % columns - (n - 1) / 2) * 1.1, ((rows - 1) / 2 - Math.floor(i / columns)), 0);
   });
-  orbit.target.set(0,0,0);
-  const single = items.length===1;
+  orbit.target.set(0, 0, 0);
+  const single = items.length === 1;
   const flat = !!items[0].userData.wide;
-  const extent = single ? (flat ? .74 : 1.05) : rows*.97;
-  const room = Math.max(.42, 1-(header.offsetHeight+nav.offsetHeight+70)/innerHeight);
-  camera.position.set(0,0,Math.max(extent/room,columns*1.11/camera.aspect)*1.94);
+  const extent = single ? (flat ? .74 : 1.05) : rows * .97;
+  const room = Math.max(.42, 1 - (header.offsetHeight + nav.offsetHeight + 70) / innerHeight);
+  camera.position.set(0, 0, Math.max(extent / room, columns * 1.11 / camera.aspect) * 1.94);
   orbit.update();
   invalidate();
 }
 
-function display(list: CatalogItem[]) {
-  for (const old of items) if (old.userData.plant) disposeSubtreeGeometries(old);
-  caption.textContent = list.length===1
-    ? names[list[0].id] ?? list[0].tagline.split(' · ')[0] : '';
-  models.clear();
+function clearDisplay() {
+  for (const old of items) if (old.userData.placeable) disposeSubtreeGeometries(old);
   items.length = 0;
+  models.clear();
   animals.clearPreview();
   decor.clearAndRebuild([]);
-  for (const [i, item] of list.entries()) {
+  nav.replaceChildren();
+  caption.textContent = '';
+  for (const b of header.querySelectorAll('button.active')) {
+    b.classList.remove('active');
+    b.setAttribute('aria-pressed', 'false');
+  }
+}
+
+function display(list: CatalogItem[]) {
+  clearDisplay();
+  portrait = false;
+  caption.textContent = list.length === 1
+    ? names[list[0].id] ?? list[0].tagline.split(' · ')[0] : '';
+  for (const [group, trigger] of groupButtons) {
+    const active = group.includes(list[0]);
+    trigger.classList.toggle('active', active);
+    trigger.setAttribute('aria-pressed', String(active));
+    if (active) {
+      nav.replaceChildren();
+      for (const item of group) button(item.name, nav, () => display([item]));
+    }
+  }
+  for (const item of list) {
     const root = new THREE.Group();
     const pivot = new THREE.Group();
     if (item.category === 'fauna') {
       animals.addCreature(item.id as Parameters<typeof animals.addCreature>[0]);
       const animal = animals.group.children.at(-1)!;
-      animal.position.set(0,0,0);
-      animal.rotation.set(0, -Math.PI*0.5, 0);
+      animal.position.set(0, 0, 0);
+      animal.rotation.set(0, -Math.PI * 0.5, 0);
       pivot.add(animal);
     } else {
-      root.userData.plant = true;
-      pivot.add(decor.createPlantModel(item.id as Parameters<typeof decor.createPlantModel>[0],i));
-      pivot.rotation.x = item.id === 'frogbit' ? 0.95 : 0.22;
-      pivot.rotation.y = 0.28;
+      root.userData.placeable = true;
+      pivot.add(decor.createPlaceableModel(item.id as Parameters<typeof decor.createPlaceableModel>[0]));
+      pivot.rotation.x = item.id === 'frogbit' ? .95 : item.id === 'almondLeaf' ? 1.1 : item.category === 'decor' ? .37 : .22;
+      pivot.rotation.y = item.id === 'terracottaHide' ? -.96 : item.id === 'amphora' ? .76 : .28;
     }
     const bounds = new THREE.Box3();
     pivot.updateMatrixWorld(true);
@@ -101,7 +145,7 @@ function display(list: CatalogItem[]) {
       if (m instanceof THREE.Mesh && m.material.visible) bounds.expandByObject(m, true);
     });
     const size = bounds.getSize(new THREE.Vector3());
-    root.userData.wide = size.y < size.x*.57;
+    root.userData.wide = size.y < size.x * .57;
     pivot.position.copy(bounds.getCenter(new THREE.Vector3())).negate();
     root.add(pivot);
     root.scale.setScalar(0.95 / Math.max(size.x, size.y, size.z, 0.01));
@@ -113,27 +157,83 @@ function display(list: CatalogItem[]) {
   }
   fit();
 }
-button('Fish',header,()=>display(options.filter(x=>['rasbora','danio','gourami','corydoras'].includes(x.id))));
-button('Invertebrates',header,()=>display(options.filter(x=>['shrimp','blueShrimp','snail'].includes(x.id))));
-button('Plants',header,()=>display(options.filter(x=>x.category==='plants')));
-button('Reset view',header,fit);
-button('Background',header,()=>{
+for (const [name, group] of Object.entries(groups)) {
+  groupButtons.set(group, button(name, header, () => display(group)));
+}
+const poseLabels: Record<CatActivity, string> = {
+  watching: 'Watch fish', sleeping: 'Nap', rolled: 'Belly up',
+  windowsill: 'Windowsill', strolling: 'Stroll', standing: 'Stand',
+};
+const poseButtons = new Map<CatActivity, HTMLButtonElement>();
+const catTab = button('Potato', header, showPotato);
+function showPotato() {
+  clearDisplay();
+  portrait = true;
+  catTab.classList.add('active');
+  catTab.setAttribute('aria-pressed', 'true');
+  if (!potato) {
+    potato = createCozyCat();
+    potato.setAutoMode(false);
+    studio.add(potato.group);
+    shelf = new THREE.Mesh(new THREE.BoxGeometry(2.42, .105, .84),
+      new THREE.MeshStandardMaterial({ color: 0x995832 }));
+    shelf.position.set(2.83, 1.177, -2.978);
+    studio.add(shelf);
+  }
+  models.add(studio);
+  lastTime = 0;
+  poseButtons.clear();
+  for (const pose of Object.keys(poseLabels) as CatActivity[]) {
+    poseButtons.set(pose, button(poseLabels[pose], nav, () => potato!.setPose(pose)));
+  }
+  button('Pet', nav, () => potato!.pet());
+  fit();
+}
+
+function renderPotato(now: number) {
+  if (!potato) return;
+  const dt = lastTime ? Math.min((now - lastTime) * .001, .05) : 0;
+  elapsed += dt;
+  look.set(.16, 1.1 + .51 * Math.cos(elapsed * 1.11), .9 * Math.sin(elapsed * .66));
+  potato.update(elapsed, dt, look);
+  const root = potato.pickables[0].parent!;
+  shelf.visible = root.position.z < -.48;
+  focus.copy(root.position).add(potato.pickables[0].position);
+  focus.z -= .12;
+  focus.y += .045;
+  if (!lastTime) lastFocus.copy(focus);
+  lastFocus.lerp(focus, 1 - Math.exp(-dt * 11));
+  studio.position.copy(lastFocus).negate();
+  const pose = potato.getActivity();
+  for (const [key, b] of poseButtons) {
+    if (b.classList.contains('active') === (key === pose)) continue;
+    b.classList.toggle('active', key === pose);
+    b.setAttribute('aria-pressed', String(key === pose));
+  }
+  lastTime = now;
+}
+
+button('Reset view', header, fit);
+button('Background', header, () => {
   const bg = scene.background as THREE.Color;
-  bg.setHex(bg.getHex()===0x234b49 ? 0xe5dfc9 : 0x234b49);
+  bg.setHex(bg.getHex() === 0x234b49 ? 0xe5dfc9 : 0x234b49);
   invalidate();
 });
-for (const item of options) button(item.name,nav,()=>display([item]));
-window.addEventListener('resize',fit);
+window.addEventListener('resize', fit);
 // Only draw during a change, including the damping frames after a drag.
 let pending = false;
-function invalidate(){
+function invalidate() {
   if (pending) return;
   pending = true;
-  requestAnimationFrame(() => {
+  requestAnimationFrame((now) => {
     pending = false;
     orbit.update();
-    pipeline.render(scene,camera,0);
+    if (portrait) renderPotato(now);
+    pipeline.render(scene, camera, elapsed);
+    if (portrait) invalidate();
   });
 }
 orbit.addEventListener('change', invalidate);
-display(options.filter(x=>['rasbora','danio','gourami','corydoras'].includes(x.id)));
+const subject = location.hash.slice(1);
+if (subject.toLowerCase() === 'potato') showPotato();
+else display(Object.entries(groups).find(([name]) => name.toLowerCase() === subject.toLowerCase())?.[1] ?? groups.Fish);
