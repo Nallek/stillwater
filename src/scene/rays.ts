@@ -49,8 +49,8 @@ export function ray(id:'eagle'|'southern'|'ribbonRay'){
     o.y-=.009;
     trim.oval(o,.039,.051,.079,sand,14,24);
     const dir=new V(s*.76,.76,.31).normalize();
-    const at=o.clone().addScaledVector(dir,.043);
-    lens(eyes,at,dir,blue?.022:.019,blue?'#e3a128':'#ab9764',.53);
+    const at=o.clone().addScaledVector(dir,.047);
+    lens(eyes,at,dir,blue?.022:.019,blue?'#e3a128':'#ab9764',.48,.764);
     if(s>0)root.userData.focus=at.toArray();
     // Raised spiracle behind each eye.
     const hole=o.clone().add(new V(s*.009,.026,-.065));

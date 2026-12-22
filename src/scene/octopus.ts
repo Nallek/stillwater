@@ -60,11 +60,12 @@ export function octopus(ring:boolean){
     skin.oval(brow,.078,.081,.082,red,14,25);
     const n=new V(s*.805,.1,.58).normalize();
     const o=brow.clone().addScaledVector(n,.071);
-    lens(eyes,o,n,.039,ring?'#e29f23':'#ffb52c',.245);
+    lens(eyes,o,n,.042,ring?'#cc932e':'#d69d57',.226,.798,.8);
     if(s>0)root.userData.focus=o.toArray();
     const across=new V(-n.z,0,n.x);
-    folds.tube(t=>o.clone().addScaledVector(across,.047*cos(t*tau)).add(new V(0,.035*sin(t*tau),0)),
-      t=>.011+.004*sin(t*tau),t=>mix(red,cream,.46+.27*sin(t*tau)),31,9);
+    folds.tube(t=>o.clone().addScaledVector(across,.049*cos(t*tau)).add(new V(0,.032*sin(t*tau)+.004*cos(2*t*tau),0)),
+      t=>.009+.003*sin(t*tau)+.0018*cos(t*tau*7),
+      (t,a)=>mix(red,cream,.23+.17*sin(t*tau)+.056*sin(49*t+a*2)),49,12);
     for(let j=-1;j<2;j++){
       const horn=brow.clone().addScaledVector(across,j*.033);
       skin.tube(t=>horn.clone().add(new V(s*.033*t,(ring?.078:.113-.026*j*j)*t,.017*t*t)),

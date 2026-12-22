@@ -1,6 +1,7 @@
 // Specimen review at /models.html. Uses the actual rigs without touching saves.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { naturalHistory } from './game/naturalHistory';
 import { seaTime } from './scene/pigment';
 import { isCritter, isOcean } from './game/critters';
 import { studyAngles } from './scene/tideLife';
@@ -48,7 +49,7 @@ const names: Record<string, string> = {
 const groups = {
   Sharks: CATALOG.filter(x=>['blacktip','hammerhead','whale'].includes(x.id)),
   Rays: CATALOG.filter(x=>['eagle','southern','ribbonRay'].includes(x.id)),
-  Dens: CATALOG.filter(x=>['giantPacific','blueRing','greenMoray','zebraMoray'].includes(x.id)),
+  Dens: CATALOG.filter(x=>['giantPacific','blueRing','greenMoray','zebraMoray','gardenEel'].includes(x.id)),
   Fish: CATALOG.filter(x => ['rasbora', 'danio', 'gourami', 'corydoras'].includes(x.id)),
   Shoals: CATALOG.filter(x => GUIDE_IDS.slice(0, 7).some(id => id === x.id)),
   Showpieces: CATALOG.filter(x => GUIDE_IDS.slice(7,14).some(id => id === x.id)),
@@ -71,7 +72,7 @@ let potato: CatRig | undefined;
 let portrait = false, flowing = false;
 let closeEye:THREE.Vector3|undefined;
 let eyeRange=.47;
-const eyeSubjects = ['cuttle','giantPacific','greenMoray','hammerhead','ribbonRay','mantis','pacific','cardinal','wrasse','mandarin','panda','discus','betta','shark'];
+const eyeSubjects = ['cuttle','giantPacific','greenMoray','gardenEel','hammerhead','ribbonRay','mantis','pacific','cardinal','wrasse','mandarin','panda','discus','betta','shark'];
 const eyeList = eyeSubjects.map(id=>CATALOG.find(item=>item.id===id)!);
 const studio = new THREE.Group();
 let shelf: THREE.Mesh;
@@ -211,7 +212,7 @@ function display(list: CatalogItem[], study=false) {
       const subject=pivot.children[0];
       if(subject.userData.focus){
         closeEye=subject.localToWorld(new THREE.Vector3().fromArray(subject.userData.focus));
-        eyeRange=item.id==='giantPacific'?.51:item.id==='hammerhead'?.72:.53;
+        eyeRange=item.id==='gardenEel'?.52:item.id==='giantPacific'?.51:item.id==='hammerhead'?.72:.53;
       }else if(eye){
         const p=eye.geometry.attributes.position;
         closeEye=eye.localToWorld(new THREE.Vector3(p.getX(0),p.getY(0),p.getZ(0)));
@@ -229,6 +230,46 @@ for (const [name, group] of Object.entries(groups)) {
   groupButtons.set(group, button(name, header, () => display(group)));
 }
 const eyesTab=button('Eyes',header,()=>display([eyeList[0]],true));
+const guide=document.querySelector<HTMLDialogElement>('#habits')!;
+const search=guide.querySelector<HTMLInputElement>('#habit-search')!;
+const results=guide.querySelector('#habit-list')!;
+const count=guide.querySelector('#habit-count')!;
+const entries=CATALOG.filter(item=>Object.hasOwn(naturalHistory,item.id))
+  .sort((a,b)=>a.name.localeCompare(b.name));
+function filterGuide(){
+  const q=search.value.trim().toLowerCase().split(/\s+/)
+    .map(word=>word.replace(/octopuses$/,'octopus').replace(/ies$/,'y').replace(/s$/,'').replace(/ing$/,''));
+  results.replaceChildren();
+  for(const item of entries){
+    const note=naturalHistory[item.id as keyof typeof naturalHistory];
+    const alias=item.id.endsWith('Moray')?'moray eel':item.id==='gardenEel'?'eel':item.id==='cuttle'?'cuttlefish':'';
+    const words=(item.name+' '+item.tagline+' '+alias+' '+note).toLowerCase().split(/[^a-z0-9]+/);
+    if(!q.every(term=>words.some(word=>word.startsWith(term))))continue;
+    const row=button('',results,()=>{guide.close();display([item]);});
+    row.style.setProperty('--swatch',item.accentColor);
+    const name=document.createElement('b'),arrow=document.createElement('i'),text=document.createElement('span');
+    name.textContent=item.name;
+    arrow.textContent='↗';
+    arrow.setAttribute('aria-hidden','true');
+    text.textContent=note;
+    row.append(name,arrow,text);
+  }
+  count.textContent=results.childElementCount+' of '+entries.length;
+  if(!results.childElementCount){
+    const empty=document.createElement('p');
+    empty.textContent='No matches. Try a name or a shorter word.';
+    results.appendChild(empty);
+  }
+  guide.scrollTop=0;
+}
+function openGuide(){
+  filterGuide();
+  guide.showModal();
+  search.select();
+}
+guide.querySelector('button')!.addEventListener('click',()=>guide.close());
+search.addEventListener('input',filterGuide);
+button('Behaviour',header,openGuide);
 const poseLabels: Record<CatActivity, string> = {
   watching: 'Watch fish', sleeping: 'Nap', rolled: 'Belly up',
   windowsill: 'Windowsill', strolling: 'Stroll', standing: 'Stand',
@@ -315,6 +356,7 @@ function invalidate() {
 orbit.addEventListener('change', invalidate);
 const subject = location.hash.slice(1);
 if (subject.toLowerCase() === 'potato') showPotato();
+else if(subject.toLowerCase()==='habits'){display(groups.Fish);openGuide();}
 else if (subject.toLowerCase()==='eyes') display([eyeList[0]],true);
 else if (subject && CATALOG.some(item => item.id === subject)) display(CATALOG.filter(item => item.id === subject));
 else display(Object.entries(groups).find(([name]) => name.toLowerCase() === subject.toLowerCase())?.[1] ?? groups.Fish);

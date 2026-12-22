@@ -1506,7 +1506,7 @@ body.ocean .companion-settings, body.ocean .home-only { display:none; }
   border-radius:32px; border:1px solid #c5fff74d; color:#fff8de; background:#092637ce;
   box-shadow:0 3px 14px #10354d55; backdrop-filter:blur(12px); max-width:96vw;
 }
-#dive-tools div {text-align:center; width:min(220px,47vw); line-height:1.14; }
+#dive-tools div {text-align:center; width:min(282px,47vw); line-height:1.19; }
 #dive-tools strong {font:17px Georgia,serif; display:block;}
 #dive-tools small {display:block;font-style:italic;color:#aadede;font-size:12px;margin-top:2px}
 #dive-tools button {color:inherit; background:none; border:0; border-radius:24px; font:25px Georgia,serif;
@@ -1517,6 +1517,6 @@ body.ocean .companion-settings, body.ocean .home-only { display:none; }
   .ocean #app #enter-dive {bottom:calc(84px + env(safe-area-inset-bottom))!important;
     left:50%;right:auto!important; transform:translateX(-50%);white-space:nowrap}
   #dive-tools strong {font-size:15px}
-  #dive-tools small {font-size:11px}
+  #dive-tools small {font-size:11px; min-height:2.38em; text-wrap:balance}
   #dive-tools #exit-dive {padding:0 10px}
 }

@@ -1,7 +1,7 @@
 import type { CatalogItem } from './catalog';
 import type { Colony, Formation } from './reef';
 
-export type Gait = 'drift' | 'hitch' | 'scuttle' | 'creep' | 'hover' | 'octopus' | 'moray' | 'ray' | 'shark';
+export type Gait = 'burrow' | 'drift' | 'hitch' | 'scuttle' | 'creep' | 'hover' | 'octopus' | 'moray' | 'ray' | 'shark';
 function animal(name:string, latin:string, color:string, gait:Gait, role:string,
   favorite:Colony|Formation, cost:number, load:number, scale:number, flow:number,
   names:string, activity:string, note:string) {
@@ -45,12 +45,15 @@ export const critters = {
   blueRing: animal('Greater Blue-ringed Octopus','Hapalochlaena lunulata','#e39b36','octopus','Reef crevices','rock',65,2,.57,.85,
     'Indigo Cirrus','Probing a crevice',
     'Look closely at the dark borders of the little blue rings. The eye has a narrow horizontal pupil and a raised rim of skin.'),
+  gardenEel: animal('Spotted Garden Eel','Heteroconger hassi','#d3bb84','burrow','Plankton picker','rock',27,.74,1.05,1.25,
+    'Sesame Pepper Freckle Soba Speckle Dot Miso Chia Lark Rice Pip Bean','Leaning into the current',
+    'Each eel keeps its tail in its own burrow. Watch the colony reach for passing plankton. When a fish swims low overhead, the nearest eels vanish into the sand and slowly reappear.'),
   greenMoray: animal('Green Moray','Gymnothorax funebris','#88933b','moray','Reef crevices','arch',84,5,1.38,.85,
     'Olive','Pumping water across its gills',
-    'The rhythmic gape moves water across the gills. A continuous dorsal fin follows the body as a bending wave travels back from the head.'),
+    'This ambush hunter rests in a rocky den. The rhythmic gape moves water across the gills. A continuous dorsal fin follows the body as a bending wave travels back from the head.'),
   zebraMoray: animal('Zebra Moray','Gymnomuraena zebra','#613625','moray','Rocky den','rock',79,4,1.04,.85,
-    'Clove Anise','Threading between outcrops',
-    'Look for small tubular nostrils at the blunt snout. Thin ivory bands wrap all the way around the dark body.'),
+    'Clove Anise','Watching from a crevice',
+    'Zebra morays spend much of the day under cover and investigate passing prey from a rocky den. Look for small tubular nostrils at the blunt snout. Thin ivory bands wrap all the way around the dark body.'),
   pacific: animal('Pacific Seahorse','Hippocampus ingens','#ee9834','hitch','Seahorse','fan',46,1.5,1,.85,
     'Ginger Wisp Miel Chai','Sculling beside a sea fan',
     'A rippling fin on the back keeps this horse upright. Follow the broken gold ridges down the belly to the tightly wound tip of its tail.'),

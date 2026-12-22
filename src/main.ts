@@ -676,7 +676,7 @@ const hud = createHud(eco, {
     const rz = (Math.random() - 0.5) * 0.9;
     waterRig.triggerRipple(rx, rz, 1.15);
     creaturesRig.spawnBubbleBurst(rx, 1.55, rz, 6);
-    creaturesRig.notifyWaterAeration();
+    creaturesRig.notifyWaterAeration(rx,rz);
     eco.onActiveRipple();
     soundscape.playRipple();
   },
@@ -918,7 +918,7 @@ clearCardIfSelected = (id: string) => {
   }
 };
 
-// A field-card-free tracking camera for the five ocean halls. Follow one
+// A field-card-free tracking camera for the ocean halls. Follow one
 // individual per species. The player can orbit it and resume with the arrows.
 let diving=false,diveLocked=false;
 let subject:ReturnType<typeof creaturesRig.oceanSubjects>[number]|undefined;
@@ -944,10 +944,11 @@ function dive(by=1){
   const index=roster.findIndex(a=>a.speciesId===subject?.speciesId);
   const next=index<0?0:(index+by+roster.length)%roster.length;
   subject=roster[next];
-  if(!isOcean(subject.speciesId))return;
+  if(!isOcean(subject.speciesId)&&subject.speciesId!=='gardenEel')return;
   const info=critters[subject.speciesId];
   diveName.textContent=info.name;
-  diveLatin.textContent=info.latin;
+  diveLatin.title=info.latin;
+  diveLatin.textContent=subject.activity;
   document.body.classList.add('diving');
   diveLocked=diving=true;
   cameraLerpActive=followSelected=false;
@@ -1123,7 +1124,7 @@ canvas.addEventListener('pointerup', (e) => {
     const pt = waterHits[0].point;
     waterRig.triggerRipple(pt.x, pt.z, 1.0);
     creaturesRig.spawnBubbleBurst(pt.x, pt.y - 0.14, pt.z, 4);
-    creaturesRig.notifyWaterAeration();
+    creaturesRig.notifyWaterAeration(pt.x,pt.z);
     eco.onActiveRipple();
     soundscape.playRipple();
     return;
@@ -1425,15 +1426,18 @@ function animate() {
   if (drifting && (activePlacement||followSelected)){
     setDrift(false);hud.setCameraLabel('Detail');
   }
-  if(diving&&subject&&isOcean(subject.speciesId)){
+  if(diving&&subject&&(isOcean(subject.speciesId)||subject.speciesId==='gardenEel')){
     if(!creaturesRig.getCreaturePosition(subject.id,followPos))dive();
     else {
       const info=critters[subject.speciesId],s=info.scale;
+      if(diveLatin.textContent!==subject.activity)diveLatin.textContent=subject.activity;
       const ray=info.gait==='ray',oct=info.gait==='octopus';
       if(oct)followPos.y+=s*.231;
       const landscape=camera.aspect>1;
-      const distance=Math.max(1.41,s*(oct?landscape?2.06:2.34:landscape?2.64:2.92));
-      const pitch=ray?.615:oct?.36:.064;
+      const colony=subject.speciesId==='gardenEel',den=info.gait==='moray';
+      if(colony)followPos.y=Math.max(.45,sandHeightAt(followPos.x,followPos.z)+.39*s);
+      const distance=colony?(landscape?1.93:2.48):den?(landscape?1.53:1.84)*s:Math.max(1.41,s*(oct?landscape?2.06:2.34:landscape?2.64:2.92));
+      const pitch=ray?.615:oct?.36:colony?.28:den?.14:.064;
       const step=1-Math.exp(-dt*4.65);
       if(diveLocked){
         const bearing=.29*Math.sin(elapsed*.235);

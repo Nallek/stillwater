@@ -1,9 +1,12 @@
 import { CritterId, critters, critterIds, isCritter, isOcean } from '../game/critters';
 import { scales } from './pigment';
+import { isResident } from './burrows';
+import { forage, newRoutine } from './routines';
 import { makeCritter, placeCritter, updateTide } from './tideLife';
 import { activeHabitat } from '../game/habitats';
 import * as THREE from 'three';
-import { fishEyes } from './eyes';
+import { fishEyes,orbitSize,eyeProfile } from './eyes';
+import { cornea } from './cornea';
 import { bodies, bodyQuads } from './fishSculpts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FaunaItemId, emptyFaunaCounts, faunaLoad, grazerDemand, getCatalogItem, getEffectiveMaxCount } from '../game/catalog';
@@ -89,11 +92,11 @@ export interface CreaturesRig {
     opts?: Partial<SavedCreatureRecord> & { spawnNear?: THREE.Vector3 }
   ) => { id: string; name: string };
   exportCreatures: () => SavedCreatureRecord[];
-  oceanSubjects: () => {speciesId:CritterId,id:string}[];
+  oceanSubjects: () => {speciesId:CritterId,id:string,activity:string}[];
   getFaunaCounts: () => Record<FaunaItemId, number>;
   dropFood: (x?: number, z?: number, count?: number) => void;
   spawnBubbleBurst: (x: number, y: number, z: number, count?: number) => void;
-  notifyWaterAeration: () => void;
+  notifyWaterAeration: (x?:number,z?:number) => void;
   getPickables: () => THREE.Object3D[];
   getCreatureSnapshot: (id: string, eco: EcosystemState) => CreatureSnapshot | null;
   getCreaturePosition: (id: string, out: THREE.Vector3) => boolean;
@@ -292,6 +295,8 @@ function swimHeight(id: SpeciesId, index: number) {
 }
 
 interface FishAgent extends IndividualMeta {
+  speciesId:SwimmerId;
+  routine:ReturnType<typeof newRoutine>;
   root: THREE.Group;
   bodyPivot: THREE.Group;
   tailPivot: THREE.Group;
@@ -1546,8 +1551,8 @@ function colorizeGeo(src: THREE.BufferGeometry, hex: string): THREE.BufferGeomet
 
 const sharedVertexEyeMat = new THREE.MeshStandardMaterial({
   vertexColors: true,
-  roughness: 0.14,
-  metalness: 0.24,
+  roughness: 0.27,
+  metalness: 0,
 });
 
 interface FishSpeciesAssets {
@@ -1583,7 +1588,10 @@ function getFishSpeciesAssets(species: SwimmerId): FishSpeciesAssets {
   const finTex = fresh ? freshwaterMap(species, 'fin') : getFishFinTexture(species);
 
   const hueVariants = [-0.018, 0, 0.018];
-  const {nose, gill} = fresh ? forms[species] : bodies[species];
+  const {nose,gill,eye} = fresh ? forms[species] : bodies[species];
+  const [width,height,,,hood]=eyeProfile(species);
+  const orbit=orbitSize(species,eye[2]);
+  const socket=new THREE.Vector4((nose-eye[0])*.001,eye[1]*.001,orbit*width,orbit*height*(1-.32*hood));
   const bodyMats = hueVariants.map((h) => {
     const tint = new THREE.Color('#ffffff').offsetHSL(h * 0.65, 0.02, h * 0.2);
     return scales(new THREE.MeshStandardMaterial({
@@ -1594,7 +1602,7 @@ function getFishSpeciesAssets(species: SwimmerId): FishSpeciesAssets {
       color: tint,
       roughness: isDanio ? 0.24 : isGourami ? 0.26 : 0.30,
       metalness: isDanio ? 0.16 : isGourami ? 0.14 : 0.08,
-    }), (gill-nose)*.001, isReefFish(species)||isCory);
+    }), (gill-nose)*.001, isReefFish(species)||isCory,socket);
   });
   const finMats = hueVariants.map((h) => {
     const tint = new THREE.Color('#ffffff').offsetHSL(h * 0.65, 0.02, h * 0.2);
@@ -1793,7 +1801,7 @@ function buildFishMesh(species: SwimmerId, hueShift: number, sizeScale: number, 
   bodyPivot.add(bodyMesh);
 
   // Unified vertex-colored eyes (1 draw call instead of 6!)
-  const eyesMesh = new THREE.Mesh(assets.eyesGeo, sharedVertexEyeMat);
+  const eyesMesh = new THREE.Mesh(assets.eyesGeo, cornea);
   eyesMesh.name='fishEyes';
   eyesMesh.userData.skipOutline = true;
   bodyPivot.add(eyesMesh);
@@ -1941,10 +1949,7 @@ function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp' | 'cleaner'): S
   const shEyePair = colorizeGeo(mergeTwoSides(new THREE.SphereGeometry(0.0052, 12, 8).scale(
     species==='cleaner'?1.25:1, species==='blueShrimp'?1.13:.94, species==='cleaner'?1.47:1.09
   ), .013, .065, .074), species==='blueShrimp'?'#21173d':species==='cleaner'?'#1e1828':'#211110');
-  const shGlintPair = colorizeGeo(mergeTwoSides(new THREE.SphereGeometry(0.0011, 7, 5), 0.017, 0.067, 0.076), '#ffffff');
-  const eyesGeo = mergeGeometries([shEyePair, shGlintPair], false) ?? shEyePair;
-  shEyePair.dispose();
-  shGlintPair.dispose();
+  const eyesGeo = shEyePair;
 
   const antMat = new THREE.MeshBasicMaterial({
     color: species==='cleaner'?'#fffdf4':isBlue ? '#659ecb' : '#cf6f49',
@@ -2265,7 +2270,7 @@ export function createCreatures(
     if (isCritter(species)) {
       const rig=makeCritter(species,tide.length);
       const info=critters[species];
-      const baseScale=info.scale*(.94+(tide.length%3)*.044);
+      const baseScale=(species==='gardenEel'&&activeHabitat&&!activeHabitat.ocean?.67:info.scale)*(.94+(tide.length%3)*.044);
       const hitMesh=makeHitSphere(rig.radius,identity.id);
       if(rig.floor) hitMesh.scale.y=rig.above*.71;
       if(info.gait==='octopus')hitMesh.scale.set(.62,.38,.62);
@@ -2337,6 +2342,7 @@ export function createCreatures(
           (guide?.speed ?? (species === 'gourami' ? 0.56 : species === 'corydoras' ? 0.78 : species === 'danio' ? 0.96 : 0.84)) +
           (idx % 4) * 0.05,
         preferredY: defaultY,
+        routine:newRoutine(),
         nearbyFriends: fishes.length,
       });
       spawnBubbleBurst(startPos.x, startPos.y, startPos.z, 4);
@@ -3037,7 +3043,7 @@ export function createCreatures(
     group,
     addCreature,
     oceanSubjects(){
-      return tide.filter((a,i)=>isOcean(a.speciesId)&&i===tide.findIndex(b=>a.speciesId===b.speciesId));
+      return tide.filter((a,i)=>a.root.visible&&(isOcean(a.speciesId)||a.speciesId==='gardenEel')&&i===tide.findIndex(b=>b.root.visible&&a.speciesId===b.speciesId));
     },
     animateStudies(time) {
       for(const animal of tide)animal.animate(time);
@@ -3064,8 +3070,20 @@ export function createCreatures(
     getFaunaCounts,
     dropFood,
     spawnBubbleBurst,
-    notifyWaterAeration() {
+    notifyWaterAeration(x=0,z=0) {
+      for(const animal of tide){
+        if(!animal.initialized||!isResident(animal.speciesId))continue;
+        const d=Math.hypot(animal.home.x-x,animal.home.z-z);
+        if(d<1.88)animal.alarm=1.95-.36*d+.3*Math.cos(animal.phase);
+      }
       for (const f of fishes) {
+        const dist=Math.hypot(f.pos.x-x,f.pos.z-z);
+        if(dist<1.48&&WATER_Y-f.pos.y<1.17){
+          const dart=.23*(1-dist/1.48)/Math.max(.1,dist);
+          f.vel.x+=dart*(f.pos.x-x);
+          f.vel.z+=dart*(f.pos.z-z);
+          f.vel.y-=.144;
+        }
         f.happiness = Math.min(100, f.happiness + 3.0);
       }
     },
@@ -3163,7 +3181,7 @@ export function createCreatures(
         }
       }
 
-      if(tide.length)updateTide(tide,aquascape,foods,eco,clampedDt);
+      if(tide.length)updateTide(tide,aquascape,foods,eco,clampedDt,fishes);
 
       // 2. Update Fish (Solid Collisions + Silky Smooth Accumulated Fins!)
       // Each species follows its own centre of mass through the water column.
@@ -3193,7 +3211,8 @@ export function createCreatures(
         }
 
         if (nearestFood) {
-          fish.activity = 'Darting happily for food!';
+          fish.routine.pitch=0;
+          fish.activity = 'Closing in on a morsel';
           tmpVec.subVectors(nearestFood.pos, fish.pos).normalize();
           steer.addScaledVector(tmpVec, 1.45);
           if (nearestFoodDist < 0.14) {
@@ -3205,35 +3224,14 @@ export function createCreatures(
             spawnBubbleBurst(fish.pos.x, fish.pos.y, fish.pos.z, 2);
           }
         } else {
-          const guide = isGuideFish(fish.speciesId) ? FIELD_GUIDE[fish.speciesId] : null;
-          const isCory = fish.speciesId === 'corydoras' || guide?.zone === 'Sand';
-          const isGourami = fish.speciesId === 'gourami' || fish.speciesId === 'betta';
-          const school = shoals.get(fish.speciesId)!;
-          const lane = INNER_HALF_W * (isCory ? .69 : .59);
-          const sweep = time * (.42 / Math.sqrt(INNER_HALF_W)) * (guide?.speed ?? .89)
-            * (.69 + .31 * eco.current);
-          const orbitGoal = tmpVec.set(
-            Math.sin(sweep + (guide ? guide.scale * 17 : 0) + fish.phase * .13) * lane,
-            isCory
-              ? sandHeightAt(fish.pos.x, fish.pos.z) + (fish.speciesId === 'shark' ? .34 : .16) + Math.abs(Math.sin(time * 0.34 + fish.phase)) * 0.32
-              : fish.preferredY + Math.sin(time * (isGourami ? 0.24 : 0.36) + fish.phase) * (isGourami ? 0.14 : 0.2),
-            Math.cos(time * (isGourami ? 0.16 : 0.24) + fish.phase * 0.45) * (isCory ? 0.66 : 0.58)
-          );
-          // Re-evaluate after every move or removal, including a host that's
-          // just been picked up. Feed chases above still take priority.
-          const host=fish.speciesId==='clown' ? aquascape.placedBoxes.find(p=>p.id==='magnifica') : null;
-          if(host){
-            const b=host.bounds;
-            const t=time*.74+i*2.4+.14*Math.sin(fish.phase);
-            const sweepOut=.43+.58*Math.max(0,Math.sin(time*.27))**4;
-            orbitGoal.set((b.min.x+b.max.x)*.5+Math.cos(t)*sweepOut,
-              b.max.y+.19+.15*Math.cos(t*2.4),(b.min.z+b.max.z)*.5+Math.sin(t)*sweepOut);
-          }
-          steer.addScaledVector(orbitGoal.sub(fish.pos),host ? .98 : .34);
-
-          if (!isGourami) {
-            tmpVec.subVectors(school.sum, fish.pos);
-            steer.addScaledVector(tmpVec, isCory ? 0.12 : 0.2);
+          const habit=fish.routine;
+          forage(habit,fish.speciesId,fish.pos,tmpVec,aquascape,time,fish.phase,eco.current,fish.preferredY,fish.baseScale);
+          steer.addScaledVector(tmpVec.sub(fish.pos),habit.drive);
+          steer.addScaledVector(fish.vel,-habit.drag);
+          if(habit.company){
+            const school=shoals.get(fish.speciesId)!;
+            tmpVec.subVectors(school.sum,fish.pos);
+            steer.addScaledVector(tmpVec,habit.company);
           }
 
           let friends = 0;
@@ -3247,25 +3245,12 @@ export function createCreatures(
               steer.addScaledVector(tmpVec, (0.34 - dist) * 2.4);
             }
             if (dist < 0.72 && other.speciesId === fish.speciesId) {
-              steer.addScaledVector(other.vel, 0.18);
+              steer.addScaledVector(other.vel,habit.company*.65);
             }
           }
           fish.nearbyFriends = friends;
 
-          const slowGlide = Math.sin(time * 0.6 + fish.phase * 1.9);
-          fish.activity = host?'Circling the Magnificent Anemone':guide ? guide.activity : isCory
-            ? slowGlide < -0.25
-              ? 'Sifting sunlit sand with wiggling barbels'
-              : 'Hovering playfully over the sandbed'
-            : isGourami
-              ? slowGlide < -0.3
-                ? 'Testing leaves with golden feelers'
-                : 'Gliding serenely beneath floating shade'
-              : slowGlide < -0.55
-                ? 'Hovering curiously in a sunbeam'
-                : friends >= 3
-                  ? 'Schooling calmly with companions'
-                  : 'Exploring near the tall plants';
+          fish.activity=habit.activity||(friends>=2?'Turning with the shoal':'Exploring open water');
         }
 
         // Move small reef fish clear of the oncoming head and sweeping
@@ -3275,6 +3260,16 @@ export function createCreatures(
           if(kind!=='shark'&&kind!=='ray'&&kind!=='moray')continue;
           const scale=other.root.scale.x;
           const ray=kind==='ray';
+          if(kind==='moray'&&other.initialized){
+            _push.subVectors(fish.pos,other.home);
+            const dir=_closest.set(0,0,1).applyQuaternion(other.root.quaternion);
+            const u=THREE.MathUtils.clamp(_push.dot(dir),-1.26*scale,.24*scale);
+            _push.addScaledVector(dir,-u);
+            _push.y-=.32*scale;
+            const d=_push.length();
+            const clearance=.95*scale+fish.radius;
+            if(d<clearance&&d>.0001)steer.addScaledVector(_push,(clearance-d)*8.5/d);
+          }
           if(fish.pos.distanceToSquared(other.pos)>(scale*1.63+.76)**2)continue;
           _push.subVectors(fish.pos,other.pos);
           const dir=_closest.set(0,0,1).applyQuaternion(other.root.quaternion);
@@ -3318,8 +3313,8 @@ export function createCreatures(
         if (fish.pos.x < -INNER_HALF_W + wallMargin) steer.x += 1.8;
         if (fish.pos.z > INNER_HALF_D - wallMargin) steer.z -= 1.8;
         if (fish.pos.z < -INNER_HALF_D + wallMargin) steer.z += 1.8;
-        const minY = sandHeightAt(fish.pos.x, fish.pos.z) + (fish.speciesId === 'corydoras' || fish.speciesId === 'panda' ? 0.14 : 0.30);
-        const maxY = WATER_Y - 0.24;
+        const minY = sandHeightAt(fish.pos.x, fish.pos.z) + (fish.speciesId === 'corydoras' || fish.speciesId === 'panda' || fish.speciesId === 'mandarin' || fish.speciesId === 'ram' ? 0.14 : 0.30);
+        const maxY = WATER_Y - (fish.speciesId==='gourami'||fish.speciesId==='betta'?.138:.212);
         if (fish.pos.y < minY) steer.y += 2.1;
         if (fish.pos.y > maxY) steer.y -= 2.1;
 
@@ -3327,9 +3322,9 @@ export function createCreatures(
 
         const speedMod = nearestFood
           ? 1.45
-          : 0.72 + 0.28 * Math.sin(time * 0.55 + fish.phase * 1.7);
+          : fish.routine.pace*(.93+.07*Math.sin(time*.55+fish.phase*1.7));
         const maxSpeed = 0.38 * fish.speedScale * speedMod;
-        const minSpeed = 0.09 * fish.speedScale;
+        const minSpeed = .035 * fish.speedScale * speedMod;
         const curSpeed = fish.vel.length();
         if (curSpeed > maxSpeed) fish.vel.multiplyScalar(maxSpeed / curSpeed);
         else if (curSpeed < minSpeed && curSpeed > 0.0001) fish.vel.multiplyScalar(minSpeed / curSpeed);
@@ -3458,9 +3453,10 @@ export function createCreatures(
         fish.swimPhase += clampedDt * (2.1 + 2.6 * fish.speedScale + speed * 7.2);
         const wig = Math.sin(fish.swimPhase);
 
-        fish.tailPivot.rotation.y = wig * (0.19 + speed * 0.34);
+        fish.tailPivot.rotation.y = wig * (.066 + Math.min(.273,speed*.74));
+        fish.bodyPivot.rotation.x=THREE.MathUtils.damp(fish.bodyPivot.rotation.x,fish.routine.pitch,8,clampedDt);
         fish.bodyPivot.rotation.y = Math.sin(fish.swimPhase-1.22)*(.028+speed*.05);
-        const scull = Math.sin(fish.swimPhase*.68+.62)*.19;
+        const scull = Math.sin(fish.swimPhase*.68+.62)*(.232-.118*speed);
         fish.leftFin.rotation.y = scull;
         fish.rightFin.rotation.y = -scull;
         fish.leftFin.rotation.z = Math.sin(fish.swimPhase * 0.68) * 0.18;
@@ -3487,8 +3483,10 @@ export function createCreatures(
       for (let i = 0; i < shrimps.length; i++) {
         const sh = shrimps[i];
         const shSc = getGrowthScale(sh.ageDays, sh.baseScale);
-        sh.antL.rotation.y = Math.sin(time * 2.2 + sh.phase) * 0.15;
-        sh.antR.rotation.y = -Math.sin(time * 2.0 + sh.phase + 0.8) * 0.15;
+        const cleaner=sh.speciesId==='cleaner';
+        const client=cleaner&&fishes.find(f=>f.pos.distanceToSquared(sh.pos)<.46);
+        sh.antL.rotation.y = Math.sin(time * (client?6.1:2.2) + sh.phase) * (client?.29:.15);
+        sh.antR.rotation.y = -Math.sin(time * (client?5.5:2) + sh.phase + .8) * (client?.26:.15);
 
         sh.happiness = THREE.MathUtils.lerp(sh.happiness, evaluateShrimpTargetHappiness(sh, eco), clampedDt * 0.4);
         const grazerFoodTarget =
@@ -3523,16 +3521,20 @@ export function createCreatures(
           sh.root.position.copy(sh.pos);
           sh.root.rotation.set(0, curYaw, 0);
         } else if (sh.mode === 'graze') {
-          sh.activity = sh.speciesId==='cleaner'?'Sweeping the reef with white antennae':
+          sh.activity = cleaner?(client?'Waving antennae at a passing fish':'Waiting at a cleaning station'):
             sh.ageDays < 4 ? 'Tiny shrimplet grazing velvet moss!' : 'Grazing velvet moss & biofilm';
-          sh.timer -= clampedDt;
+          sh.timer -= clampedDt*(cleaner?(client?0:.18):1);
           sh.legPhase += clampedDt * 11.5;
           sh.legsGroup.position.y = Math.sin(sh.legPhase) * 0.0025;
 
           const anchor = perches[sh.currentPerch % perches.length];
           const nudgeX = Math.sin(time * 0.55 + sh.phase) * 0.014;
           const nudgeZ = Math.cos(time * 0.48 + sh.phase) * 0.012;
-          const curYaw = sh.yaw + Math.sin(time * 0.38 + sh.phase) * 0.24;
+          if(client){
+            const target=Math.atan2(client.pos.x-sh.pos.x,client.pos.z-sh.pos.z);
+            sh.yaw+=Math.atan2(Math.sin(target-sh.yaw),Math.cos(target-sh.yaw))*clampedDt*2.74;
+          }
+          const curYaw = sh.yaw + Math.sin(time * 0.38 + sh.phase) * (client?.027:.24);
           sh.pos.set(anchor.x + nudgeX, anchor.y, anchor.z + nudgeZ);
 
           // Multi-point nose/body/tail guarantee: if head or tail ever touches wood/stone/glass, push cleanly clear!
@@ -3634,7 +3636,9 @@ export function createCreatures(
 
       // 4. Update Snails (Glass snail strictly clamped inside glass + stone snail cleanly seated!)
       for (const sn of snails) {
-        sn.angle += sn.speed * clampedDt;
+        const rasp=(.5+.5*Math.sin(time*.73+sn.angle*2))**3;
+        sn.angle += sn.speed * clampedDt * (.18+.81*(1-rasp));
+        sn.activity=rasp>.53?'Rasping a patch of biofilm':sn.mode==='stone'?'Grazing along a stone':'Gliding across the inside of the glass';
         sn.eyeL.rotation.z = 0.25 + Math.sin(time * 1.8) * 0.1;
         sn.eyeR.rotation.z = -0.25 - Math.sin(time * 1.7 + 0.6) * 0.1;
         sn.happiness = THREE.MathUtils.lerp(sn.happiness, evaluateSnailTargetHappiness(eco), clampedDt * 0.4);

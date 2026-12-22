@@ -134,6 +134,19 @@ for (const id of FAUNA_IDS){
  const obj=animals.group.children.at(-1)
  obj.position.set(0,0,0);obj.rotation.set(0,0,0);obj.scale.setScalar(1)
  const tris=validate(obj)
+ const eyes=obj.getObjectByName('fishEyes')
+ if(eyes){
+   const {position,aperture,normal}=eyes.geometry.attributes
+   assert.equal(aperture.count,position.count,id+' aperture')
+   const n=position.count/2
+   for(let i=0;i<n;i++){
+     close(position.getX(i),-position.getX(i+n))
+     close(position.getY(i),position.getY(i+n))
+     close(position.getZ(i),position.getZ(i+n))
+     assert.ok(aperture.getZ(i)>.4&&aperture.getZ(i)<.85)
+     assert.ok(normal.getX(i)>-.1,id+' inverted lens')
+   }
+ }
  let bounds=new T.Box3()
  obj.traverse(m=>{ if(m.isMesh&&m.material.visible)bounds.expandByObject(m,true)})
  console.log(id,tris,'tris',bounds.min.y.toFixed(4),bounds.max.y.toFixed(4))
@@ -231,6 +244,10 @@ for(const id of ['blueRing','giantPacific']){
 }
 const { isMarine, colonyIds } = require('./src/game/reef.ts')
 const allItems = require('./src/game/catalog.ts').CATALOG
+const {naturalHistory}=require('./src/game/naturalHistory.ts')
+assert.deepEqual(new Set(Object.keys(naturalHistory)), new Set([...FAUNA_IDS,...colonyIds]))
+for(const [id,note] of Object.entries(naturalHistory))assert.ok(note.length>42&&allItems.some(x=>x.id===id),id)
+console.log('checked',Object.keys(naturalHistory).length,'animal behaviour notes')
 const reefSeen = new Set()
 const featured = new Set()
 for(const h of HABITATS) {
@@ -280,7 +297,51 @@ for(const h of HABITATS) {
     for(let i=0;i<n;i++) ids.push(animals.addCreature(id).id)
     featured.add(id)
   }
+  if(h.ocean){
+    const targets=animals.oceanSubjects()
+    for(const id of ['gardenEel','greenMoray','zebraMoray']){
+      if(!h.residents[id])continue
+      const group=targets.filter(a=>a.speciesId===id)
+      assert.equal(group.length,1,h.name+' missing tour subject '+id)
+      const present=animals.group.children.filter(a=>a.visible&&a.getObjectByName(id==='gardenEel'?'sandLip':'den'))
+      const total=id==='gardenEel'?h.residents[id]:(h.residents.greenMoray||0)+(h.residents.zebraMoray||0)
+      assert.equal(present.length,total,h.name+' buried resident '+id)
+      for(const obj of present)close(obj.position.y,c.sandHeightAt(obj.position.x,obj.position.z))
+    }
+  }
   animals.onTankTierChanged(h.tier)
+  // Follow the actual head through a local disturbance. The point the
+  // camera follows moves, but the tail and the lip of the burrow stay put.
+  if(h.id==='meadow'||h.id==='arches'){
+    const a=animals.oceanSubjects()[0]
+    const garden=h.id==='meadow', home=a.home.clone(),start=a.pos.clone()
+    const untouched=garden?animals.group.children.filter(x=>x.getObjectByName('sandLip')&&x.position.distanceTo(home)>2.1):[]
+    animals.notifyWaterAeration(home.x,home.z)
+    for(let i=0;i<13;i++)animals.update(i/30,1/30,sim.state)
+    close(a.root.position.distanceTo(home),0)
+    if(garden){
+      assert.ok(a.pos.y<home.y+.065,'failed to retreat')
+      assert.ok(untouched.length>=2,'colony needs space outside the ripple')
+      assert.ok(untouched.some(x=>x.getObjectByName('burrow').visible),'distant eels also retreated')
+    }else assert.ok(a.pos.distanceTo(start)>.077,'moray stayed out')
+    for(let i=13;i<163;i++)animals.update(i/30,1/30,sim.state)
+    close(a.root.position.distanceTo(home),0)
+    if(garden){
+      // Isolate recovery from incidental shadows of the random fish spawns.
+      for(let i=0;i<92;i++)from('burrows').attend(a,[a],[],1/30,1.25,false)
+      assert.ok(a.pos.y>home.y+.21,'failed to emerge')
+      const mark=home.clone().add(new T.Vector3(0,.55,0))
+      const {attend}=from('burrows')
+      attend(a,[a],[{pos:mark,vel:new T.Vector3(.31,0,0)}],.05,1.25,false)
+      assert.ok(a.alarm>0,'passing fish failed to startle the eel')
+      const n=sand.placedBoxes.length
+      sand.placedBoxes.push({box:new T.Box3().setFromCenterAndSize(home,new T.Vector3(.4,.9,.4))})
+      from('burrows').anchor(a,[a],sand)
+      assert.ok(a.root.visible&&a.home.distanceTo(home)>.38,'failed to relocate a covered burrow')
+      sand.placedBoxes.length=n
+    }
+    console.log(h.name,'retreat, anchor and shelter checks passed')
+  }
   sim.syncFaunaCounts(animals.getFaunaCounts())
   assert.ok(sim.state.bioload <= sim.state.capacity)
   assert.equal(sim.getNextUpgradeInfo(),null)

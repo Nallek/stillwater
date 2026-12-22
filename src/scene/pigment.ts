@@ -30,6 +30,38 @@ export function loft(rows:number[][]) {
 const wet=new Map<string,THREE.MeshStandardMaterial>();
 export const seaTime={value:0};
 const pigment:Record<string,string>={
+  pacific:`
+    float d=length((p.yz-vec2(.241,.077))*vec2(1.,.9));
+    c*=.64+.43*mottle(p*106.)+.12*fine;
+    c=mix(c,vec3(.254,.065,.019),.42*smoothstep(.53,.75,mottle(p*37.+n)));
+    c+=vec3(.26,.182,.071)*smoothstep(.64,.79,mottle(p*174.+n*.26));
+    c*=.39+.61*smoothstep(.019,.041,d);
+  `,
+  pygmy:`c*=.68+.54*mottle(p*103.)+.11*fine;`,
+  cuttle:`
+    c*=.53+.41*mottle(p*153.)+.32*mottle(p*44.);
+    c=mix(c,vec3(.086,.027,.014),.51*smoothstep(.59,.76,mottle(p*58.+n)));
+    c+=vec3(.15,.126,.098)*smoothstep(.71,.8,mottle(p*284.));
+  `,
+  gardenEel:`
+    vec3 gp=p*vec3(63.,57.,63.);
+    // True 3D dots avoid streaks along the facing edge of a curved neck.
+    vec3 cell=floor(gp);
+    vec2 seed=cell.xz+cell.y*17.39;
+    vec3 jitter=vec3(grain(seed),grain(seed+5.4),grain(seed+3.1))-.5;
+    float fleck=length(fract(gp)-.5+jitter*.43);
+    c=mix(c,vec3(.024,.021,.022),.89*(1.-smoothstep(.173,.275,fleck))*(1.-smoothstep(.71,.754,p.y)));
+    vec2 d=vec2((p.y-.56)/.033,(p.z+.019)/.024);
+    vec2 spot=vec2((p.y-.236)/.026,(p.z+.006)/.02);
+    c=mix(c,vec3(.014,.011,.012),1.-smoothstep(.78,1.,min(length(d),length(spot))));
+    c*=.63+.45*smoothstep(.0,.31,p.y);
+  `,
+  limestone:`
+    float pores=mottle(p*26.+n*.97);
+    c*=.23+.77*smoothstep(.06,.52,max(p.z*.89,length(p.xy-vec2(0.,.29))-.27));
+    c*=.81+.35*pores+.27*fine-.47*smoothstep(.57,.79,pores);
+    c=mix(c,vec3(.237,.062,.092),.48*smoothstep(.57,.78,mottle(p*7.+3.*pores)));
+  `,
   whale:`
     // Rows of spots, crossed by narrower ghost bars. Project in two planes
     // to wrap from the median ridges down over the sides of the animal.
@@ -112,7 +144,9 @@ function material(id:string){
       vec3 c=diffuseColor.rgb;
       float n=mottle(p*58.);
       float fine=mottle(p*233.);
-      ${pigment[id]??''}
+      {
+        ${pigment[id]??''}
+      }
       diffuseColor.rgb=c*(.85+.14*n+.155*fine);
     `).replace('#include <normal_fragment_maps>',`
       #include <normal_fragment_maps>
@@ -158,46 +192,66 @@ export function finish(root:THREE.Group,skin:Skin,id:string,name='swim'){
   root.add(mesh);
 }
 
-// A recessed cornea, limbal ring, striated iris and dark pupil with a small
-// reflection. The pupil can narrow independently on its vertical axis.
-export function lens(eye:Skin,o:P,axis:P,r:number,iris:string,slit=1){
+// A continuous cap with a rolled limbus. The buried edge seats into the
+// raised socket. Rotate the tangent plane with the animal's actual head.
+export function lens(eye:Skin,o:P,axis:P,r:number,iris:string,slit=1,pupil=.68,height=.91){
   const u=new V().crossVectors(new V(0,1,0),axis).normalize(),v=new V().crossVectors(axis,u).normalize();
-  const point=(a:number,k:number,h:number,flat=1)=>o.clone().addScaledVector(axis,r*h)
-    .addScaledVector(u,r*k*cos(a)).addScaledVector(v,r*k*flat*sin(a));
-  eye.surface(18,36,(t,a)=>point(a,1.08*t,.48-.58*t*t,.88-(1-slit)*.43*(1-t)),
-    (t,a)=>t>.86?'#100f0d':mix('#302723',iris,(.37+.29*cos(29*a+6*t)+.28*sin(17*a-5*t))*(1-.3*t)));
-  eye.surface(8,36,(t,a)=>point(a,.667*t,.517-.18*t*t,slit),'#04070b');
-  eye.oval(point(tau*.31,.37,.478),.084*r,.081*r,.078*r,'#def9ff',5,8);
+  const k=(t:number)=>.0001+t*1.068;
+  eye.lensCoords=(t,a)=>[k(t)*cos(a),k(t)*sin(a),pupil,slit];
+  eye.surface(13,42,(t,a)=>{
+    const w=k(t);
+    return o.clone().addScaledVector(axis,r*(.46-.36*w*w-.16*w**8))
+      .addScaledVector(u,r*w*cos(a)).addScaledVector(v,r*w*height*sin(a));
+  },iris);
+  eye.lensCoords=undefined;
 }
 
 // Shallow overlapping scales on bony fish. Sample the same side elevation
 // as the pigment map, fading the relief below one screen pixel per scale.
-export function scales(mat:THREE.MeshStandardMaterial, cheek:number, fine:boolean){
+export function scales(mat:THREE.MeshStandardMaterial, cheek:number, fine:boolean,socket:THREE.Vector4){
   mat.customProgramCacheKey=()=> 'sw-scales-v1';
   mat.onBeforeCompile=shader=>{
     shader.uniforms.uGillEnd={value:cheek};
+    shader.uniforms.uSocket={value:socket};
     shader.uniforms.uRows={value:fine?44:32};
     shader.vertexShader='varying vec3 vFlank;\n'+shader.vertexShader
       .replace('#include <begin_vertex>','#include <begin_vertex>\nvFlank=position;');
-    shader.fragmentShader='varying vec3 vFlank; uniform float uGillEnd; uniform float uRows;\n'+
+    shader.fragmentShader='varying vec3 vFlank; uniform vec4 uSocket; uniform float uGillEnd; uniform float uRows;\n'+
       shader.fragmentShader.replace('#include <normal_fragment_maps>',`
       #include <normal_fragment_maps>
       vec2 flank=vec2(-vFlank.z,vFlank.y+.0015*sin(34.*vFlank.z))*uRows*vec2(3.79,4.63);
       float detail=(1.-smoothstep(.31,1.15,length(fwidth(flank))))*smoothstep(uGillEnd,uGillEnd+.021,-vFlank.z);
+      vec2 flankDx=dFdx(flank),flankDy=dFdy(flank);
       float row=floor(flank.y);
       flank.x+=.5*mod(row,2.);
       vec2 tile=fract(flank)-.5;
       float plate=tile.x+.77*tile.y*tile.y;
-      float ridge=smoothstep(-.35,.26,plate)*(1.-smoothstep(.27,.42,plate));
+      float border=1.-smoothstep(.31,.5,abs(tile.y));
+      float ridge=smoothstep(-.35,.26,plate)*(1.-smoothstep(.27,.42,plate))*border;
       float salt=fract(52.982*fract(dot(floor(flank),vec2(.06711056,.00583715))));
       float shine=ridge*(.45+.55*salt);
+      // Differentiate the raised lip within one scale, never across a
+      // change of row or the discontinuous per-scale colour variation.
+      float grad=(1.-smoothstep(-.25,.21,plate))*.58-smoothstep(.27,.34,plate)*1.52;
+      grad*=smoothstep(-.43,-.2,plate)*(1.-smoothstep(.35,.46,plate));
+      vec2 slope=vec2(grad,grad*1.54*tile.y)*border;
       vec3 du=dFdx(-vViewPosition),dv=dFdy(-vViewPosition);
       vec3 va=cross(dv,normal),vb=cross(normal,du);
       float area=dot(du,va);
-      normal=normalize(normal-.00043*detail*sign(area)*(dFdx(shine)*va+dFdy(shine)*vb)/max(abs(area),1.e-12));
+      normal=normalize(normal-.00039*detail*sign(area)*(dot(slope,flankDx)*va+dot(slope,flankDy)*vb)/max(abs(area),1.e-12));
       roughnessFactor=clamp(roughnessFactor+.1*detail*(.45-shine),.13,.65);
       diffuseColor.rgb*=1.+detail*(.19*shine-.079);
       `).replace('#include <opaque_fragment>',`
+      // Shade the bony orbit on the face itself. The upper edge receives
+      // light and the underside casts a soft contact shadow onto the cheek.
+      vec2 q=(vFlank.zy-uSocket.xy)/uSocket.zw;
+      float d=length(q);
+      float occlusion=1.-smoothstep(.88,1.62,d);
+      float ridgeLight=exp(-46.*(d-1.265)*(d-1.265));
+      float dust=fract(52.982*fract(dot(floor(vFlank.zy*2009.),vec2(.06711056,.00583715))));
+      float pores=(dust-.5)*(1.-smoothstep(.22,1.3,length(fwidth(vFlank.zy*2009.))));
+      outgoingLight*=1.-.74*occlusion+.17*pores;
+      outgoingLight+=diffuseColor.rgb*ridgeLight*max(.0,.24*q.y+.064);
       float profile=1.-abs(dot(normal,normalize(vViewPosition)));
       vec3 pearl=mix(vec3(.112,.18,.16),vec3(.076,.17,.29),profile);
       outgoingLight+=pearl*detail*(.52*shine*shine+profile*profile*.41);

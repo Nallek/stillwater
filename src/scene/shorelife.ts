@@ -90,7 +90,6 @@ export function crab(boxer:boolean){
     const socket=new V(.057*s,.105,.079),center=new V(.066*s,.139,.098);
     shell.tube(segment(socket,center),.012,t=>mix(amber,ink,t),5,8);
     eyes.oval(center,.016,.019,.014,'#1c122b',9,14);
-    eyes.oval(center.clone().add(new V(-.004,.007,.012)),.004,.004,.003,'#ffffff');
     shell.tube(path([s*.022,.09,.079],[s*.015,.129,.121],[s*.035,.15,.162]),t=>.0035*(1-t),amber,7,5);
     const arm=new Skin(),p=new V(s*.086,.068,.056),q=new V(s*.153,.068,.096);
     const palm=new V(s*.118,.124,.158);

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { Skin, V, path, polar, segment, mix, tau, randStream, wave } from './critterMesh';
 
+import { lens,finish } from './pigment';
+
 export function cuttlefish(){
   const root=new THREE.Group(), skin=new Skin(), iris=new Skin('gloss'),frill=new Skin();
   const ink='#341531', gold='#ffcb1b', ivory='#fff1cd',pink='#fc2066';
@@ -22,14 +24,9 @@ export function cuttlefish(){
   for(const s of [-1,1]){
     // Two valleys and a raised centre cut out the distinctive W pupil.
     const eye=new V(s*.097,.039,.129);
-    skin.oval(eye,.041,.049,.058,ink,10,18);
-    iris.oval(eye.clone().add(new V(s*.014,0,0)),.034,.04,.051,
-      (t,a)=>mix('#bb5710',ivory,.51+.26*Math.cos(23*a-11*t)+.22*Math.sin(28*t-3*a)),24,40);
-    iris.tube(t=>{
-      const u=(2*t-1)*.91;
-      const y=.008*Math.cos(tau*u)+.014*u*u-.005;
-      return new V(s*(.113+.034*Math.sqrt(Math.max(.01,1-u*u-y*y/.0016))),.039+y,.129+.051*u);
-    },t=>.007*Math.min(1,8*t,8*(1-t)),'#110d21',32,9);
+    skin.oval(eye,.038,.046,.055,(t,a)=>mix(ink,'#7d453e',.3+.14*Math.sin(17*a+9*t)),14,28);
+    const n=new V(s,.105,.16).normalize();
+    lens(iris,eye.clone().addScaledVector(n,.033),n,.046,'#e1bd83',-.183,.817,.79);
     skin.tube(path([s*.094,.056,.163],[s*.111,.084,.119],[s*.091,.069,.073]),
       t=>.012*Math.sin(t*Math.PI)**.48,(t)=>mix(gold,ivory,t),10,8);
     frill.move=p=>wave(new V(0,.014,0),p.z*65);
@@ -48,7 +45,9 @@ export function cuttlefish(){
       skin.move=undefined;
     }
   }
-  root.add(skin.mesh('reach'),frill.mesh('ruffle'),iris.mesh());
+  finish(root,skin,'cuttle','reach');
+  finish(root,frill,'cuttle','ruffle');
+  root.add(iris.mesh());
   return root;
 }
 

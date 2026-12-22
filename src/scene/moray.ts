@@ -33,11 +33,11 @@ export function moray(zebra:boolean){
     const o=along(.069,.079);o.x*=s;
     const axis=new V(s,.09,.28).normalize();
     skin.oval(o,.012,.028,.034,hide,10,17);
-    lens(eyes,o.clone().addScaledVector(axis,.009),axis,.023,zebra?'#dbad5a':'#c8c787',.96);
+    lens(eyes,o.clone().addScaledVector(axis,.011),axis,.0205,zebra?'#c8ac75':'#afad70',.98,.61);
     if(s>0)root.userData.focus=o.toArray();
-    const nostril=path([s*.039,.226,.964],[s*.047,.237,.987],[s*.057,.25,1.015]);
-    lips.tube(nostril,t=>.007+.003*t,ochre,8,9);
-    eyes.oval(nostril(1),.008,.008,.004,'#18170c');
+    const nostril=path([s*.039,.226,.964],[s*.047,.237,.981],[s*.054,.246,.998]);
+    lips.tube(nostril,t=>.005+.002*t,ochre,8,9);
+    eyes.oval(nostril(1),.0058,.0058,.003,'#18170c');
     lips.tube(t=>{
       const b=along(.233+.012*sin(t*PI),.19-.47*t);b.x*=s;return b;
     },t=>.007*sin(PI*t),'#352912',12,7);
@@ -49,7 +49,7 @@ export function moray(zebra:boolean){
       for(const sign of [-1,1]){
         const tissue=sign===1?jaw:lips;
         const base=sign>0?low:hi;
-        tissue.tube(t=>new V(s*(base.x-.004*t),base.y+sign*(t*(j<3?.038:.029)-.007),z-.013*t*t),t=>.0042*(1-t),'#dacfae',5,6);
+        tissue.tube(t=>new V(s*(base.x-.004*t),base.y+sign*(t*(j<3?.031:.023)-.007),z-.013*t*t),t=>.0033*(1-t),'#dacfae',5,6);
       }
     }
   }

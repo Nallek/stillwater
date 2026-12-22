@@ -97,7 +97,7 @@ export function shark(id:'blacktip'|'hammerhead'|'whale'){
     const axis=new V(s,.035,hammer?.19:.37).normalize();
     const r=whale?.011:hammer?.018:.015;
     detail.oval(o,r*.6,r*1.12,r*1.32,back,9,15);
-    lens(eye,o.clone().addScaledVector(axis,r*.42),axis,r,whale?'#a79571':'#beb381',.84);
+    lens(eye,o.clone().addScaledVector(axis,r*.56),axis,r,whale?'#726a54':'#948e79',.94,whale?.77:.66);
     if(s===1)root.userData.focus=o.toArray();
     if(!whale)detail.oval(hammer?new V(.239*s,-.01,.916):sidePoint(s,.03,-.36),.009,.003,.009,black);
   }

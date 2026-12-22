@@ -524,11 +524,11 @@ export function specimenPlate(id: GuideId) {
   ctx.drawImage(pigment(id),0,-120,264,240);
   ctx.restore();
   const [width,height,pupil,tilt,brow,, ,tint]=eyeProfile(id);
-  ctx.translate(ex,-ey);ctx.rotate(tilt);
+  ctx.translate(ex,-ey);ctx.rotate(tilt);ctx.scale(.8,.8);
   ctx.fillStyle=tint??f.colors[4];ctx.strokeStyle='#301e20';ctx.lineWidth=2;
   ctx.beginPath();ctx.ellipse(0,0,rad*width,rad*height*(1-.4*brow),0,0,Math.PI*2);ctx.fill();ctx.stroke();
   ctx.fillStyle='#101625';ctx.beginPath();ctx.arc(0,.03*rad,rad*pupil,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='#fffefa';ctx.beginPath();ctx.arc(-.2*rad,-.22*rad,rad*.16,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#fffefa';ctx.beginPath();ctx.arc(-.2*rad,-.22*rad,rad*.066,0,Math.PI*2);ctx.fill();
   const url=canvas.toDataURL();
   plates.set(id,url);
   return url;

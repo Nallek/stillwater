@@ -15,7 +15,15 @@ export function critterArt(id:CritterId) {
   const {color,gait}=critters[id];
   const white='#fff9d4', gold='#ffbe26';
   let art='';
-  if(gait==='shark'){
+  if(gait==='burrow'){
+    for(const [x,y,h] of [[28,78,43],[79,77,54],[54,85,71]]){
+      art+=`<ellipse cx="${x}" cy="${y}" rx="12" ry="3" fill="#726047"/>
+        <g transform="translate(${x},${y}) scale(1,${h/72})">
+        <path fill="#f3dfb6" d="M-4 0 C1-42 -1-53 -15-60 Q-23-67 -15-71 Q-9-74 -2-67 Q11-52 4 0Z"/>`+
+        eye(-12,-66,2.2)+circle(-4,-56,2.1,ink)+circle(2,-31,2,ink)+
+        repeat(15,i=>circle((i*3%5)-Math.max(0,i-10)*.91,-5-3.65*i,.76,'#69523e'))+'</g>';
+    }
+  }else if(gait==='shark'){
     art='<path fill="url(#wash)" d="M3 49Q8 37 36 37L50 22 47 39 76 46Q90 35 97 26L89 48 94 62 81 53Q56 61 35 60L15 57Q3 56 3 49Z"/>'+
       '<path fill="#fff7df" stroke="none" d="M4 52Q20 56 77 52Q46 66 10 55Z"/>'+
       '<path fill="url(#wash)" d="M30 50L52 72 44 53M61 45 69 37 69 46"/>'+

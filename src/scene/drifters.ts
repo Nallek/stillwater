@@ -1,3 +1,4 @@
+import { lens as cornealCap,finish } from './pigment';
 import * as THREE from 'three';
 import { Skin, V, C, P, path, polar, segment, mix, tau, randStream, wave } from './critterMesh';
 import type { CritterId } from '../game/critters';
@@ -70,14 +71,9 @@ export function seahorse(pygmy:boolean){
   }
   for(const sign of [-1,1]){
     const eye=new Skin('gloss');
-    const pupil=pygmy?.015:.013;
-    eye.oval(new V(),.023,.026,.027,(t,a)=>mix(shade,mid,.11+.11*Math.cos(11*a+t*6)),14,24);
-    eye.oval(new V(sign*.01,0,0),.017,.022,.022,(t,a)=>mix(pygmy?'#d77837':'#197982',
-      pygmy?'#ffe892':'#a4eed4',.45+.24*Math.cos(18*t+4*a)+.18*Math.sin(15*a)),18,28);
-    eye.oval(new V(sign*.018,0,.003),.012,pupil,pupil,(t,a)=>{
-      const shine=Math.exp(-((t-.65)**2*380+(Math.cos(a)-sign*.89)**2*156));
-      return mix('#121021','#fffcea',shine*(Math.sin(a)>.05?1:.23));
-    },20,32);
+    eye.oval(new V(),.022,.026,.027,(t,a)=>mix(shade,mid,.24+.18*Math.cos(11*a+t*6)),14,24);
+    cornealCap(eye,new V(sign*.016,0,.001),new V(sign,.05,.091).normalize(),.019,
+      pygmy?'#c18955':'#89ac89',1,pygmy?.67:.62,.98);
     const lens=eye.mesh(sign>0?'leftEye':'rightEye');
     lens.position.set(sign*.043,.241,.077);
     root.add(lens);
@@ -92,7 +88,8 @@ export function seahorse(pygmy:boolean){
   fin.opacity=(t,a)=>.45+.29*Math.cos(15*a);
   fin.surface(7,44,(t,a)=>new V(.002*t*Math.cos(a),.008+(.033+.037*t)*Math.sin(a),
     -.084-t*(.063+.018*Math.cos(a)+.004*Math.cos(15*a))), (t,a)=>mix(mid,pale,.42+.4*Math.cos(15*a)+t*.21));
-  root.add(body.mesh(),fin.mesh('flutter'));
+  finish(root,body,pygmy?'pygmy':'pacific','');
+  root.add(fin.mesh('flutter'));
   return root;
 }
 

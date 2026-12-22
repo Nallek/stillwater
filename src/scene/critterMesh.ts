@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cornea } from './cornea';
 
 export const V=THREE.Vector3, C=THREE.Color, tau=2*Math.PI;
 export type P=THREE.Vector3;
@@ -34,6 +35,8 @@ gel.onBeforeCompile=shader=>{
 // carry sine and cosine components of a travelling wave on the GPU.
 export class Skin {
   private pos:number[]=[];
+  private optics:number[]=[];
+  lensCoords?: (t:number,a:number)=>[number,number,number,number];
   private rgb:number[]=[];
   private triangles:number[]=[];
   private waves:[number[],number[]]=[[],[]];
@@ -45,6 +48,10 @@ export class Skin {
       const t=i/n, start=this.pos.length/3;
       for(let j=0;j<m;j++){
         const a=tau*j/m, p=at(t,a);
+        if(this.lensCoords){
+          while(this.optics.length<this.pos.length/3*4)this.optics.push(0,0,0,0);
+          this.optics.push(...this.lensCoords(t,a));
+        }
         this.pos.push(p.x,p.y,p.z);
         const c=new C(typeof paint==='function'?paint(t,a):paint);
         this.rgb.push(c.r,c.g,c.b);
@@ -93,7 +100,11 @@ export class Skin {
       g.morphTargetsRelative=true;
       g.morphAttributes.position=this.waves.map(w=>new THREE.Float32BufferAttribute(w,3));
     }
-    const mesh=new THREE.Mesh(g,this.finish==='shell'?shell:this.finish==='gel'?gel:gloss);
+    if(this.optics.length){
+      while(this.optics.length<this.pos.length/3*4)this.optics.push(0,0,0,0);
+      g.setAttribute('aperture',new THREE.Float32BufferAttribute(this.optics,4));
+    }
+    const mesh=new THREE.Mesh(g,this.optics.length?cornea:this.finish==='shell'?shell:this.finish==='gel'?gel:gloss);
     mesh.name=name;
     mesh.castShadow=this.finish==='shell';
     if(this.finish==='gloss')mesh.userData.skipOutline=true;

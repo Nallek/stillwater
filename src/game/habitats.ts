@@ -224,7 +224,7 @@ export const HABITATS: Habitat[] = [
     id:'shoals',name:'Silk Shoals',sea:true,ocean:true,type:'Sand flats',tier:3,
     liters:320000,width:14.8,height:6.4,depth:8.4,baseCap:95,
     mood:'morning',window:'garden',tint:'#077f8e',sand:'#e6d6b0',wood:'#122b34',metal:'#b18f64',light:'#b8fcf7',
-    flow:1.25,tannin:0,hero:'eagle',residents:{eagle:2,southern:2,ribbonRay:3,anthias:6},
+    flow:1.25,tannin:0,hero:'eagle',residents:{eagle:2,southern:2,ribbonRay:3,anthias:6,gardenEel:5},
     planting:reefArc(14.8,8.4,['FSB.RTP..FSP','DCZ......TCR','H..........B']),
     goal:['clam',4],description:'Set two new clams on the sand flats. Track a spotted eagle ray from the front glass to see the full sweep of its wings.',
   },
@@ -234,7 +234,7 @@ export const HABITATS: Habitat[] = [
     mood:'golden',window:'autumn',tint:'#113c50',sand:'#bda788',wood:'#282135',metal:'#cf9564',light:'#ffdeb0',
     flow:.85,tannin:0,hero:'greenMoray',residents:{greenMoray:1,zebraMoray:2,cardinal:6,gramma:1},
     planting:reefArc(11.8,6.95,['FSFTRBFSF','P.A..A.BC','TH.....ZT']),
-    goal:['rock',4],description:'Place two more pieces of live rock beside the arches. Look for the tubular nostrils of a zebra moray.',
+    goal:['rock',4],description:'Place two more pieces of live rock beside the arches. Watch the morays breathe at the mouths of their dens.',
   },
   {
     id:'inkwell',name:'The Inkwell',sea:true,ocean:true,type:'Octopus den',tier:3,
@@ -243,6 +243,14 @@ export const HABITATS: Habitat[] = [
     flow:.85,tannin:0,hero:'giantPacific',residents:{giantPacific:1,blueRing:2,cardinal:5,blueStar:1},
     planting:reefArc(9.36,6.2,['FTPFSBF','RZ.A.RD','C.....H']),
     goal:['brain',3],description:'Add two brain corals around the den. Watch the big octopus breathe while the little blue rings weave through the foreground.',
+  },
+  {
+    id:'meadow',name:'Whispering Sands',sea:true,ocean:true,type:'Garden eel colony',tier:3,
+    liters:18000,width:9.94,height:4.16,depth:5.84,baseCap:68,
+    mood:'morning',window:'garden',tint:'#075676',sand:'#dfbf89',wood:'#473330',metal:'#bc8b56',light:'#96efff',
+    flow:1.25,tannin:0,hero:'gardenEel',residents:{gardenEel:12,dart:2,chromis:5,wrasse:1},
+    planting:reefArc(9.94,5.84,['SFRPDZFTS','RC.....ZR','H.......C']),
+    goal:['fan',4],description:'Plant two more sea fans. Tap Ripple to send the spotted eels into their burrows, then watch them rise one by one.',
   },
   {
     id:'silk',name:'Moonlit Silk',sea:true,type:'Jellyfish garden',tier:2,
