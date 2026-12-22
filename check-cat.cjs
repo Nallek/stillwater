@@ -39,6 +39,36 @@ async function check() {
     assert(Math.abs(w.x + w.y + w.z + w.w - 1) < 1e-5)
   }
   const point = new T.Vector3(), fish = new T.Vector3(0, 1.1, 0)
+  // Correct pad coordinates alone can hide a floating rump or a protruding
+  // hock. Measure the skinned coat on each side in model space, in mm.
+  const checkFold = name => {
+    const lateral = name === 'sleeping' ? 'z' : 'x'
+    const bind = new T.Vector3()
+    for (const side of [-1, 1]) {
+      const seat = new T.Box3()
+      let heel = -Infinity, thigh = -Infinity, wrist = Infinity, center = Infinity
+      for (let i = 0; i < position.count; i++) {
+        const { x, y, z } = bind.fromBufferAttribute(position, i).multiplyScalar(1000)
+        if (y > 185 || x * side < 0) continue
+        mesh.getVertexPosition(i, point).multiplyScalar(1000)
+        if (Math.abs(x) < 6 && y > 130 && z < -110 && z > -170) center = Math.min(center, point.y)
+        if (x * side > 15 && z > 95 && z < 165 && y > 33 && y < 75) wrist = Math.min(wrist, point.y)
+        if (x * side < 8 || z >= -60 || z <= -188) continue
+        const edge = side * point[lateral]
+        if (y < 90) heel = Math.max(heel, edge)
+        if (y > 96 && y < 175) {
+          thigh = Math.max(thigh, edge)
+          if (point.y < 7) seat.expandByPoint(point)
+        }
+      }
+      const label = name + ' side ' + side
+      assert(center < 7, label + ' underside is suspended above the heels')
+      assert(seat.max.x - seat.min.x > 30 && seat.max.z - seat.min.z > 30,
+        label + ' lost broad haunch contact')
+      assert(heel < thigh - 9, label + ' heel sticks out past the folded thigh')
+      if (name === 'windowsill') assert(wrist < 5, label + ' forearm raised above the sill')
+    }
+  }
   const last = new T.Vector3()
   let time = 0
   // Inspect the actual animated bones every frame. Sampling the coat only
@@ -132,14 +162,16 @@ async function check() {
       assert(outside < .005, label + ' crossed window or walked off desk by ' + outside)
       assert(step * fps < 9.8, label + ' teleported by ' + step)
       if (settle && name === 'windowsill') assert(Math.abs(lowest) < .012, label + ' lost contact with sill')
-
     }
     pause('watching', 3)
+    checkFold('watching')
     pause('sleeping', 4)
+    checkFold('sleeping')
     pause('rolled', 4)
     pause('standing', 3)
     pause('strolling', 11)
     pause('windowsill', 15)
+    checkFold('windowsill')
     assert.equal(cat.getActivity(), 'windowsill')
     assert(Math.abs(root.position.y - 1.23) < .01)
     pause('watching', 15)
@@ -156,7 +188,7 @@ async function check() {
     assert.equal(cat.isAutoMode(), false)
     cat.setAutoMode(true)
     assert.equal(cat.isAutoMode(), true)
-    console.log('Potato passed contact, joint, interruption and route checks in tier', tier, 'at', fps, 'FPS')
+    console.log('Potato passed coat, contact, joint, interruption and route checks in tier', tier, 'at', fps, 'FPS')
   }
 }
 check().catch(err => { console.error(err); process.exitCode = 1 })

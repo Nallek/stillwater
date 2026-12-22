@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { sculptRest } from './catRest';
 
 const V = THREE.Vector3, Q = THREE.Quaternion;
 const { clamp, smoothstep, lerp } = THREE.MathUtils;
@@ -166,6 +167,7 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
   const frame = new Q(), palm = new Q(), inverse = new Q(), hipTilt = new Q();
   const base = new V(), tip = new V(), tailQ = new Q();
 
+  let rest: Record<string, number> | undefined;
   let breathPhase = 0, lastTime = 0;
   function pose(p: Posture, time: number) {
     const { phase, stride, crouch, flight, purr } = p;
@@ -180,7 +182,8 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
     const rollHip = smoothstep(p.roll, .11, 1);
     const leanIn = smoothstep(p.sit, 0, .30) * (1 - smoothstep(p.sit, .34, .84));
     const brace = Math.sin(p.lie * Math.PI);
-    const balance = Math.sin(Math.PI * 2 * smoothstep(p.sit, 0, .566));
+    const hindStep = (p.sit - .065) / .64;
+    const balance = Math.sin(Math.PI * 2 * smoothstep(hindStep, 0, 1));
     const braceShift = Math.sin(Math.PI * 2 * smoothstep(p.lie, 0, .72));
     const rock = Math.sin(Math.PI * roll);
     const blinkTime = (time + .24 * Math.sin(.9 * time)) % 5.74;
@@ -200,6 +203,14 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
     const bob = -Math.cos(phase * 4 * Math.PI) * stride;
     const rollAngle = 2.41 * roll;
     const flat = lie - curl - roll;
+    if (rest) {
+      const shapes = body.morphTargetInfluences!;
+      const loaded = smoothstep(seat, .48, .89);
+      shapes[rest.sit] = loaded * (1 - lie);
+      shapes[rest.perch] = flat;
+      shapes[rest.nap] = curl;
+      shapes[rest.fold] = smoothstep(seat, 0, .38) * (1 - loaded);
+    }
     const stand = 1 - seat;
     const push = p.push * smoothstep(p.sit, .42, .81);
     const settle = Math.sin(Math.PI * smoothstep(p.sit, .74, 1)) * (1 - p.push);
@@ -283,12 +294,12 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
       // Re-seat the hind feet one at a time under the pelvis. The wrists
       // stay planted while sitting, then reach separately to lie down.
       const startStep = side > 0 ? 0 : .5;
-      const place = smoothstep(front ? p.lie / .72 : p.sit / .566, startStep, startStep + .5);
+      const place = smoothstep(front ? p.lie / .72 : hindStep, startStep, startStep + .5);
       const arcLift = Math.sin(Math.PI * place) * (front ? 17 : 21);
       const onBack = front ? roll : rollHip;
       const spread = front ? 31 + 5 * place - 13 * curl - 8 * roll
-        : 28 + 29 * place - 14 * curl - 13 * rollHip;
-      const padZ = front ? 150 + 86 * place : -161 + 122 * place;
+        : 28 + 10 * place - (13 - 5 * side) * curl + 6 * rollHip;
+      const padZ = front ? 150 + 104 * place - 18 * roll : -161 + 135 * place - 13 * rollHip;
       const toeY = 14 + lift + arcLift + flight * (front ? 50 : 63);
       const rollPaw = front ? 32 + side * 9 + purr * 12 * Math.sin(time * 7 + side) : 42 + side * 10;
       // Targets at rest live in mat space, independent of the breathing spine.
@@ -302,22 +313,23 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
         // Keep each ankle clear of its hip on the way over. A fully closed
         // leg would leave no stable direction for the knee to bend into.
         const localZ = front ? 58 - (7 + side * 15) * roll
-          : 53 + 13 * curl - (84 + side * 13) * rollHip;
+          : 66 - (12 - 4 * side) * curl - (84 + side * 13) * rollHip;
         step.set(padX, toeY - ribHeight - rollPaw * onBack, localZ);
         if (front && curl) {
           // The two sides of a curled ribcage follow different arcs.
           // Bring each wrist just ahead of its own rotating shoulder.
           tangent.subVectors(joint, pivot).applyQuaternion(inverse);
           step.x = tangent.x + side * 4;
-          step.z = tangent.z + 39;
+          step.z = tangent.z + 56;
         }
         step.applyQuaternion(frame).add(pivot);
         foot.lerp(step, smoothstep(curl + onBack, 0, .34));
       }
       const support = (p.ground?.(foot.x, foot.z) ?? 0) * (1 - smoothstep(onBack, 0, .49));
       foot.y = Math.max(foot.y, 14) + support;
-      const flex = front ? -.62 * lie + 1.51 * roll
-        : -1.035 * seat - .035 * flat + 1.115 * rollHip + .24 * reach * p.forward;
+      // Fold each heel back on its own step before the pelvis comes down.
+      const flex = front ? -.87 * lie + 1.76 * roll
+        : -.7 * place - .335 * seat - .035 * flat + 1.115 * rollHip + .24 * reach * p.forward;
       palm.setFromEuler(euler.set(flex + .42 * flight, steer, 0)).premultiply(frame);
       wrist.subVectors(pts[2], pts[3]).applyQuaternion(palm).add(foot);
       wrist.y = Math.max(wrist.y, 21 + support);
@@ -327,7 +339,7 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
       // The signed perpendicular stays continuous when the hock passes the hip.
       direction.subVectors(wrist, joint).applyQuaternion(inverse);
       const dx = direction.x;
-      const track = .53 * dx + side * (front ? 3 + 6 * lie : 1 + 12 * seat);
+      const track = .53 * dx + side * (front ? 3 + 6 * lie : 1 + 16 * seat - 4 * rollHip);
       const upper = Math.sqrt(Math.max(1, pts[0].distanceToSquared(pts[1]) - track * track));
       const lower = Math.sqrt(Math.max(1, pts[1].distanceToSquared(pts[2]) - (dx - track) ** 2));
       const length = Math.max(.001, Math.hypot(direction.y, direction.z));
@@ -385,6 +397,15 @@ export function rigPotato(source: THREE.Group, coat: THREE.Texture) {
       base.copy(tip);
     }
   }
+  rest = sculptRest(body, name => {
+    pose({
+      sit: name === 'fold' ? .59 : 1, lie: name === 'sit' || name === 'fold' ? 0 : 1,
+      curl: name === 'nap' ? 1 : 0, roll: 0,
+      stride: 0, phase: 0, turn: 0, forward: 0, lateral: 0, push: 0,
+      crouch: 0, flight: 0, jumpPitch: 0, yaw: 0, pitch: 0, purr: 0,
+    }, 0);
+    group.updateMatrixWorld(true);
+  });
   const pads = limbs.map((_, i) => joints[LEGS + i * 4 + 3].position);
   return { group, pose, head, pads, pelvis: joints[0].position, chest: joints[6].position };
 }
