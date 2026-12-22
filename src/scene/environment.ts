@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { incidentGLSL } from './lightAtlas';
+import type { WaterRig } from './water';
 import { mergeGroupByMaterial } from './mergeUtils';
 import { createSketchbookPageTexture, createWoodTexture } from './textures';
 
@@ -6,11 +8,6 @@ export type WindowSceneId = 'garden' | 'autumn' | 'rain' | 'twilight';
 
 export interface EnvironmentRig {
   group: THREE.Group;
-  deskCausticUniforms: {
-    uTime: { value: number };
-    uIntensity: { value: number };
-    uColor: { value: THREE.Color };
-  };
   lampLight: THREE.PointLight;
   lampBulbMat: THREE.MeshStandardMaterial;
   setWindowScene: (scene: WindowSceneId) => void;
@@ -533,7 +530,41 @@ function createHeartLeafGeometry(length = 0.25, maxHalfWidth = 0.115): THREE.Buf
   return geo;
 }
 
-export function createEnvironment(): EnvironmentRig {
+// Sample the same refracted light that falls on the sand. The narrow occlusion
+// below the plinth and the reflected pool follow the physical tank footprint.
+function lightOak(mat: THREE.MeshStandardMaterial, water: WaterRig) {
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, water.causticUniforms);
+    shader.vertexShader = 'varying vec3 vOak;\n' + shader.vertexShader.replace(
+      '#include <project_vertex>', `
+      vOak=(modelMatrix*vec4(transformed,1.)).xyz;
+      #include <project_vertex>`);
+    shader.fragmentShader = `
+      varying vec3 vOak;
+      uniform float uTime;
+      uniform vec2 uHalfSize;
+      uniform vec3 uTint;
+      ${incidentGLSL}
+    `+ shader.fragmentShader.replace('#include <opaque_fragment>', `
+      vec2 p=vOak.xz;
+      vec2 edge=max(vec2(0.),abs(p)-uHalfSize-.075);
+      float d=length(edge);
+      vec2 reach=uHalfSize-abs(incidentUV(vOak));
+      float pool=smoothstep(-.42,.27,min(reach.x,reach.y));
+      vec3 light=lightField(incidentUV(vOak),uTime);
+      float penumbra=exp(-2.5*d);
+      float facingUp=smoothstep(-.045,.0,vOak.y);
+      float halo=penumbra*(.55+.65*light.g);
+      float net=.04+.52*light.r*(.32+.94*light.g);
+      // Narrow contact and soft ambient shade, then reflected pool and caustics.
+      outgoingLight*=1.-facingUp*(.33*penumbra+.59*exp(-22.*d)+.26*pool);
+      outgoingLight+=facingUp*(1.-exp(-14.*d))*uCausticIntensity*
+        (.20*uTint*halo+net*uCausticColor*(.76*pool+.35*halo));
+      #include <opaque_fragment>`);
+  };
+}
+
+export function createEnvironment(water: WaterRig): EnvironmentRig {
   const group = new THREE.Group();
   const woodTex = createWoodTexture();
 
@@ -557,6 +588,7 @@ export function createEnvironment(): EnvironmentRig {
       roughness: 0.68 + (i % 2) * 0.04,
       metalness: 0.02,
     });
+    lightOak(plankMat, water);
     const plankGeo = createBeveledPlankGeometry(
       deskWidth - 0.04,
       0.32,
@@ -671,6 +703,54 @@ export function createEnvironment(): EnvironmentRig {
     roughness: 0.94,
     metalness: 0.0,
   });
+
+  // Keep hard-edged shadows on the foreground objects. On the plaster,
+  // diffuse the sun and feather the shadow camera boundary behind the tank.
+  wallMat.onBeforeCompile = shader => {
+    shader.uniforms.uSunSlope = water.causticUniforms.uSunSlope;
+    shader.uniforms.uBeam = water.causticUniforms.uBeam;
+    shader.vertexShader = 'varying vec3 vWall;\n' + shader.vertexShader.replace(
+      '#include <project_vertex>', `
+      vWall=(modelMatrix*vec4(transformed,1.)).xyz;
+      #include <project_vertex>`);
+    shader.fragmentShader = `
+      varying vec3 vWall;
+      uniform vec2 uSunSlope;
+      uniform vec3 uBeam;
+    `+ shader.fragmentShader.replace('#include <shadowmap_pars_fragment>', `
+      #include <shadowmap_pars_fragment>
+      #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+        float plasterShadow(sampler2D tex, vec2 size, float strength, float bias, float radius, vec4 coord) {
+          vec3 p=coord.xyz/coord.w;
+          vec2 b=min(p.xy,1.-p.xy);
+          float fade=smoothstep(.0,.085,min(b.x,b.y));
+          if(fade<=0. || p.z>1.) return 1.;
+          float light=0.;
+          vec2 delta=vec2(1.7,0.);
+          for(int i=0;i<12;i++) {
+            light+=step(p.z+bias,unpackRGBAToDepth(textureLod(tex,p.xy+delta/size,0.)));
+            delta=mat2(-.83,.76,-.76,-.83)*delta;
+          }
+          return mix(1.,light/12.,fade*strength*.73);
+        }
+      #endif
+    `).replace('#include <lights_fragment_begin>', `
+      #define getShadow plasterShadow
+      #include <lights_fragment_begin>
+      #undef getShadow
+    `).replace('#include <opaque_fragment>', `
+      // Warm reflected light from the window falls across cool lower plaster.
+      vec2 room=vWall.xy-vec2(2.45,2.75);
+      float ambient=smoothstep(-.72,3.6,vWall.y);
+      float nearWindow=exp(-.092*dot(room,room));
+      float bar=vWall.x-uSunSlope.x*(vWall.y-2.)*1.8;
+      float pane=1.-smoothstep(.27,.56,abs(fract(.62*bar+.5)-.5));
+      float light=smoothstep(.19,.47,abs(uSunSlope.x));
+      float sunPool=exp(-.22*pow(abs(bar+1.15),2.))*pane*light;
+      outgoingLight*=mix(vec3(.41,.55,.68),vec3(.82,.85,.92),ambient)+.17*nearWindow;
+      outgoingLight+=uBeam*(.13*nearWindow+.22*sunPool)*light;
+      #include <opaque_fragment>`);
+  };
 
   // Real architectural window opening at x in [1.22, 3.68], y in [1.27, 4.23], z = -3.55
   // Built from 4 flush plaster wall segments so the camera looks STRAIGHT OUT into the 3D garden!
@@ -880,58 +960,6 @@ export function createEnvironment(): EnvironmentRig {
 
   group.add(windowGroup);
 
-  // =========================================================================
-  // 3. SUNLIT DESK CAUSTIC PATCH (SINGULARITY-FREE, SKIP OUTLINE)
-  // =========================================================================
-  const deskCausticUniforms = {
-    uTime: { value: 0 },
-    uIntensity: { value: 0.78 },
-    uColor: { value: new THREE.Color('#fff1c7') },
-  };
-
-  const deskCausticMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    uniforms: deskCausticUniforms,
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uTime;
-      uniform float uIntensity;
-      uniform vec3 uColor;
-      varying vec2 vUv;
-
-      float causticPattern(vec2 p, float t) {
-        vec2 uv = p + vec2(2.3, 4.1);
-        float v1 = sin(uv.x * 2.5 + t * 0.85 + cos(uv.y * 2.2 - t * 0.65));
-        float v2 = sin(uv.y * 2.8 - t * 0.75 + cos(uv.x * 2.4 + t * 0.55));
-        float r1 = 1.0 - abs(v1);
-        float r2 = 1.0 - abs(v2);
-        return pow(clamp(r1 * r2, 0.0, 1.0), 2.2);
-      }
-
-      void main() {
-        vec2 centered = (vUv - 0.5) * 2.0;
-        float radial = smoothstep(1.0, 0.25, length(centered));
-        float caust = causticPattern(vUv * 4.5, uTime);
-        float alpha = radial * (0.08 + caust * 0.65) * uIntensity * 0.55;
-        gl_FragColor = vec4(uColor, alpha);
-      }
-    `,
-  });
-
-  const deskCausticMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.85), deskCausticMat);
-  deskCausticMesh.rotation.x = -Math.PI * 0.5;
-  deskCausticMesh.rotation.z = -0.22;
-  deskCausticMesh.position.set(-1.95, 0.004, 1.15);
-  deskCausticMesh.userData.skipOutline = true;
-  group.add(deskCausticMesh);
 
   // =========================================================================
   // 4. OPEN NATURALIST'S SKETCHBOOK (ARCHED PAGES + RIBBON) & CEDAR PENCIL
@@ -1593,6 +1621,7 @@ export function createEnvironment(): EnvironmentRig {
   floorMesh.receiveShadow = true;
   group.add(floorMesh);
 
+  wainscotMat.onBeforeCompile = wallMat.onBeforeCompile;
   // Back wall & left wall wooden wainscoting + chair rail + baseboard
   const backWainscot = new THREE.Mesh(new THREE.BoxGeometry(24, 4.9, 0.04), wainscotMat);
   backWainscot.position.set(0, -1.45, -3.53);
@@ -1884,7 +1913,7 @@ export function createEnvironment(): EnvironmentRig {
   group.add(jarGroup);
 
   // Merge inside movable desk-prop groups first so setTankTier() can slide them cleanly clear of wide Tier 2 & full-wall Tier 3 tanks!
-  const movableProps = [deskCausticMesh, bookGroup, mugGroup, potGroup, lampGroup, deskBooks, jarGroup];
+  const movableProps = [bookGroup, mugGroup, potGroup, lampGroup, deskBooks, jarGroup];
   for (const prop of movableProps) {
     if (prop instanceof THREE.Group) {
       mergeGroupByMaterial(prop, { disposeSources: true });
@@ -1897,8 +1926,6 @@ export function createEnvironment(): EnvironmentRig {
 
   function setTankTier(tier: 1 | 2 | 3) {
     if (tier === 1) {
-      deskCausticMesh.visible = true;
-      deskCausticMesh.position.set(-1.95, 0.004, 1.15);
       bookGroup.visible = true;
       bookGroup.position.set(-2.35, 0.0, 0.72);
       mugGroup.visible = true;
@@ -1913,8 +1940,6 @@ export function createEnvironment(): EnvironmentRig {
       jarGroup.position.set(1.62, 0.0, -1.72);
     } else if (tier === 2) {
       // Slide desk props outward cleanly around the 4.4m Panoramic Studio tank!
-      deskCausticMesh.visible = true;
-      deskCausticMesh.position.set(-3.1, 0.004, 1.15);
       bookGroup.visible = true;
       bookGroup.position.set(-3.38, 0.0, 0.85);
       mugGroup.visible = true;
@@ -1929,8 +1954,6 @@ export function createEnvironment(): EnvironmentRig {
       jarGroup.position.set(2.62, 0.0, -1.68);
     } else {
       // Transform the oak surface into a clean Gallery Viewing Counter right in front of the 8.4m x 4.05m Living Wall!
-      deskCausticMesh.visible = true;
-      deskCausticMesh.position.set(-1.2, 0.004, 2.02);
       bookGroup.visible = true;
       bookGroup.position.set(-2.35, 0.0, 2.15);
       mugGroup.visible = true;
@@ -1946,7 +1969,6 @@ export function createEnvironment(): EnvironmentRig {
 
   return {
     group,
-    deskCausticUniforms,
     lampLight,
     lampBulbMat,
     setWindowScene(sceneId: WindowSceneId) {

@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { GLASS_THICK, INNER_HALF_D, INNER_HALF_W, TANK_D, TANK_H, TANK_W, TankTier, WATER_Y, sandHeightAt } from './constants';
+import { createWalnutTexture, seededRand } from './textures';
 import { disposeSubtreeGeometries, mergeGroupByMaterial } from './mergeUtils';
 
 export interface TankGlassRig {
   group: THREE.Group;
   edgeLines: THREE.LineSegments;
+  setLighting: (highlight: string, lamp: number) => void;
   setTier: (tier: TankTier) => void;
   setBiofilmHaze: (level: number) => void;
   triggerPolishShimmer: () => void;
@@ -77,6 +79,12 @@ export function createTankGlass(): TankGlassRig {
     opacity: 0.55,
   });
 
+  const keyColor = { value: new THREE.Color('#fff8df') };
+  const tankSize = { value: new THREE.Vector3() };
+  const clock = { value: 0 };
+  let lampLevel = 0;
+  const growLights: THREE.PointLight[] = [];
+
   // Crystal-clear low-iron glass pane shader with live biofilm haze & Polish shimmer wave
   const glassPaneMat = new THREE.ShaderMaterial({
     transparent: true,
@@ -85,7 +93,8 @@ export function createTankGlass(): TankGlassRig {
     uniforms: {
       uGlassColor: { value: new THREE.Color('#c8ece6') },
       uEdgeRefractColor: { value: new THREE.Color('#8cd9cc') },
-      uHighlightColor: { value: new THREE.Color('#fffdf6') },
+      uHighlightColor: keyColor,
+      uSize: tankSize,
       uBiofilm: { value: 0.0 },
       uPolishWave: { value: -1.0 },
     },
@@ -97,11 +106,12 @@ export function createTankGlass(): TankGlassRig {
         vUv = uv;
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
         vNormalW = normalize(mat3(modelMatrix) * normal);
-        vViewDir = normalize(cameraPosition - worldPos.xyz);
+        vViewDir = cameraPosition - worldPos.xyz;
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform vec3 uSize;
       uniform vec3 uGlassColor;
       uniform vec3 uEdgeRefractColor;
       uniform vec3 uHighlightColor;
@@ -119,16 +129,21 @@ export function createTankGlass(): TankGlassRig {
 
         vec2 edgeDist = min(vUv, 1.0 - vUv);
         float minEdge = min(edgeDist.x, edgeDist.y);
-        float border = 1.0 - smoothstep(0.0, 0.018, minEdge);
-        float topRimGlow = (1.0 - smoothstep(0.0, 0.016, 1.0 - vUv.y)) * 0.65;
+        // Keep the edge thickness constant across the three different pane widths.
+        float width = mix(uSize.x, uSize.z, abs(n.x));
+        vec2 edge = edgeDist * vec2(width,uSize.y);
+        float border = 1.-smoothstep(.0,.041,min(edge.x,edge.y));
+        float topRimGlow = 1.-smoothstep(.0,.084,(1.-vUv.y)*uSize.y);
 
-        float viewShift = dot(v, vec3(0.35, 0.0, -0.35)) * 0.08;
-        float diag = vUv.x * 0.8 + vUv.y * 0.6 + viewShift;
-        float upperMask = smoothstep(0.28, 0.88, vUv.y);
-        float streak1 = smoothstep(0.024, 0.0, abs(diag - 1.02)) * upperMask;
-        float streak2 = smoothstep(0.011, 0.0, abs(diag - 0.93)) * smoothstep(0.42, 0.94, vUv.y) * 0.62;
-        float cornerSheen = smoothstep(0.18, 0.0, length(vUv - vec2(0.86, 0.84))) * 0.14;
-        float streak = (streak1 + streak2) * 0.28 + cornerSheen;
+        // Narrow reflected window mullions fade just past the corners.
+        vec3 reflected=reflect(-v,n);
+        float across=dot(reflected,vec3(n.z,0.,-n.x));
+        float diag=across-.32*reflected.y;
+        float band=1.-smoothstep(.004,.023,abs(diag-.202));
+        float fine=1.-smoothstep(.0,.005,abs(diag-.165));
+        float edgeFalloff=1.-smoothstep(.12,.85,edge.x);
+        float upper=smoothstep(.47,.98,vUv.y);
+        float streak=((.31*band+.22*fine)*upper+.11*fresnel)*edgeFalloff;
 
         float bioNoise = 0.5 + 0.5 * sin(vUv.x * 19.0 + sin(vUv.y * 13.0) * 1.4) * cos(vUv.y * 17.0);
         float lowerBio = (1.0 - smoothstep(0.06, 0.58, vUv.y)) * (0.45 + 0.55 * bioNoise);
@@ -136,13 +151,13 @@ export function createTankGlass(): TankGlassRig {
         float bioMask = clamp((lowerBio + edgeBio) * uBiofilm, 0.0, 0.55);
 
         float polishDist = abs((vUv.x * 0.85 + vUv.y * 0.35) - uPolishWave);
-        float polishRibbon = uPolishWave >= -0.2 ? smoothstep(0.14, 0.0, polishDist) * 0.68 : 0.0;
+        float polishRibbon = uPolishWave >= -0.2 ? (1.-smoothstep(0.0, 0.14, polishDist)) * 0.68 : 0.0;
 
         vec3 baseTint = mix(uGlassColor, uEdgeRefractColor, clamp(border * 0.85 + topRimGlow * 0.5, 0.0, 1.0));
         baseTint = mix(baseTint, vec3(0.48, 0.64, 0.34), bioMask * 0.85);
         vec3 col = mix(baseTint, uHighlightColor, clamp(fresnel * 0.78 + streak * 1.45 + topRimGlow * 0.45 + polishRibbon, 0.0, 1.0));
         float alpha = clamp(
-          0.004 + fresnel * 0.14 + border * 0.17 + topRimGlow * 0.14 + streak * 0.68 + bioMask * 0.36 + polishRibbon * 0.42,
+          0.003 + fresnel * 0.18 + border * 0.125 + topRimGlow * 0.09 + streak * 0.68 + bioMask * 0.36 + polishRibbon * 0.42,
           0.0,
           0.54
         );
@@ -152,19 +167,53 @@ export function createTankGlass(): TankGlassRig {
     `,
   });
 
-  const rimMat = new THREE.MeshPhysicalMaterial({
-    color: '#9ee2d6',
-    emissive: new THREE.Color('#356d65'),
-    emissiveIntensity: 0.08,
-    roughness: 0.05,
-    metalness: 0.0,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
-    transparent: true,
-    opacity: 0.56,
-    depthWrite: false,
-  });
-
+  // Tint through the cut face, with slender highlights that travel around the
+  // polished bevels when the viewer orbits. Also used for the blown glass.
+  function cutGlass(opacity: number) {
+    return new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      uniforms: { uKey: keyColor, uOpacity: { value: opacity }, uSize: tankSize },
+      vertexShader: /* glsl */ `
+        varying vec3 vP,vN;
+        void main(){
+          vec4 w=modelMatrix*vec4(position,1.);
+          vP=w.xyz;
+          vN=mat3(modelMatrix)*normal;
+          gl_Position=projectionMatrix*viewMatrix*w;
+        }`,
+      fragmentShader: /* glsl */ `
+        varying vec3 vP,vN;
+        uniform vec3 uKey,uSize;
+        uniform float uOpacity;
+        void main(){
+          vec3 eye=normalize(cameraPosition-vP), n=normalize(vN);
+          vec3 r=reflect(-eye,n);
+          float span=dot(r,vec3(.94,-.53,.28));
+          float glint=1.-smoothstep(.003,.041,abs(abs(span)-.458));
+          float soft=1.-smoothstep(.0,.46,abs(span+.28));
+          float fres=1.-clamp(abs(dot(n,eye)),0.,1.);
+          float top=smoothstep(.05,.68,n.y);
+          float seam=1.-smoothstep(.0,.014,abs(uSize.y-vP.y-.030));
+          // Polished joint: keep a dark inner edge and a hairline of silver.
+          vec2 corner=uSize.xz*.5-abs(vP.xz);
+          float vertical=1.-smoothstep(.038,.045,max(corner.x,corner.y));
+          vertical*=1.-smoothstep(uSize.y-.048,uSize.y-.034,vP.y);
+          float across=max(corner.x,corner.y);
+          float silver=1.-smoothstep(.0,.0045,abs(across-.011));
+          float jade=smoothstep(.016,.035,across);
+          float t=clamp(.24+.5*soft+.45*top-.35*seam,0.,1.);
+          vec3 edge=mix(vec3(.017,.091,.096),vec3(.37,.91,.81),t*t);
+          float spec=clamp(.94*glint+.72*top+.31*fres*fres,0.,1.);
+          float pin=glint*(.5+.5*cos(vP.y*4.+span*5.));
+          spec=clamp(spec-.74*glint+.55*pin,0.,1.);
+          vec3 color=mix(edge,1.21*uKey,spec);
+          color=mix(color,vec3(.016,.083,.072),.89*vertical*jade);
+          color=mix(color,uKey*1.32,vertical*silver);
+          gl_FragColor=vec4(color,min(.91,uOpacity+.24*spec+.12*fres+vertical*(.45*silver+.28*jade)));
+        }`,
+    });
+  }
+  const rimMat = cutGlass(.49);
   const rimHighlightMat = new THREE.MeshBasicMaterial({
     color: '#e8fffb',
     transparent: true,
@@ -172,24 +221,9 @@ export function createTankGlass(): TankGlassRig {
     depthWrite: false,
   });
 
-  const cornerGlassMat = new THREE.MeshPhysicalMaterial({
-    color: '#a7e3d8',
-    roughness: 0.07,
-    metalness: 0.0,
-    transparent: true,
-    opacity: 0.42,
-    depthWrite: false,
-  });
-
-  const siliconeMat = new THREE.MeshPhysicalMaterial({
-    color: '#f0f8f6',
-    roughness: 0.15,
-    metalness: 0.0,
-    clearcoat: 0.7,
-    clearcoatRoughness: 0.14,
-    transparent: true,
-    opacity: 0.34,
-    depthWrite: false,
+  const cornerGlassMat = cutGlass(.31);
+  const siliconeMat = new THREE.MeshBasicMaterial({
+    color: '#e4fffb', transparent: true, opacity: .52, depthWrite: false,
   });
 
   const edgeMat = new THREE.LineBasicMaterial({
@@ -205,22 +239,33 @@ export function createTankGlass(): TankGlassRig {
   group.add(edgeLines);
 
   const brassMat = new THREE.MeshStandardMaterial({
-    color: '#c2974d',
-    roughness: 0.32,
-    metalness: 0.72,
+    color: '#e4aa5c',
+    roughness: .28, metalness: .42,
+    emissive: '#c97c32', emissiveIntensity: .31,
   });
+  // A long softbox reflection gives the brushed metal a warm glancing edge.
+  brassMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      vec3 R=reflect(-normalize(vViewPosition),normal);
+      float key=dot(R,vec3(.78,.37,.2));
+      float strip=1.-smoothstep(.01,.14,abs(abs(key)-.27));
+      outgoingLight+=vec3(1.,.68,.24)*(.057+.35*strip+.19*abs(R.y));
+      outgoingLight=min(outgoingLight,vec3(1.32,.84,.36));
+      #include <opaque_fragment>`);
+  };
+  const veneer = createWalnutTexture();
   const oakAccentMat = new THREE.MeshStandardMaterial({
-    color: '#8f5e36',
+    map: veneer, color: '#ffe8ba', emissiveMap: veneer, emissive: '#cd9562', emissiveIntensity: .45,
     roughness: 0.68,
     metalness: 0.04,
   });
   const walnutMat = new THREE.MeshStandardMaterial({
-    color: '#4a3020',
+    map: veneer, color: '#fce3ca', emissiveMap: veneer, emissive: '#ffcfb2', emissiveIntensity: .34,
     roughness: 0.54,
     metalness: 0.06,
   });
   const walnutDeepMat = new THREE.MeshStandardMaterial({
-    color: '#332015',
+    map: veneer, color: '#ae8269', emissiveMap: veneer, emissive: '#ba7255', emissiveIntensity: .26,
     roughness: 0.62,
     metalness: 0.05,
   });
@@ -230,15 +275,7 @@ export function createTankGlass(): TankGlassRig {
     emissiveIntensity: 1.7,
     roughness: 0.2,
   });
-  const blownGlassMat = new THREE.MeshPhysicalMaterial({
-    color: '#def7f3',
-    roughness: 0.08,
-    metalness: 0.0,
-    transparent: true,
-    opacity: 0.56,
-    clearcoat: 1.0,
-    depthWrite: false,
-  });
+  const blownGlassMat = cutGlass(.16);
   const ceramicMat = new THREE.MeshStandardMaterial({ color: '#f4f1e8', roughness: 0.9 });
 
   const cornerOffsets: Array<[number, number]> = [
@@ -248,10 +285,90 @@ export function createTankGlass(): TankGlassRig {
     [-1, 1],
   ];
 
+  // One draw for all the microbubbles. Velocity and wobble vary per bubble.
+  const bubblesPerSide = 48;
+  const bubbleGeo = new THREE.BufferGeometry();
+  const random = seededRand(1439);
+  const seeds = new Float32Array(2 * bubblesPerSide * 3);
+  for (let i = 0; i < seeds.length; i++) seeds[i] = random();
+  bubbleGeo.setAttribute('position', new THREE.BufferAttribute(seeds, 3));
+  const sources = [new THREE.Vector3(), new THREE.Vector3()];
+  const bubbleMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uClock: clock, uSources: { value: sources }, uLevel: { value: WATER_Y }, uKey: keyColor },
+    vertexShader:/* glsl */ `
+      uniform float uClock, uLevel;
+      uniform vec3 uSources[2];
+      varying float vFade;
+      void main(){
+        vec3 p=uSources[gl_VertexID<${bubblesPerSide}?0:1];
+        float seed=position.y*6.2831853;
+        float progress=fract(position.x+uClock*(.23+.16*position.z)/(uLevel-p.y));
+        float height=progress*(uLevel-p.y);
+        p.y+=height;
+        p.xz+=vec2(cos(seed),sin(seed))*(.024+progress*.074);
+        p.xz+=.024*vec2(sin(height*9.+seed),cos(height*5.-seed))*smoothstep(0.,.2,height);
+        vec4 mv=modelViewMatrix*vec4(p,1.);
+        vFade=(1.-smoothstep(.93,1.,progress))*(.4+.6*position.z);
+        gl_Position=projectionMatrix*mv;
+        gl_PointSize=clamp((3.+9.*position.z)*projectionMatrix[1][1]/max(.1,-mv.z),1.65,18.);
+      }`,
+    fragmentShader:/* glsl */ `
+      uniform vec3 uKey;
+      varying float vFade;
+      void main(){
+        vec2 q=gl_PointCoord*2.-1.;
+        float d=length(q);
+        float rim=smoothstep(.4,.83,d)*(1.-smoothstep(.83,1.,d));
+        float pin=1.-smoothstep(.05,.54,length(q+vec2(.38)));
+        gl_FragColor=vec4(mix(vec3(.57,.96,1.),uKey*1.45,pin),(.13+rim*.71+pin)*vFade);
+      }`
+  });
+  const bubbles = new THREE.Points(bubbleGeo, bubbleMat);
+  bubbles.userData.skipOutline = true;
+  bubbles.renderOrder = 5;
+  bubbles.frustumCulled = false;
+  group.add(bubbles);
+
+  function piece(parent: THREE.Group, mat: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number) {
+    const part = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    part.position.set(x, y, z);
+    part.userData.skipOutline = mat === brassMat || mat === ledStripMat;
+    parent.add(part);
+    return part;
+  }
+
+  // Brass water-lily inlay. Each petal is two tapered arcs of flat wire.
+  function lily(parent: THREE.Group, x: number, y: number, z: number, size: number, angle = 0) {
+    const motif = new THREE.Group();
+    motif.position.set(x, y, z);
+    motif.scale.setScalar(size);
+    motif.rotation.z = angle;
+    for (let i = -2; i <= 2; i++) {
+      const petal = new THREE.Group();
+      petal.rotation.z = i * .54;
+      petal.scale.setScalar(1 - .126 * Math.abs(i));
+      for (const side of [-1, 1]) {
+        const curve = new THREE.QuadraticBezierCurve3(
+          new THREE.Vector3(), new THREE.Vector3(side * .46, .49, 0), new THREE.Vector3(0, 1, 0)
+        );
+        const arc = new THREE.Mesh(new THREE.TubeGeometry(curve, 10, .036, 5, false), brassMat);
+        arc.userData.skipOutline = true;
+        petal.add(arc);
+      }
+      motif.add(petal);
+    }
+    const bud = new THREE.Mesh(new THREE.SphereGeometry(.105, 12, 8), brassMat);
+    bud.userData.skipOutline = true;
+    motif.add(bud);
+    parent.add(motif);
+  }
+
   function addDiffuser(parent: THREE.Group, sideX: -1 | 1) {
     const diffX = sideX < 0 ? -INNER_HALF_W + 0.16 : INNER_HALF_W - 0.16;
     const diffZ = -INNER_HALF_D + 0.18;
     const diffY = sandHeightAt(diffX, diffZ) + 0.14;
+    sources[sideX < 0 ? 0 : 1].set(diffX, diffY + .052, diffZ);
     const nudgeX = sideX < 0 ? -0.06 : 0.06;
     const diffTubeCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(diffX, diffY, diffZ),
@@ -286,14 +403,22 @@ export function createTankGlass(): TankGlassRig {
     lilyPipe.userData.skipOutline = true;
     parent.add(lilyPipe);
 
-    const lilyBell = new THREE.Mesh(new THREE.ConeGeometry(0.056, 0.095, 14, 1, true), blownGlassMat);
-    lilyBell.position.set(xPos + aimInwardSign * 0.065, WATER_Y - 0.10, -INNER_HALF_D + 0.25);
-    lilyBell.rotation.set(Math.PI * 0.5, 0, -aimInwardSign * 0.28);
+    const flare = [[.018, 0], [.019, .028], [.024, .053], [.041, .077], [.061, .093],
+    [.068, .096], [.069, .102], [.065, .105], [.058, .099], [.036, .082], [.019, .055], [.014, .028], [.014, 0]];
+    const lilyBell = new THREE.Mesh(new THREE.LatheGeometry(flare.map(([r, y]) => new THREE.Vector2(r, y)), 24), blownGlassMat);
+    lilyBell.position.copy(lilyCurve.getPoint(1));
+    lilyBell.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), lilyCurve.getTangent(1));
     lilyBell.userData.skipOutline = true;
     parent.add(lilyBell);
   }
 
   function rebuildVessel(tier: TankTier) {
+    tankSize.value.set(TANK_W, TANK_H, TANK_D);
+    growLights.length = 0;
+    bubbles.visible = tier > 1;
+    bubbleGeo.setDrawRange(0, bubblesPerSide * (tier - 1));
+    bubbleMat.uniforms.uLevel.value = WATER_Y - .014;
+    vesselGroup.traverse(obj => { if (obj instanceof THREE.Line) obj.geometry.dispose() });
     disposeSubtreeGeometries(vesselGroup);
     while (vesselGroup.children.length > 0) {
       vesselGroup.remove(vesselGroup.children[0]);
@@ -446,15 +571,30 @@ export function createTankGlass(): TankGlassRig {
 
     // 4. Crisp ink-friendly glass edge wireframe matching new dimensions
     edgeLines.geometry.dispose();
-    edgeLines.geometry = new THREE.EdgesGeometry(new THREE.BoxGeometry(TANK_W + 0.004, TANK_H + 0.004, TANK_D + 0.004));
+    const outlineBox = new THREE.BoxGeometry(TANK_W + 0.004, TANK_H + 0.004, TANK_D + 0.004);
+    edgeLines.geometry = new THREE.EdgesGeometry(outlineBox);
+    outlineBox.dispose();
     edgeLines.position.set(0, TANK_H * 0.5, 0);
+
+    // A floating veneer foot with a slim brass reveal, clear of the sand cap.
+    if (tier === 1) {
+      const base = new THREE.Group();
+      piece(base, walnutMat, 0, .034, 0, TANK_W + .076, .043, TANK_D + .076);
+      piece(base, brassMat, 0, .023, 0, TANK_W + .079, .007, TANK_D + .079);
+      piece(base, walnutDeepMat, 0, .059, 0, TANK_W + .028, .009, TANK_D + .028);
+      for (const [sx, sz] of cornerOffsets) {
+        piece(base, brassMat, sx * (TANK_W * .5 + .003), .034, sz * (TANK_D * .5 + .003), .076, .045, .076);
+      }
+      mergeGroupByMaterial(base, { disposeSources: true });
+      vesselGroup.add(base);
+    }
 
     // 5. TIER 2: 90L Panoramic Studio — Walnut Plinth Frame + Twin Brass Arch Grow Lamps + Glass O2 Diffuser!
     if (tier === 2) {
       const hardware = new THREE.Group();
 
       // Sleek dark-walnut leveling plinth wrapping the wide 4.4m panoramic footprint
-      const pH = 0.045;
+      const pH = 0.072;
       const pT = 0.06;
       const pFront = new THREE.Mesh(new THREE.BoxGeometry(TANK_W + pT * 2 + 0.04, pH, pT), walnutMat);
       pFront.position.set(0, pH * 0.5, TANK_D * 0.5 + pT * 0.5 + 0.018);
@@ -483,6 +623,8 @@ export function createTankGlass(): TankGlassRig {
         hardware.add(br);
       }
 
+      piece(hardware, brassMat, 0, .022, 0, TANK_W + .161, .011, TANK_D + .161);
+      piece(hardware, walnutDeepMat, 0, pH + .007, 0, TANK_W + .101, .015, TANK_D + .101);
       // Twin arched brushed-brass suspension arms holding a full-width 3.55m oak & brass botanical LED bar!
       for (const sx of [-1.28, 1.28]) {
         const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.095), brassMat);
@@ -499,6 +641,9 @@ export function createTankGlass(): TankGlassRig {
         const arm = new THREE.Mesh(new THREE.TubeGeometry(armCurve, 18, 0.02, 8, false), brassMat);
         arm.castShadow = true;
         hardware.add(arm);
+        piece(hardware, walnutDeepMat, sx, TANK_H + .09, -TANK_D * .5 - .012, .067, .1, .072);
+        piece(hardware, brassMat, sx, TANK_H + .136, -TANK_D * .5 - .012, .071, .018, .076);
+        piece(hardware, brassMat, sx, TANK_H + .549, .02, .116, .037, .18);
       }
 
       const barW = 3.55;
@@ -511,6 +656,11 @@ export function createTankGlass(): TankGlassRig {
       lightBarRim.position.set(0, TANK_H + 0.492, 0.02);
       hardware.add(lightBarRim);
 
+      for (const sign of [-1, 1]) {
+        piece(hardware, brassMat, sign * (barW * .5 - .037), TANK_H + .515, .02, .086, .07, .246);
+        piece(hardware, walnutDeepMat, sign * (barW * .5 - .097), TANK_H + .518, .02, .02, .051, .225);
+      }
+      piece(hardware, ledStripMat, 0, TANK_H + .485, .02, barW - .16, .014, .232);
       const ledPlate = new THREE.Mesh(new THREE.PlaneGeometry(barW - 0.14, 0.16), ledStripMat);
       ledPlate.rotation.x = Math.PI * 0.5;
       ledPlate.position.set(0, TANK_H + 0.483, 0.02);
@@ -527,6 +677,7 @@ export function createTankGlass(): TankGlassRig {
       for (const lx of [-1.15, 1.15]) {
         const gl = new THREE.PointLight('#fff3d4', 1.35, 6.4, 1.5);
         gl.position.set(lx, TANK_H + 0.36, 0.02);
+        growLights.push(gl);
         vesselGroup.add(gl);
       }
     }
@@ -577,6 +728,22 @@ export function createTankGlass(): TankGlassRig {
         const brassFlute = new THREE.Mesh(new THREE.BoxGeometry(0.022, TANK_H - 0.12, 0.036), brassMat);
         brassFlute.position.set(colX - side * (pilasterW * 0.36), TANK_H * 0.5, surroundD * 0.5 + 0.01);
         gallery.add(brassFlute);
+        // Run the veneer along the stile, not across it.
+        for (const part of [col, inset]) {
+          const uv = part.geometry.attributes.uv;
+          for (let j = 0; j < uv.count; j++)uv.setXY(j, uv.getY(j), uv.getX(j));
+        }
+        const face = surroundD * .5 + .03;
+        piece(gallery, brassMat, colX + side * .13, TANK_H * .5, face, .012, TANK_H - .26, .009);
+        piece(gallery, brassMat, colX, TANK_H * .5, face, .009, TANK_H - 1.16, .008);
+        for (const end of [-1, 1]) {
+          const h = TANK_H * .5 + end * (TANK_H * .5 - .21);
+          piece(gallery, walnutMat, colX, h, face, pilasterW + .052, .135, .095);
+          piece(gallery, brassMat, colX, h - end * .077, face, pilasterW + .062, .021, .105);
+          piece(gallery, brassMat, colX, h + end * .054, face, pilasterW + .06, .012, .106);
+          lily(gallery, colX, h - end * .128, face, .15, end > 0 ? Math.PI : 0);
+          piece(gallery, brassMat, colX, h - end * .349, face, .05, .05, .01).rotation.z = Math.PI / 4;
+        }
       }
 
       // Full-span architectural upper walnut gallery crown header & recessed lighting canopy!
@@ -595,6 +762,19 @@ export function createTankGlass(): TankGlassRig {
       const crownBrassTop = new THREE.Mesh(new THREE.BoxGeometry(headerW + 0.08, 0.045, surroundD + 0.20), walnutDeepMat);
       crownBrassTop.position.set(0, TANK_H + crownH + 0.04, 0);
       gallery.add(crownBrassTop);
+
+      const cy = header.position.y, front = surroundD / 2 + .062;
+      piece(gallery, walnutDeepMat, 0, cy, front, headerW - .25, .236, .026);
+      piece(gallery, brassMat, 0, cy + .15, front, headerW + .014, .014, .022);
+      lily(gallery, 0, cy - .092, front + .02, .218);
+      for (const s of [-1, 1]) {
+        const x = headerW * .25;
+        piece(gallery, brassMat, s * x, cy, front + .016, headerW * .5 - .695, .014, .009);
+        piece(gallery, brassMat, s * x, cy - .052, front + .016, headerW * .5 - .99, .008, .01);
+        for (const dx of [.28, headerW * .5 - .28]) {
+          piece(gallery, brassMat, s * dx, cy, front + .022, .078, .078, .024).rotation.z = Math.PI / 4;
+        }
+      }
 
       // Three wide glowing botanical museum LED panels recessed into the canopy ceiling
       for (const px of [-2.45, 0, 2.45]) {
@@ -622,9 +802,20 @@ export function createTankGlass(): TankGlassRig {
       for (const lx of [-2.6, 0, 2.6]) {
         const gl = new THREE.PointLight('#fff4d8', 1.55, 8.8, 1.4);
         gl.position.set(lx, TANK_H - 0.08, 0.08);
+        growLights.push(gl);
         vesselGroup.add(gl);
       }
     }
+    updateLights();
+  }
+
+  function updateLights() {
+    for (const light of growLights) {
+      const gallery = growLights.length === 3;
+      light.intensity = (gallery ? 2.65 : 1.65) * (1 + .83 * lampLevel);
+      light.color.set('#fff4d8').lerp(new THREE.Color('#c8faff'), lampLevel);
+    }
+    ledStripMat.emissiveIntensity = 1.45 + lampLevel * 1.1;
   }
 
   rebuildVessel(1);
@@ -634,6 +825,11 @@ export function createTankGlass(): TankGlassRig {
   return {
     group,
     edgeLines,
+    setLighting(highlight, lamp) {
+      keyColor.value.set(highlight);
+      lampLevel = lamp;
+      updateLights();
+    },
     setTier(tier: TankTier) {
       rebuildVessel(tier);
     },
@@ -644,6 +840,7 @@ export function createTankGlass(): TankGlassRig {
       polishWave = -0.15;
     },
     update(dt: number) {
+      clock.value += dt;
       if (polishWave >= -0.2) {
         polishWave += dt * 1.65;
         if (polishWave > 1.45) polishWave = -1.0;

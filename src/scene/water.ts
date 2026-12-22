@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { CURRENT_TANK_TIER, INNER_HALF_D, INNER_HALF_W, WATER_Y } from './constants';
+import { createLightAtlas, incidentGLSL } from './lightAtlas';
+import { CURRENT_TANK_TIER, GLASS_THICK, INNER_HALF_D, INNER_HALF_W, TANK_H, WATER_Y } from './constants';
 
 const MAX_RIPPLES = 6;
 
@@ -20,7 +21,7 @@ export interface WaterRig {
   triggerRipple: (x: number, z: number, strength?: number) => void;
   rebuildForTier: () => void;
   update: (time: number, dt: number) => void;
-  setMood: (tint: string, deep: string, beam: string, caustic: string) => void;
+  setMood: (tint: string, deep: string, beam: string, caustic: string, sun?: [number, number, number]) => void;
   setSunStrength: (strength: number) => void;
   setAlgaeTint: (bloomFactor: number) => void;
   setTanninTint: (tanninFactor: number) => void;
@@ -30,6 +31,14 @@ export interface WaterRig {
     uCausticColor: { value: THREE.Color };
     uPlantLush: { value: number };
     uWaterY: { value: number };
+    uLightAtlas: { value: THREE.DataTexture };
+    uSunSlope: { value: THREE.Vector2 };
+    uHalfSize: { value: THREE.Vector2 };
+    uRim: { value: THREE.Vector2 };
+    uTint: { value: THREE.Color };
+    uDeep: { value: THREE.Color };
+    uHaze: { value: number };
+    uBeam: { value: THREE.Color };
   };
 }
 
@@ -52,13 +61,9 @@ export function enhanceUnderwaterMaterial(
   swayAmp = 0.0
 ): void {
   if (swayAmp > 0) mat.userData.current = { amplitude: swayAmp, uniforms: causticUniforms };
-  mat.customProgramCacheKey = () => `uw_v2_${swayAmp > 0 ? 'sway' : 'static'}`;
+  mat.customProgramCacheKey = () => `uw_v3_${swayAmp > 0 ? 'sway' : 'static'}`;
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = causticUniforms.uTime;
-    shader.uniforms.uCausticIntensity = causticUniforms.uCausticIntensity;
-    shader.uniforms.uCausticColor = causticUniforms.uCausticColor;
-    shader.uniforms.uPlantLush = causticUniforms.uPlantLush;
-    shader.uniforms.uWaterY = causticUniforms.uWaterY;
+    Object.assign(shader.uniforms, causticUniforms);
     shader.uniforms.uCausticAmount = { value: causticAmount };
     shader.uniforms.uSwayAmp = { value: swayAmp };
 
@@ -90,37 +95,26 @@ export function enhanceUnderwaterMaterial(
         '#include <common>',
         `#include <common>
         uniform float uTime;
-        uniform float uCausticIntensity;
-        uniform vec3 uCausticColor;
+        ${incidentGLSL}
         uniform float uCausticAmount;
-        uniform float uWaterY;
         varying vec3 vUwWorldPos;
-        varying vec3 vUwWorldNormal;
-
-        // Smooth, singularity-free underwater caustic web (zero division-by-zero!)
-        float uwCaustic(vec2 p, float t) {
-          // Intersect three warped wave families. A soft skirt surrounds each hot core.
-          vec2 q = p + 0.54 * sin(p.yx * 1.7 + vec2(0.52,-0.64)*t)
-                     + 0.21 * cos(p.xy * 3.1 - t * 0.6);
-          vec3 phases = vec3(q.x * 3.5, q.y * 3.9, (q.x + q.y) * 2.45);
-          vec3 wave = sin(phases + vec3(0.72,-0.48,0.53)*t);
-          float d = min(abs(wave.x-wave.z), abs(wave.y+wave.z));
-          float glow = 1.0 - smoothstep(0.0, 0.34, d);
-          return glow * (0.22 + 0.58 * glow) * (0.65 + 0.35 * wave.y);
-        }`
+        varying vec3 vUwWorldNormal;`
       )
       .replace(
         '#include <dithering_fragment>',
         `
         float belowWater = 1.0 - smoothstep(uWaterY - 0.12, uWaterY + 0.05, vUwWorldPos.y);
         float upFacing = 0.16 + 0.84 * smoothstep(-0.2, 0.78, vUwWorldNormal.y);
-        vec2 cUv = vUwWorldPos.xz * 1.9 + vec2(vUwWorldPos.y * 0.24, -vUwWorldPos.y * 0.14);
-        float cVal = uwCaustic(cUv, uTime);
-        float depthFade = mix(0.7, 1.0, clamp((vUwWorldPos.y - 0.15) / max(1.5, uWaterY - 0.15), 0.0, 1.0));
-        gl_FragColor.rgb += uCausticColor * cVal * upFacing * belowWater * depthFade * uCausticIntensity * uCausticAmount * 0.36;
-
+        vec3 pattern=lightField(incidentUV(vUwWorldPos),uTime);
         float depth = clamp((uWaterY - vUwWorldPos.y) / uWaterY, 0.0, 1.0);
-        gl_FragColor.rgb *= mix(vec3(1.0), vec3(0.66, 0.89, 0.96), depth * belowWater);
+        float sunlight=belowWater*uCausticIntensity*uCausticAmount;
+        float dapple=smoothstep(.18,.85,pattern.g);
+        float focus=pattern.r*(.28+1.14*dapple);
+        // Preserve contact shadows even under a bright caustic.
+        float lit=smoothstep(.025,.43,dot(gl_FragColor.rgb,vec3(.22,.68,.10)));
+        gl_FragColor.rgb *= mix(vec3(1.0), vec3(.78,.96,.98), depth * belowWater);
+        gl_FragColor.rgb *= 1.0+(.51*dapple-.35)*sunlight*upFacing;
+        gl_FragColor.rgb += uCausticColor*focus*upFacing*sunlight*(.06+.57*lit);
         // Transmitted light through thin leaves, concentrated at the crown.
         ${swayAmp > 0 ? `float rim = 1.0 - abs(dot(normalize(cameraPosition - vUwWorldPos), normalize(vUwWorldNormal)));
         gl_FragColor.rgb += diffuseColor.rgb * (0.18 + 0.52 * rim * rim) * (1.18 - depth) * uCausticIntensity;` : ''}
@@ -147,118 +141,125 @@ export function createWaterSystem(): WaterRig {
     uCausticColor: { value: new THREE.Color('#fff5d8') },
     uPlantLush: { value: 1.0 },
     uWaterY: { value: WATER_Y },
+    uSunSlope: { value: new THREE.Vector2(.41, .23) },
+    uLightAtlas: { value: createLightAtlas() },
+    uHalfSize: { value: new THREE.Vector2(INNER_HALF_W, INNER_HALF_D) },
+    uRim: { value: new THREE.Vector2(TANK_H, GLASS_THICK) },
+    uTint: { value: new THREE.Color('#79bcc0') },
+    uDeep: { value: new THREE.Color('#3d7982') },
+    uHaze: { value: 0 },
+    uBeam: { value: new THREE.Color('#fff0c8') },
   };
 
   // 1. Animated Interactive Water Surface
   const surfaceUniforms = {
-    uTime: { value: 0 },
-    uTint: { value: new THREE.Color('#79bcc0') },
-    uDeep: { value: new THREE.Color('#3d7982') },
-    uSunColor: { value: new THREE.Color('#fff5dc') },
-    uSunStrength: { value: 0.78 },
+    ...causticUniforms,
     uRipples: { value: ripples },
+    uTier: { value: 1 },
   };
 
-  const surfaceGeo = new THREE.PlaneGeometry(INNER_HALF_W * 2, INNER_HALF_D * 2, 56, 56);
-  surfaceGeo.rotateX(-Math.PI * 0.5);
-
+  const surfaceGeo = new THREE.BufferGeometry();
   const surfaceMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    forceSinglePass: true,
     uniforms: surfaceUniforms,
     vertexShader: /* glsl */ `
       uniform float uTime;
+      uniform vec2 uHalfSize;
       uniform vec4 uRipples[${MAX_RIPPLES}];
       varying vec3 vWorldPos;
-      varying vec2 vUv;
-      varying float vRippleCrest;
-
-      float waveHeight(vec2 p, float t, out float rCrest) {
-        float h =
-          sin(p.x * 3.2 + t * 1.65) * 0.011 +
-          cos(p.y * 3.8 - t * 1.35) * 0.009 +
-          sin((p.x - p.y) * 4.5 + t * 2.1) * 0.005;
-
-        rCrest = 0.0;
-        for (int i = 0; i < ${MAX_RIPPLES}; i++) {
-          vec4 r = uRipples[i];
-          float age = t - r.z;
-          if (age > 0.0 && age < 3.4 && r.w > 0.001) {
-            float d = length(p - r.xy);
-            float radius = age * 0.92;
-            float delta = (d - radius) * 6.5;
-            float ring = exp(-delta * delta);
-            float fade = exp(-age * 1.15) * r.w;
-            float osc = sin((d - radius) * 26.0);
-            h += osc * ring * fade * 0.026;
-            rCrest += abs(osc) * ring * fade;
-          }
-        }
-        return h;
-      }
+      varying vec2 vSlope;
+      varying float vCrest;
+      varying float vDrop;
 
       void main() {
-        vUv = uv;
-        vec3 pos = position;
-        float rCrest = 0.0;
-        pos.y += waveHeight(pos.xz, uTime, rCrest);
-        vRippleCrest = rCrest;
-
-        vec4 wp = modelMatrix * vec4(pos, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
+        vec2 p=position.xz;
+        float t=uTime;
+        // Differentiate the very waves used for the floating plant anchors.
+        vec3 phase=vec3(3.2*p.x+1.65*t,3.8*p.y-1.35*t,4.5*(p.x-p.y)+2.1*t);
+        float h=.011*sin(phase.x)+.009*cos(phase.y)+.005*sin(phase.z);
+        vSlope=vec2(.0352*cos(phase.x),-.0342*sin(phase.y))
+          +vec2(.0225,-.0225)*cos(phase.z);
+        vCrest=0.;
+        for(int i=0;i<${MAX_RIPPLES};i++){
+          vec4 r=uRipples[i];
+          float age=t-r.z;
+          if(age>=0. && age<3.4 && r.w>.001) {
+            float d=length(p-r.xy);
+            float delta=d-age*.92;
+            float env=exp(-delta*delta*36.-age*1.04)*r.w;
+            float pulse=sin(delta*30.);
+            h+=.022*pulse*env;
+            vSlope+=.022*env*(30.*cos(delta*30.)-72.*delta*pulse)*(p-r.xy)/max(d,.001);
+            vCrest+=max(0.,pulse)*env;
+          }
+        }
+        vec2 edge=uHalfSize-abs(p);
+        float rise=1.-smoothstep(0.,.045,min(edge.x,edge.y));
+        h+=.009*rise;
+        vDrop=-position.y;
+        vec4 wp=modelMatrix*vec4(p.x,h+position.y,p.y,1.);
+        vWorldPos=wp.xyz;
+        gl_Position=projectionMatrix*viewMatrix*wp;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform vec3 uTint;
       uniform vec3 uDeep;
-      uniform vec3 uSunColor;
-      uniform float uSunStrength;
+      uniform vec3 uBeam;
+      uniform float uTier;
+      uniform vec2 uHalfSize;
+      ${incidentGLSL}
       varying vec3 vWorldPos;
-      varying vec2 vUv;
-      varying float vRippleCrest;
-
-      float hash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-      }
-
-      float noise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
-          f.y
-        );
-      }
-
+      varying vec2 vSlope;
+      varying float vCrest;
+      varying float vDrop;
       void main() {
-        vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        float n1 = noise(vWorldPos.xz * 3.8 + vec2(uTime * 0.45, -uTime * 0.3));
-        float n2 = noise(vWorldPos.xz * 6.5 + vec2(-uTime * 0.32, uTime * 0.5));
-        vec3 normal = normalize(vec3((n1 - 0.5) * 0.28, 1.0, (n2 - 0.5) * 0.28));
-
-        float ndv = abs(dot(normal, viewDir));
-        float fresnel = pow(max(0.0, 1.0 - ndv), 2.4);
-
-        // Long broken reflections of the lamp and window mullions.
-        vec2 ref = reflect(-viewDir, normal).xz + vec2(n1, n2) * 0.12;
-        float lite = sin(ref.x * 19.0 + ref.y * 8.0 + n2);
-        float band = smoothstep(0.46, 0.96, lite) * smoothstep(0.32, 0.68, n1);
-        float glint = smoothstep(0.94, 0.999, lite) * smoothstep(0.46, 0.59, n2);
-        float rippleWhite = smoothstep(0.18, 0.65, vRippleCrest);
-
-        vec2 edge = min(vUv, 1.0 - vUv);
-        float meniscus = 1.0 - smoothstep(0.0, 0.013, min(edge.x, edge.y));
-
-        vec3 baseCol = mix(uDeep, uTint, 0.55 + fresnel * 0.45);
-        vec3 col = mix(baseCol, uSunColor, clamp(band * 0.62 * uSunStrength + rippleWhite * 0.78 + meniscus * 0.72, 0.0, 1.0));
-
-        float alpha = clamp(0.30 + fresnel * 0.32 + band * 0.22 + rippleWhite * 0.38 + meniscus * 0.45, 0.0, 0.84);
-        gl_FragColor = vec4(col + uSunColor * glint * uSunStrength * 0.88, alpha);
+        vec3 eye=normalize(cameraPosition-vWorldPos);
+        vec2 p=vWorldPos.xz;
+        vec3 lacery=lightField(p*1.42,uTime);
+        vec2 slope=vSlope+(lacery.gb-.5)*.054;
+        vec3 n=normalize(vec3(-slope.x,1.,-slope.y));
+        float facing=clamp(abs(dot(n,eye)),0.,1.);
+        float F=.02+.98*pow(1.-facing,4.);
+        // From below, the air-water boundary becomes a mirror outside Snell's window.
+        float underside=(1.-step(0.,eye.y))*(1.-smoothstep(.60,.72,facing));
+        vec3 r=reflect(-eye,n);
+        // The room window has three lights separated by narrow wooden bars.
+        // Project its reflection onto the ripples in world space.
+        vec2 win=vWorldPos.xy + r.xy*(3.48+p.y)/max(.08,-r.z);
+        vec2 panes=(win-vec2(2.45,2.73))/vec2(3.08,2.95)+.5;
+        vec2 gap=abs(fract(panes*vec2(3.,2.))-.5);
+        float bars=1.-smoothstep(.394,.498,max(gap.x,gap.y));
+        float frame=1.-smoothstep(.43,.54,max(abs(panes.x-.5),abs(panes.y-.5)));
+        float sky=frame*(.25+.75*bars)*smoothstep(.06,.36,-r.z);
+        // The grow light reflects as a narrow broken ribbon across the surface.
+        vec2 led=p+r.xz*(uTier>2.5?.38:.83)/max(.08,r.y);
+        float strip=step(1.5,uTier)*smoothstep(.06,.21,r.y)
+          *(1.-smoothstep(.044,.131,abs(led.y-.03)))
+          *(1.-smoothstep(.74,.86,abs(led.x)/uHalfSize.x));
+        vec2 wall=uHalfSize-abs(p);
+        float d=min(wall.x,wall.y);
+        float lip=1.-smoothstep(.001,.015,d);
+        float rim=1.-smoothstep(.0,.032,d);
+        float line=1.-smoothstep(.001,.008,abs(vDrop-.004));
+        float sparkle=smoothstep(.48,.87,lacery.r)*smoothstep(.29,.73,lacery.b);
+        float rimLight=1.-smoothstep(.0,.036,abs(r.y-.27));
+        float glimmer=rimLight*smoothstep(.4,.89,lacery.g)*(.14+.86*lacery.b);
+        float sun=(sky*.61+strip*.82+sparkle*.91+glimmer*.63)*uCausticIntensity;
+        float ripple=smoothstep(.1,.64,vCrest);
+        float gleam=clamp(sun+lip*.63+ripple*.9,0.,1.);
+        vec3 color=mix(uDeep*.57,uTint,.39+facing*.29+.15*lacery.g);
+        color=mix(color,mix(uDeep*.45,uTint,.12+lacery.g*.69),underside);
+        color=mix(color,uBeam*1.42,gleam);
+        float alpha=.108+.41*F+.34*gleam+.19*rim+.34*underside;
+        #ifdef WATERLINE
+          float tide=1.-smoothstep(.014,.041,vDrop);
+          color=mix(uDeep*.18,uBeam*(1.15+.51*lacery.r),line);
+          alpha=(.53+.22*line)*tide;
+        #endif
+        gl_FragColor=vec4(color,clamp(alpha,0.,.91));
       }
     `,
   });
@@ -269,151 +270,57 @@ export function createWaterSystem(): WaterRig {
   surfaceMesh.userData.skipOutline = true;
   group.add(surfaceMesh);
 
-  // Far walls absorb the room color under water. The near glass stays clear.
-  const volUniforms = {
-    uHaze: { value: 0 },
-    uIllumination: { value: 1 },
-    uTint: { value: new THREE.Color('#79bcc0') },
-    uDeep: { value: new THREE.Color('#3d7982') },
-    uTime: { value: 0 },
-  };
-  const volMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: THREE.BackSide,
-    uniforms: volUniforms,
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      varying vec3 vWorldPos;
-      void main() {
-        vUv = uv;
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uTint;
-      uniform vec3 uDeep;
-      uniform float uTime;
-      uniform float uHaze;
-      uniform float uIllumination;
-      varying vec2 vUv;
-      varying vec3 vWorldPos;
-
-      void main() {
-        float h = vUv.y;
-        float ray = vWorldPos.x + vWorldPos.z * 0.47 - vWorldPos.y * 0.36;
-        float shafts = sin(ray*8.0 + sin(ray*5.0 + uTime*0.38)) * 0.5 + 0.5;
-        float luster = sin(ray*21.0 - uTime*0.36) * 0.5 + 0.5;
-        float edge = smoothstep(0.0, 0.28, min(vUv.x, 1.0 - vUv.x));
-        vec3 bed = uDeep * vec3(0.23,0.44,0.56);
-        vec3 lagoon = mix(bed, uTint * vec3(0.50,1.04,0.91), h*h);
-        lagoon *= uIllumination * (0.82 + 0.15*edge + h*(0.24*shafts + 0.09*luster));
-        // Absorption is strongest along the bed. Leave the studio visible through the water.
-        gl_FragColor = vec4(lagoon, 0.55 - 0.29 * h + 0.16*uHaze);
-      }
-    `,
+  // This ribbon gives the meniscus a visible thickness from the side.
+  // Keep it separate so raycasts still hit only the upper surface.
+  const lineMat = new THREE.ShaderMaterial({
+    uniforms: surfaceUniforms, defines: { WATERLINE: 1 },
+    vertexShader: surfaceMat.vertexShader, fragmentShader: surfaceMat.fragmentShader,
+    transparent: true, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true,
   });
+  const waterline = new THREE.Mesh(new THREE.BufferGeometry(), lineMat);
+  waterline.renderOrder = 9;
+  waterline.userData.skipOutline = true;
+  group.add(waterline);
 
-  // Only tint the submerged sides. Leave the interactive water surface unobstructed.
-  function immersionWalls(height: number) {
-    const walls = new THREE.BoxGeometry(INNER_HALF_W * 2, height, INNER_HALF_D * 2);
-    const idx = walls.index!.array;
-    walls.setIndex([...idx.slice(0, 12), ...idx.slice(24)]);
-    walls.clearGroups();
-    return walls;
+  function lineGeometry(segX: number, segZ: number) {
+    const positions: number[] = [], indices: number[] = [];
+    const point = (x: number, z: number) => {
+      const a = positions.length / 3;
+      positions.push(x, 0, z, x, -.043, z);
+      if (a) indices.push(a - 2, a - 1, a, a - 1, a + 1, a);
+    };
+    const w = INNER_HALF_W, d = INNER_HALF_D;
+    for (let i = 0; i < segX; i++) point((2 * i / segX - 1) * w, d);
+    for (let i = 0; i < segZ; i++) point(w, (1 - 2 * i / segZ) * d);
+    for (let i = 0; i < segX; i++) point((1 - 2 * i / segX) * w, -d);
+    for (let i = 0; i <= segZ; i++) point(-w, (2 * i / segZ - 1) * d);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setIndex(indices);
+    return g;
   }
-  const waterHeight = WATER_Y - 0.18;
-  const volMesh = new THREE.Mesh(immersionWalls(waterHeight), volMat);
-  volMesh.userData.skipOutline = true;
-  volMesh.position.y = 0.18 + waterHeight * 0.5;
-  volMesh.renderOrder = -5;
-  group.add(volMesh);
 
-  // 3. Parallel Painterly Diagonal Sunbeams (all aligned harmoniously with the window sun — zero crossing X!)
-  const beamUniforms = {
-    uTime: { value: 0 },
-    uColor: { value: new THREE.Color('#fff0c8') },
-    uStrength: { value: 0.78 },
-  };
-  const beamMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    uniforms: beamUniforms,
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uTime;
-      uniform vec3 uColor;
-      uniform float uStrength;
-      varying vec2 vUv;
-
-      void main() {
-        // Soft feathery Gaussian-like envelope across beam width and length
-        float horiz = pow(sin(clamp(vUv.x, 0.0, 1.0) * 3.14159), 2.2);
-        float vert = smoothstep(0.0, 0.68, vUv.y) * (1.0 - smoothstep(0.86, 0.97, vUv.y));
-        float ray1 = 0.5 + 0.5 * sin(vUv.x * 14.0 + uTime * 0.65);
-        float ray2 = 0.5 + 0.5 * sin(vUv.x * 7.5 - uTime * 0.42 + 1.2);
-        float shimmer = mix(0.55, 1.0, ray1 * 0.55 + ray2 * 0.45);
-        float threads = 0.5 + 0.5 * sin(vUv.x*33.0 + 2.0*ray1 + uTime*0.48);
-        float alpha = horiz * vert * shimmer * (0.13 + 0.07*threads) * uStrength;
-        gl_FragColor = vec4(uColor, alpha);
-      }
-    `,
-  });
-
-  const beamsGroup = new THREE.Group();
-  group.add(beamsGroup);
-
+  // Optical depth and light scattering are integrated up to the nearest
+  // solid object in the ink composite. No tinted sheet behind the tank.
   function rebuildForTier() {
     causticUniforms.uWaterY.value = WATER_Y;
+    causticUniforms.uRim.value.set(TANK_H, GLASS_THICK);
 
     // Rebuild surface mesh for new tank width & depth
-    const segX = Math.max(48, Math.round(INNER_HALF_W * 26));
+    const segX = Math.max(64, Math.round(INNER_HALF_W * 48));
     const nextSurfGeo = new THREE.PlaneGeometry(INNER_HALF_W * 2, INNER_HALF_D * 2, segX, 48);
     nextSurfGeo.rotateX(-Math.PI * 0.5);
     surfaceMesh.geometry.dispose();
     surfaceMesh.geometry = nextSurfGeo;
     surfaceMesh.position.y = WATER_Y;
+    waterline.geometry.dispose();
+    waterline.geometry = lineGeometry(segX, 48);
+    waterline.position.y = WATER_Y;
 
-    // Rebuild translucent water-edge volume
-    const wh = WATER_Y - 0.18;
-    const nextVolGeo = immersionWalls(wh);
-    volMesh.geometry.dispose();
-    volMesh.geometry = nextVolGeo;
-    volMesh.position.y = 0.18 + wh * 0.5;
-
-    // Rebuild cathedral-like parallel volumetric sunbeams spanning the entire tank width & height!
-    while (beamsGroup.children.length > 0) {
-      const ch = beamsGroup.children[0] as THREE.Mesh;
-      ch.geometry?.dispose();
-      beamsGroup.remove(ch);
-    }
-    const beamCount = CURRENT_TANK_TIER === 3 ? 8 : CURRENT_TANK_TIER === 2 ? 5 : 3;
-    const beamH = Math.max(1.55, WATER_Y - 0.22);
-    const beamY = 0.22 + beamH * 0.54;
-    for (let i = 0; i < beamCount; i++) {
-      const t = (i / (beamCount - 1)) * 2 - 1;
-      const bx = t * (INNER_HALF_W * 0.72) + (i % 2 === 0 ? 0.12 : -0.08);
-      const bz = ((i % 3) - 1) * (INNER_HALF_D * 0.26);
-      const bw = CURRENT_TANK_TIER === 3 ? 1.25 : 0.92;
-      const beam = new THREE.Mesh(new THREE.PlaneGeometry(bw, beamH), beamMat);
-      beam.position.set(bx, beamY, bz);
-      beam.rotation.set(0.05, 0.26, -0.34);
-      beam.renderOrder = 6;
-      beam.userData.skipOutline = true;
-      beamsGroup.add(beam);
-    }
+    causticUniforms.uHalfSize.value.set(INNER_HALF_W, INNER_HALF_D);
+    surfaceUniforms.uTier.value = CURRENT_TANK_TIER;
+    for (const r of ripples) r.w = 0;
   }
-
   rebuildForTier();
 
   const baseTint = new THREE.Color('#79bcc0');
@@ -434,9 +341,7 @@ export function createWaterSystem(): WaterRig {
       .copy(baseDeep)
       .lerp(tanninDeep, curTanninFactor)
       .lerp(algaeDeep, curAlgaeFactor);
-    volUniforms.uHaze.value = Math.min(1, curAlgaeFactor + curTanninFactor);
-    volUniforms.uTint.value.copy(surfaceUniforms.uTint.value);
-    volUniforms.uDeep.value.copy(surfaceUniforms.uDeep.value);
+    causticUniforms.uHaze.value = Math.min(1, curAlgaeFactor + curTanninFactor);
   }
 
   return {
@@ -456,16 +361,17 @@ export function createWaterSystem(): WaterRig {
     update(time: number) {
       currentTime = time;
       causticUniforms.uTime.value = time;
-      surfaceUniforms.uTime.value = time;
-      volUniforms.uTime.value = time;
-      beamUniforms.uTime.value = time;
     },
-    setMood(tint: string, deep: string, beam: string, caustic: string) {
+    setMood(tint: string, deep: string, beam: string, caustic: string, sun?: [number, number, number]) {
       baseTint.set(tint);
-      volUniforms.uIllumination.value = 0.35 + 1.2 * baseTint.g;
+      if (sun) {
+        const [x, y, z] = sun;
+        const vertical = Math.sqrt(Math.max(.001, (x * x + y * y + z * z) * 1.333 ** 2 - x * x - z * z));
+        causticUniforms.uSunSlope.value.set(x / vertical, z / vertical);
+      }
       baseDeep.set(deep);
       applyWaterColors();
-      beamUniforms.uColor.value.set(beam);
+      causticUniforms.uBeam.value.set(beam);
       causticUniforms.uCausticColor.value.set(caustic);
     },
     setAlgaeTint(bloomFactor: number) {
@@ -478,8 +384,6 @@ export function createWaterSystem(): WaterRig {
     },
     setSunStrength(strength: number) {
       causticUniforms.uCausticIntensity.value = strength;
-      surfaceUniforms.uSunStrength.value = strength;
-      beamUniforms.uStrength.value = strength;
     },
   };
 }

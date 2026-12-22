@@ -35,11 +35,69 @@ function validate(root) {
  })
  return triangles
 }
-let checks=0;
-for(let t of [1,2,3]){
+// Resizing must rebuild the glass, sand and water without changing the
+// renderer-facing object handles or leaving geometry in GPU memory.
+const tank = from('tank').createTankGlass()
+const gravel = sand.group.children.find(m => m.isInstancedMesh)
+const skirtGroup = sand.group.children.find(m => m.isGroup)
+const line = water.group.children.find(m => m !== water.surfaceMesh)
+const atlas = water.causticUniforms.uLightAtlas.value
+const edgeLines = tank.edgeLines
+assert.ok(gravel && skirtGroup && line)
+function close(actual, expected) { assert.ok(Math.abs(actual - expected) < 1e-5, `${actual} vs ${expected}`) }
+function checkTier(t) {
+  const retired = new Set()
+  function monitor(o) {
+    if (!o.geometry || o.isInstancedMesh || o.isPoints) return
+    const g = o.geometry
+    retired.add(g)
+    g.addEventListener('dispose', () => retired.delete(g))
+  }
+  for (const root of [tank.group, water.group, sand.group]) root.traverse(monitor)
+  water.triggerRipple(0, 0)
  c.setTankDimensionsForTier(t)
  water.rebuildForTier()
  sand.rebuildForTier()
+  tank.setTier(t)
+  sand.update()
+  assert.equal(retired.size, 0, 'orphaned geometry')
+  assert.ok(water.surfaceMesh.material.uniforms.uRipples.value.every(r => r.w === 0))
+  for (const root of [tank.group, water.group, sand.group]) assert.ok(validate(root) > 0)
+  assert.equal(tank.edgeLines, edgeLines)
+  assert.equal(water.causticUniforms.uLightAtlas.value, atlas)
+  assert.equal(water.causticUniforms.uWaterY.value, c.WATER_Y)
+  for (const mesh of [line, water.surfaceMesh, sand.sandMesh]) {
+    const b = new T.Box3().setFromObject(mesh, true)
+    close(b.max.x, c.INNER_HALF_W)
+    close(b.min.z, -c.INNER_HALF_D)
+    if (mesh !== sand.sandMesh) close(b.max.y, c.WATER_Y)
+  }
+  assert.equal(skirtGroup.children.length, 4)
+  for (const side of skirtGroup.children) {
+    const p = side.geometry.attributes.position
+    for (let i = 1; i < p.count; i += 2)close(p.getY(i), c.sandHeightAt(p.getX(i), p.getZ(i)))
+  }
+  assert.equal(sand.group.children.find(m => m.isInstancedMesh), gravel)
+  assert.ok(gravel.count > 0 && gravel.count <= gravel.instanceMatrix.count)
+  assert.ok(gravel.instanceMatrix.array.every(Number.isFinite))
+  for (let i = 0; i < gravel.count; i++) {
+    const matrix = new T.Matrix4()
+    gravel.getMatrixAt(i, matrix)
+    const [x, , z] = new T.Vector3().setFromMatrixPosition(matrix).toArray()
+    const r = matrix.getMaxScaleOnAxis()
+    assert.ok(Math.abs(x) + r <= c.INNER_HALF_W + 1e-6 && Math.abs(z) + r <= c.INNER_HALF_D + 1e-6)
+  }
+  for (const m of Object.values(c.MOODS)) {
+    water.setMood(m.waterTint, m.waterDeep, m.beamColor, m.causticColor, m.sunPos)
+    tank.setLighting(m.beamColor, m.lampOn)
+    assert.ok(Number.isFinite(water.causticUniforms.uSunSlope.value.length()))
+  }
+  console.log('checked tier', t, 'with', gravel.count, 'gravel instances')
+}
+let checks = 0;
+for (let t of [1, 2, 3]) {
+  decor.clearAndRebuild([])
+  checkTier(t)
  for(const id of ['mossCushion','vallisneria','javaFern','anubias','ludwigia','frogbit','driftwood','lavaRock','riverStone','quartzPebbles','amphora','terracottaHide','almondLeaf']){
    decor.clearAndRebuild([])
    const ghost=decor.createGhostPreview(id)

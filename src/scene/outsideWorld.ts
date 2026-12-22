@@ -760,7 +760,8 @@ export function createOutsideWorld(): OutsideWorldRig {
   const gPos = groundGeo.attributes.position;
   for (let i = 0; i < gPos.count; i++) {
     const gx = gPos.getX(i) + 2.45;
-    const gz = gPos.getZ(i) - 14.5;
+    // Keep the meadow lip behind the plaster at z = -3.55, even up the hill.
+    const gz = Math.min(-3.68, gPos.getZ(i) - 14.5);
     gPos.setXYZ(i, gx, meadowY(gx, gz), gz);
   }
   groundGeo.computeVertexNormals();

@@ -17,6 +17,34 @@ export function seededRand(seed: number): () => number {
   };
 }
 
+// A quarter-cut veneer. Warp the fine fibres around two eyes in the grain.
+export function createWalnutTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(1024, 192);
+  const rand = seededRand(302);
+  ctx.fillStyle = '#945339';
+  ctx.fillRect(0, 0, 1024, 192);
+  const grain = (x: number, y: number) => {
+    const d = (x - 285) / 115, f = (x - 792) / 90;
+    return y + 4 * Math.sin(x * .015 + y * .016) + 8 * Math.sin(x * .006 - y * .008)
+      + 33 * Math.exp(-d * d - ((y - 98) ** 2) / 3700)
+      - 23 * Math.exp(-f * f - ((y - 42) ** 2) / 1780);
+  };
+  for (let j = 0; j < 990; j++) {
+    const y = rand() * 252 - 30;
+    const x0 = rand() * 1230 - 210;
+    const start = j < 240 ? 0 : x0, end = j < 240 ? 1025 : x0 + rand() * 280;
+    ctx.beginPath();
+    ctx.lineWidth = j < 240 ? .4 + rand() ** 5 * 16 : .25 + rand() * .96;
+    ctx.strokeStyle = rand() < .35 ? 'rgba(255,188,100,.115)' : 'rgba(44,15,11,.22)';
+    for (let x = start; x <= end + 6; x += 6) ctx.lineTo(x, grain(x, y) + rand() * .52);
+    ctx.stroke();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 export function createWoodTexture(): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(512, 512);
   const rand = seededRand(42);
@@ -85,89 +113,113 @@ export function createWoodTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+// Grains are painted with separate light and shadow rims. Wrap stamps
+// that straddle a tile boundary so the bed can grow without visible seams.
+function mineral(ctx: CanvasRenderingContext2D, w: number, h: number, x: number, y: number,
+  rx: number, ry: number, tilt: number, color: string, wrapY: boolean) {
+  const paint = (a: number, b: number) => {
+    ctx.save();
+    ctx.translate(a, b);
+    ctx.rotate(tilt);
+    ctx.scale(rx, ry);
+    ctx.beginPath();
+    ctx.ellipse(.09, .22, 1.08, 1.02, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#301c2c63';
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(-1, .04);
+    ctx.bezierCurveTo(-.99, -.71, -.4, -1.14, .24, -.97);
+    ctx.bezierCurveTo(.85, -.91, 1.22, .02, .8, .58);
+    ctx.bezierCurveTo(.45, 1.19, -.94, .93, -1, .04);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(-.26, -.58, .48, .19, -.38, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff3c675';
+    ctx.fill();
+    ctx.restore();
+  };
+  paint(x, y);
+  const span = rx * 1.5;
+  const dx = x < span ? w : x > w - span ? -w : 0;
+  const dy = !wrapY ? 0 : y < span ? h : y > h - span ? -h : 0;
+  if (dx) paint(x + dx, y);
+  if (dy) paint(x, y + dy);
+  if (dx && dy) paint(x + dx, y + dy);
+}
+
 export function createSandTexture(): THREE.CanvasTexture {
-  const [c, ctx] = makeCanvas(512, 512);
+  const n = 768;
+  const [c, ctx] = makeCanvas(n, n);
   const rand = seededRand(108);
-
-  ctx.fillStyle = '#e7d5b3';
-  ctx.fillRect(0, 0, 512, 512);
-
-  for (let i = 0; i < 65; i++) {
-    const x = rand() * 512;
-    const y = rand() * 512;
-    const r = 28 + rand() * 75;
-    const g = ctx.createRadialGradient(x, y, 2, x, y, r);
-    const warm = rand() > 0.5;
-    g.addColorStop(0, warm ? 'rgba(211, 180, 134, 0.22)' : 'rgba(250, 240, 218, 0.24)');
-    g.addColorStop(1, 'rgba(231, 213, 179, 0)');
-    ctx.fillStyle = g;
+  ctx.fillStyle = '#e5d4b3';
+  ctx.fillRect(0, 0, n, n);
+  const tau = Math.PI * 2;
+  // Discontinuous swashes of fine quartz along the current.
+  for (let i = 0; i < 37000; i++) {
+    const u = rand(), v = rand();
+    const phase = v * 6 + .45 * Math.sin(tau * u) + .13 * Math.sin(tau * (3 * u - v)) + .23 * Math.sin(tau * (2 * v - u));
+    const ridge = .5 + .5 * Math.cos(phase * tau);
+    const tone = rand() * .62 + .38 * ridge;
+    const x = u * n, y = v * n;
+    const radius = .38 + rand() ** 3 * 2.4;
+    ctx.fillStyle = tone > .63 ? '#fff8dc9c' : tone < .29 ? '#96634c61' : '#bc875733';
     ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.ellipse(x, y, radius * 1.45, radius, .38 * Math.cos(tau * u), 0, tau);
     ctx.fill();
   }
-
-  // Broken lines of heavy minerals deposited along small underwater dunes.
-  for (let j = 0; j < 7; j++) {
-    const y = rand() * 512;
-    for (let i = 0; i < 280; i++) {
-      const x = rand() * 512;
-      const z = y + Math.sin(x * Math.PI / 128 + j) * 14 + rand() ** 3 * 28;
-      ctx.fillStyle = i % 3 ? '#77524544' : '#fff9e6c0';
-      ctx.fillRect(x, z, rand() * 4, rand() * 2.5);
-    }
+  const palette = ['#86543b', '#ac7150', '#efd4a4', '#7a655e', '#d6a571', '#fff1d0', '#9f8671', '#ebcba6'];
+  for (let i = 0; i < 2600; i++) {
+    const x = rand() * n, y = rand() * n;
+    const r = .48 + rand() ** 5 * 3.75;
+    mineral(ctx, n, n, x, y, r, r * (.48 + rand() * .46), rand() * 2 - 1, palette[i % palette.length], true);
   }
-
-  for (let i = 0; i < 6500; i++) {
-    const x = rand() * 512;
-    const y = rand() * 512;
-    const s = 0.8 + rand() * 2.1;
-    const tone = rand();
-    if (tone < 0.35) ctx.fillStyle = 'rgba(148, 118, 82, 0.32)';
-    else if (tone < 0.7) ctx.fillStyle = 'rgba(255, 249, 232, 0.42)';
-    else ctx.fillStyle = 'rgba(176, 146, 108, 0.28)';
-    ctx.beginPath();
-    ctx.arc(x, y, s, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2.5, 2.5);
+  tex.anisotropy = 8;
   return tex;
 }
 
-// A tileable cutaway of dark soil, rust-colored gravel and pale river sand.
+// Exposed bed in section. The larger pebbles lie between the pale sand
+// cap and a fine, much darker layer of planted aquarium soil.
 export function createStrata(): THREE.CanvasTexture {
-  const [c, ctx] = makeCanvas(768, 256);
+  const w = 1024, h = 256;
+  const [c, ctx] = makeCanvas(w, h);
   const rand = seededRand(781);
-  ctx.fillStyle = '#edcf9e';
-  ctx.fillRect(0, 0, c.width, c.height);
-  for (const [i, color] of ['#c19967', '#93694b', '#69504a', '#392e33'].entries()) {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(0, 256);
-    for (let x = 0; x <= 768; x++) {
-      const a = x * Math.PI / 384;
-      ctx.lineTo(x, 65 + i * 48 + 12 * Math.cos(a + i) + 6 * Math.sin(a * 4 - i) + rand() * 5);
-    }
-    ctx.lineTo(768, 256);
-    ctx.fill();
+  const gradient = ctx.createLinearGradient(0, 0, 0, h);
+  for (const [y, color] of ['#ebd3a6', '#dab686', '#906349', '#514039', '#3a2d30', '#241d26'].entries())
+    gradient.addColorStop(y / 5, color);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, w, h);
+  const seam = (x: number) => {
+    const a = x * Math.PI * 2 / w;
+    return 91 + 17 * Math.sin(a + .3) + 10 * Math.cos(a * 3) + 6 * Math.sin(a * 7 + .8);
+  };
+  for (let i = 0; i < 18500; i++) {
+    const x = rand() * w, y = rand() * h, f = rand();
+    ctx.fillStyle = f < .37 ? '#35212e54' : f < .61 ? '#fde1aa65' : '#a368404a';
+    const s = .4 + rand() ** 2 * (y < seam(x) ? 2 : 4.8);
+    ctx.fillRect(x, y, s, s * .73);
   }
-  for (let i = 0; i < 5800; i++) {
-    const x = rand() * 768, y = rand() * 256;
-    const r = (0.8 + rand() ** 3 * 7) * (0.48 + y / 212);
-    ctx.fillStyle = rand() > 0.46 ? '#ffe5ac46' : '#2416285e';
-    ctx.beginPath();
-    ctx.ellipse(x, y, r, r * 0.67, rand() - 0.5, 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.fillStyle = '#fff3c859';
-    ctx.fillRect(x - r * 0.5, y - r * 0.55, r, r * 0.22);
+  const layers = [
+    ['#453034', '#513933', '#604036', '#342634', '#6f5544', '#372b2e'],
+    ['#866147', '#b0784c', '#523e3d', '#636564', '#bc9767', '#64483d', '#886957', '#b66d43'],
+    ['#dab987', '#f1d8a1', '#b4845e', '#927360', '#ce9d70']
+  ];
+  for (let layer = 0; layer < 3; layer++) {
+    const palette = layers[layer];
+    for (let i = 0; i < (layer === 1 ? 1250 : 2100); i++) {
+      const x = rand() * w, band = seam(x);
+      const y = layer === 0 ? band + rand() * 171 : layer === 1 ? band + (rand() - .28) * 72 : band * rand();
+      const r = layer === 0 ? 2 + rand() ** 2 * 5.8 : layer === 1 ? 2 + rand() ** 3 * 12 : .6 + rand() ** 4 * 3.8;
+      mineral(ctx, w, h, x, y, r, r * (.55 + rand() * .41), rand() - .5, palette[i % palette.length], false);
+    }
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 

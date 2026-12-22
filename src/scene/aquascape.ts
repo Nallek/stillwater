@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CURRENT_TANK_TIER, INNER_HALF_D, INNER_HALF_W, TANK_TIERS, sandHeightAt } from './constants';
+import { CURRENT_TANK_TIER, INNER_HALF_D, INNER_HALF_W, TANK_TIERS, channelDistance, sandHeightAt } from './constants';
 import { createSandTexture, createStrata, seededRand } from './textures';
 import { WaterRig, enhanceUnderwaterMaterial } from './water';
 
@@ -63,7 +63,9 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
   // 1. Undulating Sunlit Sandbed (enhanced with underwater caustics + used for 3D placement raycasting!)
   const sandMat = new THREE.MeshStandardMaterial({
     map: sandTex,
-    color: '#fff1dc',
+    color: '#fff5e2',
+    bumpMap: sandTex,
+    bumpScale: .005,
     vertexColors: true,
     roughness: 0.9,
     metalness: 0.0,
@@ -99,24 +101,24 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     const sPos = sandGeo.attributes.position;
     sandGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(sPos.count * 3), 3));
     const uv = sandGeo.attributes.uv;
-    const repX = Math.max(1, INNER_HALF_W / 1.15);
+    const repX = INNER_HALF_W * 1.53;
     for (let i = 0; i < sPos.count; i++) {
       const x = sPos.getX(i);
       const z = sPos.getZ(i);
       sPos.setY(i, sandHeightAt(x, z));
-      uv.setXY(i, uv.getX(i) * repX, uv.getY(i));
+      uv.setXY(i, uv.getX(i) * repX, uv.getY(i) * INNER_HALF_D * 1.53);
     }
     sandGeo.computeVertexNormals();
     return sandGeo;
   }
 
   const buildSandSkirt = (side: 'front' | 'back' | 'left' | 'right') => {
-    const segs = side === 'front' || side === 'back' ? Math.max(36, Math.round(INNER_HALF_W * 20)) : 32;
+    const segs = side === 'front' || side === 'back' ? Math.round(INNER_HALF_W * 52) : 60;
     const positions: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
-    const baseY = 0.025;
-    const uvSpan = side === 'front' || side === 'back' ? Math.max(2, INNER_HALF_W * 1.8) : 2;
+    const baseY = .018;
+    const uvSpan = side === 'front' || side === 'back' ? Math.max(2, Math.round(INNER_HALF_W * 1.78)) : 2;
 
     for (let i = 0; i <= segs; i++) {
       const t = i / segs;
@@ -166,14 +168,27 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
   // One instanced batch for embedded chips. Reuse it across all tank sizes.
   const chips = new THREE.InstancedMesh(
     new THREE.IcosahedronGeometry(1, 0),
-    new THREE.MeshStandardMaterial({ roughness: 0.86 }),
-    2100
+    new THREE.MeshStandardMaterial({ roughness: .76, vertexColors: true }),
+    5600
   );
+  // Slightly rounded chips, with contact shade baked into the lower facets.
+  const unit = chips.geometry.attributes.position;
+  const normals = chips.geometry.attributes.normal;
+  const shade = new THREE.Float32BufferAttribute(new Float32Array(unit.count * 3), 3);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < unit.count; i++) {
+    v.fromBufferAttribute(unit, i);
+    const soil = .32 + .75 * THREE.MathUtils.smoothstep(v.y, -.24, .65);
+    shade.setXYZ(i, soil, soil, soil);
+    v.multiplyScalar(.68).addScaledVector(new THREE.Vector3().fromBufferAttribute(normals, i), .32).normalize();
+    normals.setXYZ(i, v.x, v.y, v.z);
+  }
+  chips.geometry.setAttribute('color', shade);
   chips.userData.skipOutline = true;
   chips.receiveShadow = true;
   group.add(chips);
   const pebble = new THREE.Object3D();
-  const pigments = ['#b08768', '#786964', '#dfb585', '#fff2ce', '#907b69', '#d59869'].map(hex => new THREE.Color(hex));
+  const pigments = ['#bd8a5e', '#6e5a52', '#d99d5b', '#fff1cb', '#968173', '#a06b51', '#526563', '#cdb195', '#423b40', '#917064', '#eac488'].map(hex => new THREE.Color(hex));
   let lastCount = -1;
   let lastBox: PlacedBoxRecord | undefined;
 
@@ -184,7 +199,7 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     for (let i = 0; i < position.count; i++) {
       const x = position.getX(i), z = position.getZ(i);
       const edge = Math.min(INNER_HALF_W - Math.abs(x), INNER_HALF_D - Math.abs(z));
-      let ao = 1 - 0.42 * Math.exp(-edge * 14);
+      let ao = 1 - .54 * Math.exp(-edge * 11.8);
       for (const { box, surfaceOnly } of placedBoxes) {
         if (surfaceOnly) continue;
         const dx = (2*x - box.min.x - box.max.x) / (box.max.x - box.min.x);
@@ -193,22 +208,38 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
         if (r < 5) ao *= 1 - 0.65 * Math.exp(-1.05 * r);
       }
       const back = THREE.MathUtils.smoothstep(-z, -0.1, INNER_HALF_D);
-      color.setXYZ(i, ao * (1 - 0.52 * back), ao * (1 - 0.25 * back), ao);
+      const ridges = Math.sin(x * 9.5 + z * 4.7) * Math.cos(z * 11.2 - x * 3.4);
+      const bank = THREE.MathUtils.smoothstep(channelDistance(x, z) + ridges * .21, .58, 1.52);
+      ao *= 1 - .29 * bank + .08 * ridges - .16 * back;
+      color.setXYZ(i, ao * (1.08 - .50 * back), ao * (1.02 - .13 * bank - .22 * back), ao * (1.02 - .21 * bank + .05 * back));
     }
     color.needsUpdate = true;
 
     const rand = seededRand(1528);
     let count = 0;
-    for (let i = 0; i < 455 * INNER_HALF_W; i++) {
-      const x = (rand()*2 - 1) * (INNER_HALF_W - 0.05);
-      const z = (rand()*2 - 1) * (INNER_HALF_D - 0.05);
-      const r = 0.004 + rand() ** 4 * 0.025;
-      pebble.rotation.set(rand(),rand()*6,rand()*0.4);
-      pebble.scale.set(r*1.3, r*0.55, r*0.92);
-      const pigment = pigments[Math.floor(rand()*pigments.length)];
-      if (placedBoxes.some(({box, surfaceOnly}) => !surfaceOnly &&
-        x+r*1.3 > box.min.x && x-r*1.3 < box.max.x && z+r*1.3 > box.min.z && z-r*1.3 < box.max.z)) continue;
-      pebble.position.set(x, sandHeightAt(x,z), z);
+    const density = Math.floor(1230 * INNER_HALF_W);
+    let clusterX = 0, clusterZ = 0;
+    for (let i = 0; i < density; i++) {
+      if (i % 15 === 0) {
+        clusterX = (rand() * 2 - 1) * INNER_HALF_W;
+        clusterZ = (rand() * 2 - 1) * INNER_HALF_D;
+      }
+      const a = rand() * Math.PI * 2, spread = .023 + .19 * rand() ** 2;
+      const cluster = i % 15 < 10;
+      const x = cluster ? clusterX + Math.sin(a) * spread : (rand() * 2 - 1) * INNER_HALF_W;
+      const z = cluster ? clusterZ + Math.cos(a) * spread * .66 : (rand() * 2 - 1) * INNER_HALF_D;
+      const bank = THREE.MathUtils.smoothstep(channelDistance(x, z), .38, 1.24);
+      const r = (.005 + rand() ** 3 * (cluster ? .043 : .026)) * (.38 + .66 * bank);
+      const w = r * (1.08 + .49 * rand());
+      pebble.rotation.set(rand() * .42 - .21, rand() * 6, rand() * .41 - .2, 'YXZ');
+      pebble.scale.set(w, r * (.29 + .34 * rand()), r * .88);
+      const pigment = pigments[Math.floor(rand() * pigments.length)];
+      if (Math.abs(x) + w > INNER_HALF_W || Math.abs(z) + w > INNER_HALF_D) continue;
+      // Do not consume more random values after culling. Adding a plant
+      // must not shuffle the unoccupied portions of the bed.
+      if (placedBoxes.some(({ box, surfaceOnly }) => !surfaceOnly &&
+        x + w > box.min.x && x - w < box.max.x && z + w > box.min.z && z - w < box.max.z)) continue;
+      pebble.position.set(x, sandHeightAt(x, z) + r * .036, z);
       pebble.updateMatrix();
       chips.setMatrixAt(count, pebble.matrix);
       chips.setColorAt(count++, pigment);

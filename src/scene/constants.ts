@@ -115,6 +115,14 @@ export function setTankDimensionsForTier(tier: TankTier): TankTierSpec {
   return spec;
 }
 
+// A meander in tank space shared by the relief and gravel deposits.
+export function channelDistance(x: number, z: number): number {
+  const flow = (z + INNER_HALF_D) / (2 * INNER_HALF_D);
+  const width = .23 + .33 * flow;
+  const centre = .17 * Math.sin(4.8 * flow + .35) - .16 * Math.cos(7.2 * flow);
+  return Math.abs(x - centre * INNER_HALF_W) / (width * Math.sqrt(INNER_HALF_W));
+}
+
 export function sandHeightAt(x: number, z: number): number {
   const nx = x / Math.max(0.5, INNER_HALF_W);
   const nz = z / Math.max(0.5, INNER_HALF_D);
@@ -127,7 +135,10 @@ export function sandHeightAt(x: number, z: number): number {
     Math.cos(x * 1.6 - z * 2.9) * 0.026 +
     Math.sin((x + z) * 4.2) * 0.012;
 
-  return 0.21 + backSlope + sideMound + ripples;
+  const bank = THREE.MathUtils.smoothstep(channelDistance(x, z), .58, 1.76);
+  const relief = bank * (.025 + .013 * Math.sin(x * 7.5 - z * 4.1))
+    + .005 * Math.cos(z * 17.8 + Math.sin(x * 6.6) * 1.4 + x * 2.3);
+  return 0.202 + backSlope + sideMound + ripples + relief;
 }
 
 export type MoodId = 'morning' | 'afternoon' | 'golden' | 'lamp';
@@ -158,33 +169,33 @@ export const MOODS: Record<MoodId, MoodConfig> = {
     id: 'morning',
     bgColor: '#efeae0',
     fogColor: '#ebe5d8',
-    sunColor: '#fff8e8',
-    sunIntensity: 2.35,
+    sunColor: '#fff9e8',
+    sunIntensity: 2.52,
     sunPos: [-4.2, 6.8, 2.2],
-    hemiSky: '#dfeff7',
-    hemiGround: '#b59a7a',
+    hemiSky: '#c6e6ff',
+    hemiGround: '#91868a',
     hemiIntensity: 1.05,
-    fillColor: '#cfe6f5',
+    fillColor: '#afdcff',
     fillIntensity: 0.72,
-    waterTint: '#8cc7cc',
+    waterTint: '#8fd2ca',
     waterDeep: '#4a8590',
     beamColor: '#fff9e6',
     causticColor: '#fffaf0',
     inkColor: '#2a2622',
     lampOn: 0.0,
-    warmth: 0.08,
+    warmth: 0.025,
   },
   afternoon: {
     id: 'afternoon',
     bgColor: '#e9dcc6',
     fogColor: '#e5d6bd',
     sunColor: '#ffecd0',
-    sunIntensity: 2.65,
+    sunIntensity: 2.49,
     sunPos: [4.4, 6.2, 2.6],
-    hemiSky: '#f7ead6',
+    hemiSky: '#dfeaf4',
     hemiGround: '#8d6847',
     hemiIntensity: 0.95,
-    fillColor: '#c7dde6',
+    fillColor: '#bfdaec',
     fillIntensity: 0.65,
     waterTint: '#79bcc0',
     waterDeep: '#3d7982',
@@ -192,23 +203,23 @@ export const MOODS: Record<MoodId, MoodConfig> = {
     causticColor: '#fff5d8',
     inkColor: '#2c2118',
     lampOn: 0.0,
-    warmth: 0.18,
+    warmth: 0.135,
   },
   golden: {
     id: 'golden',
     bgColor: '#dfc3a3',
     fogColor: '#d9b996',
-    sunColor: '#ffbe7d',
-    sunIntensity: 2.85,
-    sunPos: [5.6, 3.6, 1.8],
-    hemiSky: '#ffd9b0',
+    sunColor: '#ffbd75',
+    sunIntensity: 3.0,
+    sunPos: [6.4, 3.2, 1.65],
+    hemiSky: '#e3d5e6',
     hemiGround: '#6e4933',
     hemiIntensity: 0.85,
-    fillColor: '#98b4c9',
+    fillColor: '#8eabdb',
     fillIntensity: 0.6,
     waterTint: '#6fa9ab',
     waterDeep: '#36616c',
-    beamColor: '#ffd499',
+    beamColor: '#ffc17c',
     causticColor: '#ffe3b0',
     inkColor: '#2d1c14',
     lampOn: 0.25,
@@ -218,21 +229,21 @@ export const MOODS: Record<MoodId, MoodConfig> = {
     id: 'lamp',
     bgColor: '#26211e',
     fogColor: '#231e1b',
-    sunColor: '#ffe3b3',
-    sunIntensity: 2.1,
-    sunPos: [1.8, 5.2, 1.2],
-    hemiSky: '#58697c',
-    hemiGround: '#3d2c20',
-    hemiIntensity: 0.62,
-    fillColor: '#50728f',
-    fillIntensity: 0.45,
-    waterTint: '#59a6ae',
+    sunColor: '#a1c6ff',
+    sunIntensity: 0.91,
+    sunPos: [1.4, 7.2, 0.84],
+    hemiSky: '#7886ac',
+    hemiGround: '#725044',
+    hemiIntensity: 0.71,
+    fillColor: '#7292c6',
+    fillIntensity: 0.59,
+    waterTint: '#559fae',
     waterDeep: '#244d5c',
-    beamColor: '#ffe0a3',
-    causticColor: '#ffe8b8',
+    beamColor: '#afeaff',
+    causticColor: '#ceffff',
     inkColor: '#17120e',
     lampOn: 1.0,
-    warmth: 0.22,
+    warmth: 0.105,
   },
 };
 

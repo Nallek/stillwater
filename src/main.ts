@@ -86,7 +86,8 @@ sunLight.shadow.camera.left = -4.2;
 sunLight.shadow.camera.right = 4.2;
 sunLight.shadow.camera.top = 4.2;
 sunLight.shadow.camera.bottom = -4.2;
-sunLight.shadow.bias = -0.0005;
+sunLight.shadow.bias = -0.00024;
+sunLight.shadow.normalBias = .006;
 scene.add(sunLight);
 
 const hemiLight = new THREE.HemisphereLight(
@@ -104,7 +105,8 @@ scene.add(fillLight);
 const soundscape = createSoundscape();
 const eco = createEcosystemEngine();
 
-const envRig = createEnvironment();
+const waterRig = createWaterSystem();
+const envRig = createEnvironment(waterRig);
 scene.add(envRig.group);
 
 const outsideWorld = createOutsideWorld();
@@ -114,7 +116,6 @@ const catRig = createCozyCat();
 scene.add(catRig.group);
 const catFishTarget = new THREE.Vector3();
 
-const waterRig = createWaterSystem();
 scene.add(waterRig.group);
 
 const aquascapeRig = createAquascape(waterRig);
@@ -164,7 +165,7 @@ scene.add(creaturesRig.group);
 const tankRig = createTankGlass();
 scene.add(tankRig.group);
 
-const inkPipeline = createInkPipeline(renderer, window.innerWidth, window.innerHeight, dpr);
+const inkPipeline = createInkPipeline(renderer, window.innerWidth, window.innerHeight, dpr, waterRig);
 
 // ---------------------------------------------------------------------------
 // Interactive Free 3D Placement & Orientation State
@@ -547,9 +548,9 @@ function applyMood(moodId: MoodId) {
   fillLight.color.set(m.fillColor);
   fillLight.intensity = m.fillIntensity;
 
-  waterRig.setMood(m.waterTint, m.waterDeep, m.beamColor, m.causticColor);
-  envRig.deskCausticUniforms.uColor.value.set(m.causticColor);
-  envRig.lampLight.intensity = m.lampOn * 4.8;
+  waterRig.setMood(m.waterTint, m.waterDeep, m.beamColor, m.causticColor, m.sunPos);
+  tankRig.setLighting(m.beamColor, m.lampOn);
+  envRig.lampLight.intensity = m.lampOn * 6.1;
   envRig.lampBulbMat.emissiveIntensity = 0.15 + m.lampOn * 2.4;
 
   eco.setMoodLight(moodId);
@@ -710,7 +711,6 @@ const hud = createHud(eco, {
   },
   onSunStrength(val) {
     waterRig.setSunStrength(val);
-    envRig.deskCausticUniforms.uIntensity.value = val;
   },
   onToggleFollow() {
     if (!selectedCreatureId) return false;
@@ -1134,7 +1134,6 @@ function animate() {
 
   controls.update();
 
-  envRig.deskCausticUniforms.uTime.value = elapsed;
   envRig.update(elapsed);
   outsideWorld.update(elapsed, dt);
   // Subtle green algae tint & warm golden-amber botanical tea tannin tint from Almond Leaves

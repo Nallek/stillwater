@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { swayDeclarations, swayVertex } from '../scene/water';
+import { swayDeclarations, swayVertex, WaterRig } from '../scene/water';
+import { incidentGLSL } from '../scene/lightAtlas';
 
 export interface InkPipeline {
   render: (scene: THREE.Scene, camera: THREE.PerspectiveCamera, time: number) => void;
@@ -24,7 +25,8 @@ export function createInkPipeline(
   renderer: THREE.WebGLRenderer,
   initialWidth: number,
   initialHeight: number,
-  dpr: number
+  dpr: number,
+  water?: WaterRig
 ): InkPipeline {
   const pw = Math.max(1, Math.floor(initialWidth * dpr));
   const ph = Math.max(1, Math.floor(initialHeight * dpr));
@@ -62,6 +64,9 @@ export function createInkPipeline(
   const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
   const uniforms = {
+    ...(water?.causticUniforms ?? {}),
+    uCameraWorld: { value: new THREE.Matrix4() },
+    uInvProjection: { value: new THREE.Matrix4() },
     tColor: { value: colorTarget.texture },
     tDepth: { value: depthTexture },
     tNormal: { value: normalTarget.texture },
@@ -78,12 +83,22 @@ export function createInkPipeline(
 
   const compositeMat = new THREE.ShaderMaterial({
     uniforms,
+    defines: water ? { AQUARIUM: 1 } : {},
     depthWrite: false,
     depthTest: false,
     vertexShader: /* glsl */ `
       varying vec2 vUv;
+      #ifdef AQUARIUM
+        uniform mat4 uCameraWorld;
+        uniform mat4 uInvProjection;
+        varying vec3 vSight;
+      #endif
       void main() {
         vUv = uv;
+        #ifdef AQUARIUM
+          vec3 local = (uInvProjection*vec4(2.*uv-1.,1.,1.)).xyz;
+          vSight = mat3(uCameraWorld)*local;
+        #endif
         gl_Position = vec4(position.xy, 0.0, 1.0);
       }
     `,
@@ -103,6 +118,59 @@ export function createInkPipeline(
       uniform float uWarmth;
       uniform vec3 uInkColor;
       varying vec2 vUv;
+
+      #ifdef AQUARIUM
+        uniform mat4 uCameraWorld;
+        uniform vec2 uHalfSize;
+        uniform vec2 uRim;
+        uniform vec3 uTint;
+        uniform vec3 uDeep;
+        uniform vec3 uBeam;
+        uniform float uHaze;
+        varying vec3 vSight;
+        ${incidentGLSL}
+
+        // Slab intersection in eye-depth units. The normal pass supplies
+        // the first opaque hit so both glass sides and orbit views work.
+        vec2 waterSegment(vec3 eye, float hit) {
+          vec3 inv=(step(vec3(0.),vSight)*2.-1.)/max(abs(vSight),vec3(.00001));
+          vec3 a=(vec3(-uHalfSize.x,.132,-uHalfSize.y)-eye)*inv;
+          vec3 b=(vec3(uHalfSize.x,uWaterY,uHalfSize.y)-eye)*inv;
+          vec3 nearT=min(a,b), farT=max(a,b);
+          return vec2(max(0.,max(max(nearT.x,nearT.z),nearT.y)),
+                      min(hit,min(min(farT.x,farT.z),farT.y)));
+        }
+
+        // One coherent light field for scattered light, the moving water
+        // surface, and the caustics projected onto the planted bed.
+        vec3 throughWater(vec3 col, vec3 enter, vec3 exitPoint, float len, float submerged) {
+          float sun=uCausticIntensity;
+          float height=clamp((enter.y+exitPoint.y)*.5/uWaterY,0.,1.);
+          float density=(1.08-.35*height)*(1.+1.45*uHaze);
+          // Let the room recede while keeping the warm fin and leaf pigments clear.
+          density *= 1.-.39*submerged*(1.-uHaze);
+          vec3 extinction=mix(vec3(.61,.31,.28),vec3(.5,.4,.53),uHaze);
+          vec3 clarity=exp(-extinction*len*density);
+          vec3 scatter=mix(uDeep*vec3(.26,.37,.47),uTint*vec3(.49,.82,.85),height*height);
+          vec3 waterCol=col*clarity+scatter*(1.-clarity);
+          if(sun>0.){
+            // Integrate a few samples along the actual path through water.
+            float rays=0.;
+            for(int i=0;i<5;i++){
+              vec3 pt=mix(enter,exitPoint,(float(i)+.5)*.2);
+              vec2 uv=incidentUV(pt);
+              // Stretch the mottled aperture along the window. Only one filtered
+              // atlas lookup per step, even in the panoramic tank.
+              vec3 field=textureLod(uLightAtlas,uv*vec2(.289,.061)+vec2(.009,-.012)*uTime,0.).rgb;
+              float h=clamp(pt.y/uWaterY,0.,1.);
+              float beam=smoothstep(.49,.89,field.g)*(.18+1.17*field.b);
+              rays+=beam*(.09+.91*h*h)*(.89+.76*field.r);
+            }
+            waterCol+=uBeam*(.2*rays)*sun*(1.-exp(-1.12*len))*.68*(1.-.54*submerged);
+          }
+          return waterCol;
+        }
+      #endif
 
       // WebGL1/GLSL-safe NaN & Inf sanitizer (NaN comparisons always return false)
       vec3 safeColor(vec3 c) {
@@ -137,7 +205,7 @@ export function createInkPipeline(
       }
 
       float linearDepth(vec2 uv) {
-        float fragCoordZ = texture2D(tDepth, uv).x;
+        float fragCoordZ = textureLod(tDepth, uv, 0.).x;
         float viewZ = perspectiveDepthToViewZ(fragCoordZ, uCameraNear, uCameraFar);
         return clamp(-viewZ, uCameraNear, uCameraFar);
       }
@@ -153,11 +221,45 @@ export function createInkPipeline(
 
       void main() {
         vec2 texel = 1.0 / uResolution;
-        vec3 baseCol = safeColor(texture2D(tColor, vUv).rgb);
+        vec2 sceneUV=vUv;
+        float centerD=linearDepth(sceneUV);
+        #ifdef AQUARIUM
+          vec3 eye=uCameraWorld[3].xyz;
+          vec2 segment=waterSegment(eye,centerD);
+          float distanceInWater=max(0.,segment.y-segment.x)*length(vSight);
+          vec3 enter=eye+vSight*segment.x;
+          if(distanceInWater>.002) {
+            // Bend both tone and linework through the same small offset.
+            // The plane used for placement is never displaced by a screen filter.
+            float fromAbove=1.-smoothstep(.0,.04,abs(enter.y-uWaterY));
+            vec2 border=uHalfSize-abs(enter.xz);
+            float side=max(border.x,border.y);
+            float fold=1.-smoothstep(0.,.09,side);
+            vec2 bend=vec2(0.);
+            if(fromAbove>.0) {
+              vec3 field=lightField(enter.xz*1.39,uTime);
+              bend=(field.gb-.5)*vec2(.008,.011)*fromAbove;
+            }
+            bend+=vec2(sign(vSight.x)*.003,-.001)*fold;
+            // A transparent foreground rim is absent from the normal pass.
+            // Intersect its profile so the glass stays rigid in overhead views.
+            if(eye.y>uRim.x-uRim.y && vSight.y<-.001){
+              float y=uRim.x-.41*uRim.y;
+              vec2 atRim=abs(eye.xz+vSight.xz*((y-eye.y)/vSight.y))-uHalfSize;
+              float planeDist=abs(max(atRim.x,atRim.y)-uRim.y*.61);
+              float band=uRim.y*(.86+.48*length(vSight.xz)/abs(vSight.y));
+              bend*=smoothstep(band,band+.04,planeDist);
+            }
+            sceneUV=clamp(vUv+bend*smoothstep(0.,.32,distanceInWater),texel,1.-texel);
+            centerD=linearDepth(sceneUV);
+            segment=waterSegment(eye,centerD);
+            distanceInWater=max(0.,segment.y-segment.x)*length(vSight);
+          }
+        #endif
+        vec3 baseCol = safeColor(texture2D(tColor, sceneUV).rgb);
 
         // Depth-aware painterly soft-focus for the distant 3D garden outside the window
         // (keeps foreground tank, Potato & wooden window frame razor-crisp while softening background edges!)
-        float centerD = linearDepth(vUv);
         float bgBlurAmt = smoothstep(8.4, 15.5, centerD) * 0.52;
         if (bgBlurAmt > 0.01) {
           vec3 softAcc = baseCol;
@@ -169,12 +271,12 @@ export function createInkPipeline(
           dirs[2] = vec2( r * 0.45, -r);
           dirs[3] = vec2(-r * 0.45, -r);
           for (int i = 0; i < 4; i++) {
-            vec2 suv = clamp(vUv + dirs[i] * texel, texel, 1.0 - texel);
+            vec2 suv = clamp(sceneUV + dirs[i] * texel, texel, 1.0 - texel);
             float sd = linearDepth(suv);
             // Never bleed foreground window frame/muntins into the background garden!
             float depthMatch = 1.0 - smoothstep(0.3, 2.2, abs(sd - centerD));
             float w = depthMatch * 0.65;
-            softAcc += safeColor(texture2D(tColor, suv).rgb) * w;
+            softAcc += safeColor(textureLod(tColor, suv, 0.).rgb) * w;
             wSum += w;
           }
           baseCol = mix(baseCol, softAcc / wSum, bgBlurAmt);
@@ -182,10 +284,10 @@ export function createInkPipeline(
 
         // Soft warm sunlit bloom-halation (fully sanitized)
         vec3 blur = (
-          safeColor(texture2D(tColor, vUv + texel * vec2(2.2, 1.4)).rgb) +
-          safeColor(texture2D(tColor, vUv + texel * vec2(-2.2, 1.4)).rgb) +
-          safeColor(texture2D(tColor, vUv + texel * vec2(1.4, -2.2)).rgb) +
-          safeColor(texture2D(tColor, vUv + texel * vec2(-1.4, -2.2)).rgb)
+          safeColor(texture2D(tColor, sceneUV + texel * vec2(2.2, 1.4)).rgb) +
+          safeColor(texture2D(tColor, sceneUV + texel * vec2(-2.2, 1.4)).rgb) +
+          safeColor(texture2D(tColor, sceneUV + texel * vec2(1.4, -2.2)).rgb) +
+          safeColor(texture2D(tColor, sceneUV + texel * vec2(-1.4, -2.2)).rgb)
         ) * 0.25;
         float bright = max(0.0, dot(blur, vec3(0.299, 0.587, 0.114)) - 0.88);
         baseCol += blur * bright * 0.24;
@@ -195,7 +297,7 @@ export function createInkPipeline(
           valueNoise(vUv * 92.0 + vec2(1.7, 3.1)) - 0.5,
           valueNoise(vUv * 92.0 + vec2(8.3, 2.4)) - 0.5
         );
-        vec2 sampleUv = clamp(vUv + wobbleNoise * texel * 1.55 * uInkWobble, texel, 1.0 - texel);
+        vec2 sampleUv = clamp(sceneUV + wobbleNoise * texel * 1.55 * uInkWobble, texel, 1.0 - texel);
 
         // Fine pen-nib sampling radius (keeps lines crisp & refined, never chunky)
         float radius = mix(0.47, 1.02, uInkStrength);
@@ -231,6 +333,16 @@ export function createInkPipeline(
         float edge = max(depthEdge, normalEdge * 0.46) * distFade * nibBreak * stroke;
         float inkMask = clamp(edge * uInkStrength * 0.92, 0.0, 0.78);
 
+        #ifdef AQUARIUM
+          if(distanceInWater>.002) {
+            vec3 exitP=eye+vSight*segment.y;
+            vec2 room=uHalfSize-abs(exitP.xz);
+            float submerged=smoothstep(.0,.08,min(min(room.x,room.y),uWaterY-exitP.y));
+            baseCol=throughWater(baseCol,enter,exitP,distanceInWater,submerged);
+            // Distant outlines soften through the water, especially in an algae bloom.
+            inkMask*=exp(-distanceInWater*(.068+.14*uHaze));
+          }
+        #endif
         // Cyan in the shadows, ochre in the lights, like a transparent watercolor wash.
         float shade = 1.0 - smoothstep(0.02, 0.46, dot(baseCol, vec3(0.27, 0.62, 0.11)));
         baseCol = baseCol * mix(vec3(1.05, 1.01, 0.96), vec3(0.91, 1.01, 1.08), shade)
@@ -326,6 +438,8 @@ export function createInkPipeline(
       renderer.setRenderTarget(colorTarget);
       renderer.clear();
       renderer.render(scene, camera);
+      uniforms.uCameraWorld.value.copy(camera.matrixWorld);
+      uniforms.uInvProjection.value.copy(camera.projectionMatrixInverse);
 
       // Pass 2: Solid Geometry Normals (excluding transparent glass/water/sunbeams/distant outside world)
       hiddenList.length = 0;
