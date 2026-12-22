@@ -1,7 +1,8 @@
 // Specimen review at /models.html. Uses the actual rigs without touching saves.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { GUIDE_IDS } from './game/fieldGuide';
+import { gardenItems } from './game/garden';
+import { GUIDE_IDS, GARDEN_FISH } from './game/fieldGuide';
 import { CATALOG, CatalogItem } from './game/catalog';
 import { createWaterSystem } from './scene/water';
 import { createAquascape } from './scene/aquascape';
@@ -43,10 +44,13 @@ const names: Record<string, string> = {
 const groups = {
   Fish: CATALOG.filter(x => ['rasbora', 'danio', 'gourami', 'corydoras'].includes(x.id)),
   Shoals: CATALOG.filter(x => GUIDE_IDS.slice(0, 7).some(id => id === x.id)),
-  Showpieces: CATALOG.filter(x => GUIDE_IDS.slice(7).some(id => id === x.id)),
+  Showpieces: CATALOG.filter(x => GUIDE_IDS.slice(7,14).some(id => id === x.id)),
+  Rivers: CATALOG.filter(x => GARDEN_FISH.slice(0,5).some(id => id === x.id)),
+  Jewels: CATALOG.filter(x => GARDEN_FISH.slice(5).some(id => id === x.id)),
+  Gardens: gardenItems,
   Invertebrates: CATALOG.filter(x => ['shrimp', 'blueShrimp', 'snail'].includes(x.id)),
-  Plants: CATALOG.filter(x => x.category === 'plants'),
-  Hardscape: CATALOG.filter(x => x.category === 'decor'),
+  Plants: CATALOG.filter(x => x.category === 'plants' && !gardenItems.includes(x)),
+  Hardscape: CATALOG.filter(x => x.category === 'decor' && !gardenItems.includes(x)),
 };
 const groupButtons = new Map<CatalogItem[], HTMLButtonElement>();
 const items: THREE.Object3D[] = [];
@@ -83,7 +87,7 @@ function fit() {
     invalidate();
     return;
   }
-  const columns = Math.min(items.length, (items.length === 4 && camera.aspect > 2.25 || items.length === 7 && camera.aspect > 1.2) ? 4 : camera.aspect < 1 || items.length === 4 ? 2 : 3);
+  const columns = Math.min(items.length, (items.length === 4 && camera.aspect > 2.25 || items.length >= 7 && camera.aspect > 1.2) ? 4 : camera.aspect < 1 || items.length === 4 ? 2 : 3);
   const rows = Math.ceil(items.length / columns);
   items.forEach((root, i) => {
     const n = Math.min(columns, items.length - columns * Math.floor(i / columns));
@@ -92,7 +96,7 @@ function fit() {
   orbit.target.set(0, 0, 0);
   const single = items.length === 1;
   const flat = !!items[0].userData.wide;
-  const extent = single ? (flat ? .74 : 1.05) : rows * .97;
+  const extent = single ? (flat ? .74 : 1.05) : rows * 1.015;
   const room = Math.max(.42, 1 - (header.offsetHeight + nav.offsetHeight + 70) / innerHeight);
   camera.position.set(0, 0, Math.max(extent / room, columns * 1.11 / camera.aspect) * 1.94);
   orbit.update();

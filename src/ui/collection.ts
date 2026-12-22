@@ -60,10 +60,21 @@ function saved(h?: Habitat): Partial<EcosystemState> | undefined {
 export function setupCollection(eco: EcosystemEngine, switchTo: (h?: Habitat)=>void) {
   const panel = document.querySelector<HTMLDialogElement>('#collection')!;
   const shelf = document.getElementById('tank-shelf')!;
+  let selectedSet='wild';
+  const controls=Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-set]'));
+  function showSet(id:string) {
+    selectedSet=id;
+    for (const button of controls) button.setAttribute('aria-pressed',String(button.dataset.set===id));
+    for (const card of shelf.querySelectorAll<HTMLButtonElement>('[data-bank]'))
+      card.hidden=id!=='all' && card.dataset.bank!==id;
+    shelf.dataset.view=id;
+  }
+  for(const button of controls)button.addEventListener('click',()=>showSet(button.dataset.set!));
   function open() {
     shelf.replaceChildren();
     let awards = 0;
-    for (const h of [undefined,...HABITATS]) {
+    const wild=HABITATS.slice(6);
+    for (const h of [undefined,...wild,...HABITATS.slice(0,6)]) {
       const current = h === activeHabitat;
       const state = current ? eco.state : saved(h);
       const started = !!state?.hasStarted;
@@ -75,6 +86,7 @@ export function setupCollection(eco: EcosystemEngine, switchTo: (h?: Habitat)=>v
       const label=h?.name ?? 'Home aquarium';
       const info = h ? h.liters + 'L · ' + h.type : TANK_TIERS[state?.tankTier ?? 1].name + ' · ' + (started ? 'Day '+Math.floor(state.dayCount ?? 1) : 'Build from scratch');
       if(h){
+        card.dataset.bank=wild.includes(h)?'wild':'classic';
         const scene = document.createElement('span');
         scene.className='miniature';
         scene.style.backgroundImage='url('+miniature(h)+')';
@@ -104,6 +116,8 @@ export function setupCollection(eco: EcosystemEngine, switchTo: (h?: Habitat)=>v
       shelf.append(card);
     }
     document.getElementById('habitat-awards')!.textContent='★ ' + awards + ' / ' + HABITATS.length + ' habitat goals';
+    if(activeHabitat && selectedSet!=='all') selectedSet=wild.includes(activeHabitat)?'wild':'classic';
+    showSet(selectedSet);
     panel.showModal();
     panel.scrollTop=0;
   }

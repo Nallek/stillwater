@@ -25,3 +25,9 @@ The following photographs guided the original models. They are linked for visual
 - [Java Moss](https://www.plantsrescue.com/posts/taxiphyllum-barbieri)
 
 Visual references for the freshwater expansion include [Aquarium Co-Op’s clown killifish guide](https://www.aquariumcoop.com/blogs/aquarium/clown-killifish), [Home of the Rainbowfish’s threadfin profile](https://rainbowfish.angfa.org.au/rainbowfish_species/iriatherina/iriatherina_werneri.html) and [Seriously Fish’s rummy-nose tetra profile](https://www.seriouslyfish.com/species/petitella-bleheri/).
+
+## Wild Gardens
+
+The ten fish in Rivers and Jewels use original parametric meshes and painted Canvas textures. The garden foliage, stonework and sketchbook illustrations are generated in Three.js and SVG. No reference photos are shipped in the game.
+
+Visual references include [NIWA’s livebearer guide](https://niwa.co.nz/sites/default/files/sites/default/files/key_to_livebearing_fish_species.pdf), [Marbled Hatchetfish](https://www.fws.gov/sites/default/files/documents/Ecological-Risk-Screening-Summary-Marbled-Hatchetfish.pdf), [German Blue Ram](https://www.aquariumcoop.com/blogs/aquarium/ram-cichlid-care-guide), [Tiger Barb](https://www.seriouslyfish.com/species/puntigrus-tetrazona/), [Tiger Lotus](https://tropica.com/products/nymphaea-lotus) and [Cryptocoryne wendtii](https://tropica.com/products/cryptocoryne-wendtii-tropica-109e).

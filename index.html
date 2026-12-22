@@ -26,6 +26,48 @@
     </svg>
     <div id="app">
       <canvas id="scene-canvas"></canvas>
+      <div id="studio-tools" class="paper-card" hidden role="toolbar" aria-label="Postcard camera">
+        <button class="mini-btn" id="freeze" aria-pressed="false">Freeze</button>
+        <button class="mini-btn buy" id="shutter">Take postcard</button>
+        <button class="mini-btn" id="studio-album">Album</button>
+        <button class="mini-btn" id="leave-studio">Exit</button>
+      </div>
+      <dialog id="print-room" aria-label="Postcard preview">
+        <canvas id="print" aria-label="Preview of the aquarium image"></canvas>
+        <footer>
+          <select id="print-frame" aria-label="Postcard border">
+            <option value="paper">Ivory</option>
+            <option value="ink">Midnight</option>
+            <option value="bare">Borderless</option>
+          </select>
+          <button id="retake" class="mini-btn">Retake</button>
+          <button id="keep-photo" class="mini-btn" disabled title="Keep in postcard album">Keep</button>
+          <a id="download-photo" class="mini-btn buy" download>Save PNG ↓</a>
+          <button class="close-btn" aria-label="Exit camera" id="close-print">×</button>
+        </footer>
+        <div id="print-status" role="status"></div>
+      </dialog>
+      <dialog id="album" aria-labelledby="album-title">
+        <header>
+          <div><small>STILLWATER &nbsp; / &nbsp; PHOTO ALBUM</small><h2 id="album-title">My postcards</h2></div>
+          <button class="close-btn" id="close-album" aria-label="Close album">×</button>
+        </header>
+        <div id="album-status" role="status"></div>
+        <div id="album-grid"></div>
+        <section id="album-view" hidden>
+          <img id="album-image" alt="" />
+          <footer>
+            <button class="mini-btn" id="album-prev" aria-label="Previous postcard">‹</button>
+            <span id="album-caption"></span>
+            <button class="mini-btn" id="album-next" aria-label="Next postcard">›</button>
+          </footer>
+          <footer>
+            <button class="mini-btn" id="album-grid-link">All postcards</button>
+            <button class="mini-btn" id="album-remove">Remove</button>
+            <a class="mini-btn buy" id="album-download" download>Save PNG ↓</a>
+          </footer>
+        </section>
+      </dialog>
 
       <!-- Top-Left: Quiet brand + clickable Ecosystem Pill -->
       <div class="top-left-cluster">
@@ -184,22 +226,49 @@
           </div>
           <button aria-label="Close aquariums" id="close-collection">×</button>
         </header>
+        <nav class="shelf-nav" aria-label="Aquarium sets">
+          <button aria-pressed="true" data-set="wild">Wild Gardens</button>
+          <button aria-pressed="false" data-set="classic">Original six</button>
+          <button aria-pressed="false" data-set="all">All tanks</button>
+        </nav>
         <div id="tank-shelf"></div>
-        <footer><span id="habitat-awards"></span><a href="./models.html#shoals" target="_blank" rel="noopener">View all species ↗</a></footer>
+        <footer><span id="habitat-awards"></span><button id="shelf-book">Sketchbook →</button><a href="./models.html#jewels" target="_blank" rel="noopener">3D studies ↗</a></footer>
+      </dialog>
+
+      <dialog id="sketchbook" aria-labelledby="book-title">
+        <header><div><small>STILLWATER &nbsp; / &nbsp; FIELD NOTES</small><h2 id="book-title">My sketchbook</h2></div>
+          <button class="close-btn" id="close-book" aria-label="Close sketchbook">×</button></header>
+        <div class="book-progress"><progress id="book-progress"></progress><span id="book-reward"></span></div>
+        <div class="book-spread">
+          <section>
+            <nav id="book-filter" class="shelf-nav" aria-label="Sketch filters">
+              <button aria-pressed="true" data-list="all">All</button>
+              <button aria-pressed="false" data-list="here">In this tank</button>
+              <button aria-pressed="false" data-list="flora">Plants</button>
+              <button aria-pressed="false" data-list="missing">Missing</button>
+              <button aria-pressed="false" data-list="done">Sketched</button>
+            </nav>
+            <div id="book-grid"></div>
+          </section>
+          <section id="book-page" aria-live="polite"></section>
+        </div>
       </dialog>
 
       <!-- Popover: Aquarium Field Journal & Species Checklist -->
       <aside id="journal-panel" class="paper-card journal-panel hidden">
         <div class="card-head">
           <span class="card-title">Field Journal</span>
-          <span id="journal-species-count" class="badge-soft">0 / 21 Species</span>
+          <span id="journal-species-count" class="badge-soft">0 / 31 Species</span>
         </div>
+        <button id="open-book" class="book-link"><span>Open sketchbook</span><small id="book-count"></small></button>
+        <button id="open-album" class="book-link"><span>My postcards</span><small>Album →</small></button>
         <div id="journal-species-grid" class="journal-species-grid"></div>
         <div class="section-label" style="margin-top: 4px">Tank Chronicle</div>
         <div id="journal-entries" class="journal-entries"></div>
       </aside>
 
       <aside id="style-panel" class="paper-card style-panel hidden">
+        <button class="book-link" id="open-studio"><span>Postcard camera</span><small>Open ↗</small></button>
         <div class="section-label">Lighting Mood</div>
         <div class="mood-grid">
           <button class="mood-btn" data-mood="morning">Morning</button>
@@ -216,6 +285,9 @@
           <button class="window-btn mood-btn" data-window="twilight">Lantern Dusk</button>
         </div>
 
+        <div class="section-label">Substrate</div>
+        <div id="grounds" aria-label="Sand finish" role="group"></div>
+        <div id="ground-note"></div>
         <details class="companion-settings">
         <summary class="section-label">Potato</summary>
         <div class="mood-grid">
@@ -272,7 +344,7 @@
           <p>You’re viewing a sample tank. Pick one free item to place in your own empty aquarium.</p>
         </div>
         <div id="starter-options" class="starter-grid"></div>
-        <button id="browse-tanks">Or explore 6 planted aquariums <span aria-hidden="true">→</span></button>
+        <button id="browse-tanks">Or explore 10 planted aquariums <span aria-hidden="true">→</span></button>
       </section>
 
       <!-- Interactive 3D Placement & Rotation Bar -->
@@ -312,6 +384,7 @@
         <div id="cc-actions" class="cc-action-row hidden">
           <button id="btn-spot-feed" class="mini-btn" title="Drop a treat right beside this creature">✦ Spot Feed</button>
           <button id="btn-rename-creature" class="mini-btn" title="Give this creature a custom name">✎ Rename</button>
+          <button id="sketch" class="mini-btn">✎ Sketch</button>
           <button id="btn-move-placed" class="mini-btn" title="Reposition & rotate in 3D">✥ Move</button>
           <button id="btn-remove-placed" class="mini-btn danger" title="Remove and reclaim Vitality">× Remove</button>
         </div>

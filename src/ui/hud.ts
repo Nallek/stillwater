@@ -1,9 +1,11 @@
+import { gardenPlants } from '../game/garden';
 import { activeHabitat } from '../game/habitats';
 import { tankSpec } from '../scene/constants';
 import { faunaLoad, getCatalogItem as itemInfo, FaunaItemId } from '../game/catalog';
-import { isGuideFish } from '../game/fieldGuide';
-import { specimenPlate } from '../scene/freshwater';
-import { CatalogItemId, CATALOG, CatalogCategory, CatalogItem, PlaceableItemId, STARTER_CHOICES, getEffectiveMaxCount } from '../game/catalog';
+import { GARDEN_FISH } from '../game/fieldGuide';
+import { sketchAction } from './sketchbook';
+import { illustrate } from './illustrations';
+import { CATALOG, CatalogCategory, CatalogItem, PlaceableItemId, STARTER_CHOICES, getEffectiveMaxCount } from '../game/catalog';
 import { EcosystemEngine } from '../game/ecosystem';
 import { PlantSnapshot } from '../game/plants';
 import { CatActivity } from '../scene/cat';
@@ -56,29 +58,6 @@ export interface HudController {
   setCameraLabel: (label: string) => void;
 }
 
-// Single illustrated plate shared by the starter, index, shop and field cards.
-const plate: Partial<Record<CatalogItemId, number>> = {
-  driftwood: 0, vallisneria: 1, lavaRock: 2, mossCushion: 3, javaFern: 4,
-  anubias: 5, frogbit: 6, ludwigia: 7, riverStone: 8, almondLeaf: 9,
-  quartzPebbles: 10, terracottaHide: 11, amphora: 12, snail: 13, shrimp: 14,
-  rasbora: 15, blueShrimp: 16, danio: 17, corydoras: 18, gourami: 19,
-};
-
-function illustrate(el: HTMLElement, id: CatalogItemId) {
-  if (el.dataset.specimen === id) return;
-  el.dataset.specimen = id;
-  if (isGuideFish(id)) {
-    el.style.background = 'center / contain no-repeat url(' + specimenPlate(id) + ')';
-    return;
-  }
-  el.style.removeProperty('background');
-  const index = plate[id]!;
-  // Rows on the painted plate have slightly different baselines.
-  const row = Math.floor(index / 5);
-  el.style.backgroundPosition = `${(index % 5)*25}% ${[0.7, 34.5, 68.5, 99.5][row]}%`;
-  el.setAttribute('aria-hidden', 'true');
-}
-
 export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController {
   let activeCategory: CatalogCategory = 'plants';
   let toastTimer: number | null = null;
@@ -116,6 +95,11 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
   let activeCreatureName = '';
 
   const fieldArt = document.getElementById('field-art')!;
+  function showSpecimen(id:CatalogItem['id']) {
+    if(fieldArt.dataset.specimen!==id)creatureCard.scrollTop=0;
+    sketchAction(id);
+    illustrate(fieldArt,id);
+  }
   illustrate(document.getElementById('brand-art')!, 'rasbora');
   // Populate the starter choice cards.
   starterOptions.innerHTML = '';
@@ -326,7 +310,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       if (it.category !== activeCategory) return false;
       if (it.category !== 'fauna') return true;
       if (filter === 'available') return eco.canAfford(it);
-      if (filter === 'new') return isGuideFish(it.id);
+      if (filter === 'new') return GARDEN_FISH.some(id => id === it.id);
       if (filter === 'residents') return s.counts[it.id] > 0;
       return true;
     });
@@ -413,6 +397,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
 
   function renderJournal(engine: EcosystemEngine) {
     const faunaItems = CATALOG.filter((it) => it.category === 'fauna');
+    faunaItems.sort((a,b)=>Number(engine.state.counts[b.id]>0)-Number(engine.state.counts[a.id]>0));
     const grid = document.getElementById('journal-species-grid');
     const countBadge = document.getElementById('journal-species-count');
     const entriesEl = document.getElementById('journal-entries');
@@ -445,7 +430,12 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
     for (const entry of engine.state.journal.slice(0, 18)) {
       const row = document.createElement('div');
       row.className = 'journal-entry';
-      row.innerHTML = `<span class="journal-day">D${entry.day}</span><span>${entry.text}</span>`;
+      const day=document.createElement('span');
+      day.className='journal-day';
+      day.textContent='D'+entry.day;
+      const message=document.createElement('span');
+      message.textContent=entry.text;
+      row.append(day,message);
       entriesEl.append(row);
     }
   }
@@ -591,6 +581,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       // Clear plain-English Next Ecological Milestone guidance
       const nextGoalEl = document.getElementById('eco-next-goal')!;
       const totalPlants =
+        gardenPlants.reduce((n,id)=>n+s.counts[id],0) +
         s.counts.mossCushion +
         s.counts.vallisneria +
         s.counts.javaFern +
@@ -672,7 +663,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       }
       activePlacedCardIndex = null;
       activeCreatureName = snap.name;
-      illustrate(fieldArt, snap.speciesId);
+      showSpecimen(snap.speciesId);
       creatureCard.classList.remove('hidden');
       followBtn.style.display = '';
       ccBars.classList.remove('hidden');
@@ -740,7 +731,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
         activePlacedCardIndex = null;
         return;
       }
-      illustrate(fieldArt, snap.id === 'moss' ? 'mossCushion' : snap.id);
+      showSpecimen(snap.id === 'moss' ? 'mossCushion' : snap.id);
       activePlacedCardIndex = placedIndex;
       creatureCard.classList.remove('hidden');
       followBtn.style.display = 'none';
@@ -797,7 +788,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
         activePlacedCardIndex = null;
         return;
       }
-      illustrate(fieldArt, item.id);
+      showSpecimen(item.id);
       activePlacedCardIndex = placedIndex;
       creatureCard.classList.remove('hidden');
       followBtn.style.display = 'none';

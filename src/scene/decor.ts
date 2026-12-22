@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { DecorItemId, PlaceableItemId, PlantItemId } from '../game/catalog';
 import { PlacedItemRecord } from '../game/ecosystem';
 import { AquascapeRig } from './aquascape';
+import { gardenModels } from './gardenModels';
+import { isGardenPlant, isGardenStone, gardenPlants } from '../game/garden';
 import { activeHabitat } from '../game/habitats';
 import { CURRENT_TANK_TIER, INNER_HALF_D, INNER_HALF_W, WATER_Y, sandHeightAt } from './constants';
 import { disposeSubtreeGeometries, mergeGroupByMaterial } from './mergeUtils';
@@ -1446,6 +1448,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   const settledGroup = new THREE.Group();
   group.add(settledGroup);
   let batchDirty = false;
+  const garden = gardenModels(waterRig);
   const sways: DynamicSway[] = [];
   const floats: DynamicFloat[] = [];
   const popIns: PopInAnim[] = [];
@@ -1932,6 +1935,28 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     preview?: THREE.Group
   ): THREE.Vector3 | null {
     const sy = sandHeightAt(x, z);
+
+    if (isGardenPlant(id)) {
+      const plant = garden.herb(id);
+      if (preview) {
+        preview.add(plant);
+        return null;
+      }
+      plant.position.set(x,sy,z);
+      plant.rotation.y = rotY;
+      addSettledPiece(plant,animatePopIn);
+      recordPlacedBox(id,plant,false,.026);
+      const height = _tmpBox.max.y - sy;
+      const r = id === 'hairgrass' ? .095 : id === 'tigerLotus' ? .186 : .142;
+      aquascape.colliders.plantCapsules.push({
+        a: new THREE.Vector3(x,sy+.02,z),
+        b: new THREE.Vector3(x,sy+Math.max(.025,height-r),z), radius:r,
+      });
+      aquascape.plantPearlPoints.push(new THREE.Vector3(x,sy+height*.84,z));
+      aquascape.habitat.plantClusterCount++;
+      addAddedPlantHit(id,x,sy+height*.53,z,Math.min(height*.47,.186));
+      return plant.position.clone();
+    }
 
     if (id === 'mossCushion') {
       const container = new THREE.Group();
@@ -2550,6 +2575,27 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     preview?: THREE.Group
   ): THREE.Vector3 | null {
     const sy = sandHeightAt(x, z);
+    if (isGardenStone(id)) {
+      const {model,walls,perches} = garden.carve(id);
+      if (preview) {
+        preview.add(model);
+        return null;
+      }
+      model.position.set(x,sy,z);
+      model.rotation.y=rotY;
+      addSettledPiece(model,animatePopIn);
+      recordPlacedBox(id,model,false,.018);
+      const world=(p:THREE.Vector3)=>p.clone().applyMatrix4(model.matrixWorld);
+      for(const wall of walls) aquascape.colliders.capsules.push({
+        a:world(wall.a),b:world(wall.b),radius:wall.radius,
+      });
+      for(const p of perches){
+        aquascape.stonePerches.push(world(p));
+        aquascape.shrimpPerches.push(world(p));
+      }
+      aquascape.habitat.stoneCount++;
+      return model.position.clone();
+    }
     // A model on the review page or under the pointer has no simulation state.
     function finishModel(model: THREE.Group) {
       mergeGroupByMaterial(model, { disposeSources: true });
@@ -3027,6 +3073,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
   }
 
   const PLANT_IDS = new Set<string>([
+    ...gardenPlants,
     'mossCushion',
     'vallisneria',
     'javaFern',

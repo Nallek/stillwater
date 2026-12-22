@@ -31,6 +31,9 @@ import { createHud } from './ui/hud';
 
 import { activeHabitat, chooseHabitat, saveKey, Habitat } from './game/habitats';
 import { setupCollection } from './ui/collection';
+import { createPostcards } from './ui/postcards';
+import { setupBook } from './ui/sketchbook';
+import { grounds } from './game/sketchbook';
 
 interface StillwaterSave {
   eco: Partial<EcosystemState>;
@@ -345,6 +348,7 @@ function confirmPlacement() {
 
   if (isFreeStarter) {
     eco.markStarterPlaced(record);
+    refreshGrounds();
     hud.setStarterVisible(false);
     hud.showToast(`Placed ${item.name}! Biofilm & Vitality are beginning to grow.`);
   } else if (movingOriginal) {
@@ -392,6 +396,7 @@ function applyTankTier(tier: TankTier, animateCamera: boolean, layoutRestored = 
 
   // 1. Physically rebuild sandbed, water volume/sunbeams, glass vessel & architectural gallery surround!
   aquascapeRig.rebuildForTier();
+  aquascapeRig.setGround(grounds.find(g=>g.name===eco.state.ground)?.color);
   waterRig.rebuildForTier();
   tankRig.setTier(tier);
   envRig.setTankTier(tier);
@@ -845,6 +850,15 @@ const pointerNdc = new THREE.Vector2();
 let downX = 0;
 let downY = 0;
 const keysDown = new Set<string>();
+const studio = createPostcards(canvas,eco.state,()=>{
+  if(activePlacement) {
+    hud.showToast('Finish placing your piece before taking a postcard.');
+    return false;
+  }
+  followSelected=cameraLerpActive=false;
+  creaturesRig.setSelectedCreature(null);
+  return true;
+},()=>creaturesRig.setSelectedCreature(selectedCreatureId));
 
 function setPointerRay(clientX: number, clientY: number) {
   const rect = canvas.getBoundingClientRect();
@@ -890,6 +904,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointerup', (e) => {
+  if(studio.active)return;
   const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
   if (moved > 6) return;
 
@@ -1003,7 +1018,7 @@ canvas.addEventListener('pointerup', (e) => {
 });
 
 canvas.addEventListener('dblclick', (e) => {
-  if (activePlacement || !eco.state.hasStarted) return;
+  if (studio.active || activePlacement || !eco.state.hasStarted) return;
   setPointerRay(e.clientX, e.clientY);
   const waterHits = raycaster.intersectObject(waterRig.surfaceMesh, false);
   if (waterHits.length > 0) {
@@ -1019,6 +1034,14 @@ canvas.addEventListener('dblclick', (e) => {
 window.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
   const k = e.key.toLowerCase();
+  if (k==='p' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) {
+    if(studio.active)studio.close(); else studio.open();
+    return;
+  }
+  if(studio.active){
+    if(k==='escape')studio.close();
+    return;
+  }
   keysDown.add(k);
   if (activePlacement) {
     if (k === 'r') {
@@ -1103,7 +1126,7 @@ function openAquarium(h?: Habitat) {
   applyWindowScene(h?.window ?? 'garden', true);
   const loaded = tryLoadSavedGame();
   if (!loaded && h) {
-    eco.loadSaveData({ hasStarted:true, tankTier:h.tier, oxygen:88, algae:23, clarity:92,
+    eco.loadSaveData({ hasStarted:true, tankTier:h.tier, oxygen:88, algae:23, nutrients:30, clarity:92,
       bioMaturity:75, vitality:85, harmony:82, plantHealth:96 });
     for (const item of h.planting) eco.recordPlacedItem({...item});
     eco.addJournalEntry('milestone',h.name + ' · ' + h.description);
@@ -1119,6 +1142,7 @@ function openAquarium(h?: Habitat) {
     saveGameNow();
   }
   if (exhibiting) showExhibit(decorRig, creaturesRig);
+  refreshGrounds();
   hud.setStarterVisible(exhibiting);
   hud.refreshEcosystem(eco);
   const label = h ? h.name + ' · ' + h.liters + 'L' : 'Stillwater';
@@ -1129,10 +1153,7 @@ function openAquarium(h?: Habitat) {
   if (loaded || h) hud.showToast(label + ' · Day ' + Math.floor(eco.state.dayCount));
 }
 
-const requested = chooseHabitat(new URLSearchParams(location.search).get('tank'));
-openAquarium(requested);
-hud.setSoundEnabled(soundscape.isEnabled());
-setupCollection(eco, h => {
+function switchAquarium(h?: Habitat) {
   if (activePlacement) cancelPlacement(true);
   if (!saveGameNow()) {
     hud.showToast('Storage is full or disabled. Your current aquarium is still open.');
@@ -1144,7 +1165,52 @@ setupCollection(eco, h => {
   history.replaceState(null, '', url);
   openAquarium(h);
   soundscape.playChime();
+}
+
+// Let the field guide find tiny swimmers or a plant hidden behind hardscape.
+// Use the live identity and placement index so all field-card actions still work.
+function locate(item:CatalogItem) {
+  if(activePlacement || !eco.state.hasStarted || !eco.state.counts[item.id]) return false;
+  hud.closeGrowDrawer();
+  for(const id of ['journal-panel','eco-popover','style-panel'])document.getElementById(id)?.classList.add('hidden');
+  document.getElementById('btn-toggle-style')?.setAttribute('aria-expanded','false');
+  selectedCreatureId = selectedPlantId = selectedPlacedIndex = selectedDecorItem = null;
+  followSelected=false;
+  creaturesRig.setSelectedCreature(null);
+  if(item.category==='fauna'){
+    const snapshot=creaturesRig.getPickables()
+      .map(m=>creaturesRig.getCreatureSnapshot(m.userData.creatureId,eco.state))
+      .find(s=>s?.speciesId===item.id);
+    if(!snapshot || !creaturesRig.getCreaturePosition(snapshot.id,targetOrbit))return false;
+    selectedCreatureId=snapshot.id;
+    creaturesRig.setSelectedCreature(snapshot.id);
+    hud.renderCreatureCard(snapshot,false);
+  }else{
+    const index=eco.state.placedItems.findIndex(p=>p.id===item.id);
+    if(index<0)return false;
+    selectedPlacedIndex=index;
+    selectedPlantId=(item.id==='mossCushion'?'moss':item.id) as PlantSpeciesId;
+    aquascapeRig.placedBoxes[index].bounds.getCenter(targetOrbit);
+    hud.renderPlantCard(buildPlantSnapshot(selectedPlantId,eco.state,currentMood),index,Math.round(item.cost*.8));
+  }
+  const distance = Math.max(1.68, INNER_HALF_D + 1.08 - targetOrbit.z);
+  targetCamPos.set(targetOrbit.x-.44,targetOrbit.y+.46,targetOrbit.z+distance);
+  // Leave space for the field card in the lower half on portrait screens.
+  if(camera.aspect<.88)targetOrbit.y-=Math.min(1, distance*.27);
+  camCycleIndex=CAM_CYCLE.length-1;
+  hud.setCameraLabel('Detail');
+  cameraLerpActive=true;
+  return true;
+}
+
+const refreshGrounds=setupBook(eco,{
+  toast:hud.showToast, save:saveGameNow, chime:()=>soundscape.playChime(),
+  paint:aquascapeRig.setGround, switchTo:switchAquarium, locate,
 });
+const requested = chooseHabitat(new URLSearchParams(location.search).get('tank'));
+openAquarium(requested);
+hud.setSoundEnabled(soundscape.isEnabled());
+setupCollection(eco,switchAquarium);
 window.addEventListener('pagehide',saveGameNow);
 
 // Animation & Ecosystem Loop
@@ -1176,7 +1242,8 @@ function animate() {
   const frameStart = performance.now();
   const frameDeltaMs = frameStart - lastFrameStamp;
   lastFrameStamp = frameStart;
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const delta = clock.getDelta();
+  const dt = studio.paused ? 0 : Math.min(delta, 0.05);
   elapsed += dt;
   frameIndex += 1;
 
@@ -1196,7 +1263,7 @@ function animate() {
     }
   }
 
-  if (eco.state.hasStarted) {
+  if (eco.state.hasStarted && !studio.paused) {
     eco.setAvgHappiness(creaturesRig.getAverageHappiness());
     eco.update(dt);
     if (activeHabitat && !eco.state.habitatComplete && !activePlacement && eco.state.harmony >= 80) {
@@ -1230,19 +1297,21 @@ function animate() {
 
   controls.update();
 
-  envRig.update(elapsed);
-  outsideWorld.update(elapsed, dt);
-  // Subtle green algae tint & warm golden-amber botanical tea tannin tint from Almond Leaves
-  waterRig.setAlgaeTint(Math.max(0, (eco.state.algae - 46) / 50));
-  waterRig.setTanninTint(Math.min(0.34, (activeHabitat?.tannin ?? 0) + eco.state.counts.almondLeaf * 0.085));
-  waterRig.update(elapsed, dt);
-  tankRig.setBiofilmHaze(Math.max(0, (eco.state.algae - 38) / 48));
-  tankRig.update(dt);
-  aquascapeRig.update(elapsed);
-  decorRig.update(elapsed, eco.state.plantHealth);
-  creaturesRig.update(elapsed, dt, eco.state);
-  const hasCatTarget = creaturesRig.getFocusFishPosition(catFishTarget);
-  catRig.update(elapsed, dt, hasCatTarget ? catFishTarget : null);
+  if (!studio.paused) {
+    envRig.update(elapsed);
+    outsideWorld.update(elapsed, dt);
+    // Subtle green algae tint & warm golden-amber botanical tea tannin tint from Almond Leaves
+    waterRig.setAlgaeTint(Math.max(0, (eco.state.algae - 46) / 50));
+    waterRig.setTanninTint(Math.min(0.34, (activeHabitat?.tannin ?? 0) + eco.state.counts.almondLeaf * 0.085));
+    waterRig.update(elapsed, dt);
+    tankRig.setBiofilmHaze(Math.max(0, (eco.state.algae - 38) / 48));
+    tankRig.update(dt);
+    aquascapeRig.update(elapsed);
+    decorRig.update(elapsed, eco.state.plantHealth);
+    creaturesRig.update(elapsed, dt, eco.state);
+    const hasCatTarget = creaturesRig.getFocusFishPosition(catFishTarget);
+    catRig.update(elapsed, dt, hasCatTarget ? catFishTarget : null);
+  }
 
   hudTickAccum += dt;
   if (hudTickAccum >= 0.25) {
@@ -1276,6 +1345,7 @@ function animate() {
   renderer.info.autoReset = false;
   renderer.info.reset();
   inkPipeline.render(scene, camera, elapsed);
+  studio.afterRender();
   const renderEnd = performance.now();
 
   const alpha = 0.08;

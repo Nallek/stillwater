@@ -1,8 +1,9 @@
+import { GardenPlant, GARDEN_PLANTS } from './garden';
 import { MoodId } from '../scene/constants';
 import { EcosystemState } from './ecosystem';
 import { PreferenceCheck } from '../scene/creatures';
 
-export type PlantSpeciesId =
+export type PlantSpeciesId = GardenPlant
   | 'vallisneria'
   | 'javaFern'
   | 'anubias'
@@ -33,6 +34,7 @@ interface PlantProfile {
 }
 
 const PLANT_PROFILES: Record<PlantSpeciesId, PlantProfile> = {
+  ...GARDEN_PLANTS,
   vallisneria: {
     name: 'Vallisneria',
     latinName: 'Vallisneria spiralis',

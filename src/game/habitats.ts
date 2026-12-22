@@ -36,6 +36,7 @@ const key: Record<string, PlaceableItemId> = {
   v:'vallisneria', j:'javaFern', l:'ludwigia', a:'anubias', m:'mossCushion',
   r:'riverStone', b:'lavaRock', q:'quartzPebbles', p:'amphora', t:'terracottaHide',
   f:'frogbit', d:'driftwood', h:'almondLeaf',
+  g:'hairgrass', c:'crypt', n:'fanwort', s:'stoneLamp', k:'basalt', o:'moonGate', u:'tigerLotus', w:'lace',
 };
 function layout(w: number, rows: string[], details: [string,number,number,number][]): PlacedItemRecord[] {
   const items: PlacedItemRecord[] = [];
@@ -104,6 +105,47 @@ export const HABITATS: Habitat[] = [
     planting:layout(7.12,['vvljvjlvvj','j..ap.b..l','b.m.q.m..a'],
       [['d',-2.28,.079,.02],['d',2.28,.079,Math.PI-.02],['f',-2.7,-.5,0],['f',-1.65,.08,0],['f',2.5,-.24,.23]]),
     goal:['vallisneria',7], description:'Raise a curtain of ribbon grass for the silver angels to sail through.',
+  },
+  {
+    id:'orchard', name:'Ruby Orchard', type:'Lily garden', tier:2,
+    liters:78, width:4.25, height:2.55, depth:2.5, baseCap:23,
+    mood:'morning', window:'garden', tint:'#55b79a', sand:'#efce99', wood:'#995443', metal:'#f2b957', light:'#fff0cc',
+    flow:.54, tannin:.025, hero:'guppy',
+    residents:{guppy:6,swordtail:3,shrimp:3},
+    planting:layout(3.1,['vnuln','c.s.a','g.q.g'],[
+      ['f',1.19,.39,.18],['j',-.91,.08,1.57],['m',-.87,.793,.1]]),
+    goal:['tigerLotus',3], description:'Frame the lantern with two more spotted red lilies for the mosaic guppies.',
+  },
+  {
+    id:'court', name:'Crane Court', type:'Courtyard aquarium', tier:2,
+    liters:124, width:4.48, height:3, depth:2.55, baseCap:33,
+    mood:'golden', window:'autumn', tint:'#c99256', sand:'#ffe3bc', wood:'#863327', metal:'#e0a043', light:'#ffdb93',
+    flow:.6, tannin:.01, hero:'ram',
+    residents:{ram:2,hatchet:5,peacock:2,snail:2},
+    planting:layout(3.34,['wunlv','s.o.c','gr..g'],[
+      ['f',-1.12,.29,.12],['f',.96,.135,.34],['j',1.015,.004,.085],['m',1.045,.695,.02],['a',-1.03,-.025,.015]]),
+    goal:['hairgrass',4], description:'Finish the grass path through the Moon Gate and leave the lantern visible.',
+  },
+  {
+    id:'summit', name:'Cloud Pass', type:'Terraced stream', tier:3,
+    liters:260, width:7.26, height:2.67, depth:2.55, baseCap:45,
+    mood:'afternoon', window:'rain', tint:'#76b0c6', sand:'#9faeaf', wood:'#44655e', metal:'#adcdcc', light:'#d7fbff',
+    flow:2.1, tannin:0, hero:'cloud',
+    residents:{cloud:8,zebra:6,blueShrimp:3},
+    planting:layout(6.13,['wknvjvkw','kg.r.b.r','m.g..g.m'],[
+      ['f',.22,-.26,.1],['j',-1.37,.02,.37],['l',2.4,.046,.21],['m',-2.34,.775,.2],['q',2.18,.81,.2]]),
+    goal:['basalt',5], description:'Set two new basalt outcrops along the stream for the striped danios.',
+  },
+  {
+    id:'forge', name:'Ember Gorge', type:'Volcanic ravine', tier:3,
+    liters:398, width:8.28, height:3.64, depth:2.55, baseCap:63,
+    mood:'lamp', window:'twilight', tint:'#9c788e', sand:'#82737b', wood:'#482637', metal:'#eb7948', light:'#ffafa0',
+    flow:1.17, tannin:.044, hero:'shark',
+    residents:{shark:1,krib:2,tiger:8,snail:2},
+    planting:layout(7.1,['nlkvwnvklw','bc.s..c.kb','g.r..m..ag'],[
+      ['o',0,.014,.14],['f',2.35,.15,.49],['v',-1.936,-.025,.086],['j',1.969,-.016,-.032],
+      ['a',-2.85,.66,.05],['r',2.03,.75,.026]]),
+    goal:['crypt',4], description:'Grow two bronze rosettes in the shadow of the spires for the tiger barbs.',
   },
 ];
 

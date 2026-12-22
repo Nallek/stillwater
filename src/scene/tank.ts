@@ -630,7 +630,58 @@ export function createTankGlass(): TankGlassRig {
         }
       }
       lily(frame,0,.035,front+.003,.076);
-      if (canopy) {
+      if (h.id === 'court' || h.id === 'forge') {
+        const wide = h.id === 'forge';
+        // A shallow stepped lintel with upswept eaves and two inlaid rails.
+        for(const [height,thick,extra,mat] of [
+          [0,.103,.12,walnutMat],[.06,.018,.2,brassMat],[.114,.092,.28,walnutDeepMat],
+        ] as const) piece(frame,mat,0,TANK_H+height,0,TANK_W+extra,thick,TANK_D+.15);
+        for(const s of [-1,1]){
+          const x=s*(TANK_W*.5+.012);
+          for(const z of [front-.05,-front+.05]){
+            piece(frame,walnutMat,x,TANK_H*.5,z,.09,TANK_H,.095);
+            for(const y of [.185,TANK_H-.11])piece(frame,brassMat,x,y,z,.119,.048,.125);
+            for(const [dy,thickness,mat] of [[0,.082,walnutMat],[.05,.013,brassMat]] as const)
+              piece(frame,mat,x-.047*s,TANK_H+.194+dy,z,.66,thickness,.14).rotation.z=s*.19;
+          }
+          for(let i=0;i<4;i++){
+            piece(frame,brassMat,x-s*(.27+i*.085),TANK_H,front+.006,.041,.041,.009).rotation.z=.785;
+          }
+        }
+        for(const x of wide ? [-2.55,0,2.55] : [-1,1]){
+          piece(frame,ledStripMat,x,TANK_H-.063,0,wide?1.98:1.42,.014,.3);
+          const gl = new THREE.PointLight(h.light,1,6.4,1.5);
+          gl.position.set(x,TANK_H-.102,0);
+          growLights.push(gl);
+          vesselGroup.add(gl);
+        }
+      } else if(h.id==='summit' || h.id==='orchard'){
+        // End brackets support a clear span with pendant luminaires.
+        const long = h.id==='summit';
+        const y=TANK_H+.255;
+        for(const sign of [-1,1]){
+          const x=(TANK_W*.5-.14)*sign;
+          piece(frame,brassMat,x,TANK_H+.016,0,.105,.048,TANK_D+.021);
+          piece(frame,walnutMat,x,TANK_H+.134,0,.086,.246,.096);
+        }
+        piece(frame,walnutMat,0,y,0,TANK_W+.07,.063,.1);
+        piece(frame,brassMat,0,y+.036,0,TANK_W+.09,.015,.115);
+        for(const x of long ? [-2.31,0,2.31] : [-.98,.98]) {
+          piece(frame,brassMat,x,y-.06,0,.062,.104,.062);
+          if(long){
+            piece(frame,walnutMat,x,y-.133,0,1.86,.075,.31);
+            piece(frame,ledStripMat,x,y-.176,0,1.78,.02,.28);
+          } else {
+            for(const [top,base,height,dy,mat] of [[.12,.365,.155,.148,walnutMat],[.376,.376,.018,.221,brassMat],[.345,.345,.01,.233,ledStripMat]] as const) {
+              const shade=new THREE.Mesh(new THREE.CylinderGeometry(top,base,height,32),mat);
+              shade.position.set(x,y-dy,0); frame.add(shade);
+            }
+          }
+          const gl=new THREE.PointLight(h.light,1,6.4,1.5);
+          gl.position.set(x,TANK_H-.018,0);
+          growLights.push(gl);vesselGroup.add(gl);
+        }
+      } else if (canopy) {
         // Cedar valance with stepped moulding and gold fan inlay.
         for (const [y,band,reach,mat] of [
           [-.034,.16,.159,walnutMat],[.055,.023,.178,brassMat],[.099,.066,.232,walnutDeepMat],

@@ -48,6 +48,7 @@ export interface AquascapeRig {
   placedBoxes: PlacedBoxRecord[];
   colliders: TankColliders;
   habitat: TankHabitatSummary;
+  setGround: (color?: string) => void;
   rebuildForTier: () => void;
   update: (time: number) => void;
 }
@@ -253,11 +254,15 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     chips.computeBoundingSphere();
   }
 
+  function setGround(color?:string) {
+    const tint=color || activeHabitat?.sand;
+    sandMat.color.set(tint ?? '#fff5e2');
+    skirtMat.color.set(tint ?? '#fbeedc');
+    chips.material.color.set(tint ?? '#ffffff').lerp(new THREE.Color('#ffffff'),.36);
+  }
   function rebuildForTier() {
     lastCount = -1;
-    sandMat.color.set(activeHabitat?.sand ?? '#fff5e2');
-    skirtMat.color.set(activeHabitat?.sand ?? '#fbeedc');
-    chips.material.color.set(activeHabitat?.sand ?? '#ffffff').lerp(new THREE.Color('#ffffff'),.36);
+    setGround();
     sandMesh.geometry.dispose();
     sandMesh.geometry = buildSandGeometry();
 
@@ -286,6 +291,7 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     placedBoxes,
     colliders,
     habitat,
+    setGround,
     rebuildForTier,
     update() {
       if (placedBoxes.length !== lastCount || lastBox !== placedBoxes[lastCount - 1]) settleBed();

@@ -98,7 +98,7 @@ let checks = 0;
 for (let t of [1, 2, 3]) {
   decor.clearAndRebuild([])
   checkTier(t)
- for(const id of ['mossCushion','vallisneria','javaFern','anubias','ludwigia','frogbit','driftwood','lavaRock','riverStone','quartzPebbles','amphora','terracottaHide','almondLeaf']){
+ for(const {id} of require('./src/game/catalog.ts').CATALOG.filter(i => i.category !== 'fauna')){
    decor.clearAndRebuild([])
    const ghost=decor.createGhostPreview(id)
    assert.ok(!sand.placedBoxes.length && !sand.plantPickables.length && !sand.placedPickables.length &&
@@ -206,7 +206,7 @@ for(const h of HABITATS) {
   checkGoalRoom(h)
   const sim = createEcosystemEngine()
   sim.setMoodLight(h.mood)
-  sim.loadSaveData({hasStarted:true,tankTier:h.tier,oxygen:88,algae:23,clarity:92,bioMaturity:75,vitality:85,harmony:82,plantHealth:96})
+  sim.loadSaveData({hasStarted:true,tankTier:h.tier,oxygen:88,algae:23,nutrients:30,clarity:92,bioMaturity:75,vitality:85,harmony:82,plantHealth:96})
   for(const p of h.planting) sim.recordPlacedItem({...p})
   const ids = []
   for(const [id,n] of Object.entries(h.residents)) {
@@ -237,6 +237,11 @@ for(const h of HABITATS) {
   assert.equal(sim.state.imbalance,null,h.name+' '+sim.state.imbalance?.kind)
   assert.ok(sim.state.harmony>=80,h.name+' harmony')
   sim.state.habitatComplete = true
+  sim.state.ground = 'Jade river'
+  const before = sand.sandMesh.geometry
+  sand.setGround('#91cbac')
+  assert.equal(sand.sandMesh.geometry,before)
+  assert.equal(sand.sandMesh.material.color.getHexString(),'91cbac')
   const saved = JSON.parse(JSON.stringify(sim.toSaveData()))
   const reopened = createEcosystemEngine()
   reopened.loadSaveData(saved)
@@ -244,6 +249,7 @@ for(const h of HABITATS) {
   reopened.syncFaunaCounts(animals.getFaunaCounts())
   assert.deepEqual(reopened.state.counts,sim.state.counts)
   assert.equal(reopened.state.habitatComplete,true)
+  assert.equal(reopened.state.ground,'Jade river')
   console.log(h.name, ids.length,'residents',h.planting.length,'placements', Math.round(sim.state.harmony)+'% harmony')
 }
 for(const id of Object.keys(FIELD_GUIDE)) assert.ok(featured.has(id),id+' missing from habitats')
@@ -252,3 +258,42 @@ animals.clearPreview()
 decor.clearAndRebuild([])
 checkTier(1)
 assert.ok(createEcosystemEngine().getNextUpgradeInfo())
+
+// Collection rewards are shared across aquariums, durable and granted once.
+const {subjects,grounds,readBook,recordSketch,BOOK_KEY}=require('./src/game/sketchbook.ts')
+const {buildPlantSnapshot}=require('./src/game/plants.ts')
+const {CATALOG}=require('./src/game/catalog.ts')
+const bookStore=new Map()
+const storage={getItem:key=>bookStore.get(key)??null,setItem:(key,v)=>bookStore.set(key,v)}
+const sim=createEcosystemEngine()
+assert.equal(new Set(CATALOG.map(i=>i.id)).size,CATALOG.length)
+assert.equal(grounds.at(-1).needed,subjects.length)
+assert.equal(recordSketch(storage,sim.state,'ram','Test'),undefined)
+sim.loadSaveData({hasStarted:true,dayCount:4.2})
+assert.equal(recordSketch(storage,sim.state,'ram','Test'),undefined)
+sim.state.counts.basalt=1
+assert.equal(recordSketch(storage,sim.state,'basalt','Test'),undefined)
+const startVitality=sim.state.vitality
+for(const [i,item] of subjects.entries()){
+  chooseHabitat(HABITATS[i%HABITATS.length].id)
+  sim.state.counts[item.id]=1
+  if(item.category==='plants'){
+    const card=buildPlantSnapshot(item.id==='mossCushion'?'moss':item.id,sim.state,'morning')
+    assert.ok(card.name && card.preferences.length && Number.isFinite(card.lushness))
+  }
+  const result=recordSketch(storage,sim.state,item.id,'Test')
+  assert.equal(result.count,i+1)
+  assert.equal(result.unlock,grounds.find(g=>g.needed===i+1)?.name)
+  chooseHabitat(null)
+  assert.equal(recordSketch(storage,sim.state,item.id,'Other name'),undefined)
+  const saved=readBook(storage)[item.id]
+  assert.equal(saved.day,4)
+  assert.equal(saved.name,'Test')
+  assert.equal(saved.tank,HABITATS[i%HABITATS.length].name)
+}
+assert.equal(sim.state.vitality,startVitality+subjects.length*20)
+assert.equal(bookStore.size,1)
+assert.equal(getEffectiveMaxCount(getCatalogItem('shark'),3),1)
+assert.equal(getEffectiveMaxCount(getCatalogItem('betta'),3),1)
+assert.equal(Object.keys(JSON.parse(storage.getItem(BOOK_KEY))).length,subjects.length)
+console.log('checked',subjects.length,'sketches and',grounds.length,'substrate finishes')

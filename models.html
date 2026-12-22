@@ -17,12 +17,17 @@
     header, nav { z-index:1 }
     figcaption { position:fixed; bottom:calc(3vh + 49px); left:50%; transform:translateX(-50%); font:italic 17px Georgia; color:#fff6dd; text-shadow:0 1px 3px #16281f; }
     button:hover { background:#d6ecd6; color:#214238; }
-    @media(max-width:1020px) {
+    @media(max-width:1410px) {
       header { width:94%; padding:5px; border-radius:18px; top:8px }
       strong { display:none }
       button { font:12px system-ui; padding:6px 7px }
       nav { width:98%; left:1%; bottom:8px; gap:4px }
       figcaption { bottom:auto; top:92px; white-space:nowrap; font-size:14px }
+    }
+    @media(max-width:560px) {
+      header { gap:3px; }
+      header button { font-size:11px; padding:5px 6px; }
+      figcaption { top:106px; }
     }
     @media(max-height:560px) {
       nav { flex-wrap:nowrap; overflow:auto; justify-content:start; }

@@ -1,9 +1,10 @@
+import { gardenItems, GardenPlant, GardenStone } from './garden';
 import { FIELD_GUIDE, GuideId, guideEntries, isGuideFish } from './fieldGuide';
 
 export type CatalogCategory = 'plants' | 'decor' | 'fauna';
 
-export type PlantItemId = 'vallisneria' | 'javaFern' | 'anubias' | 'mossCushion' | 'ludwigia' | 'frogbit';
-export type DecorItemId =
+export type PlantItemId = GardenPlant | 'vallisneria' | 'javaFern' | 'anubias' | 'mossCushion' | 'ludwigia' | 'frogbit';
+export type DecorItemId = GardenStone
   | 'driftwood'
   | 'riverStone'
   | 'terracottaHide'
@@ -315,6 +316,7 @@ export const CATALOG: CatalogItem[] = [
   },
 ];
 
+CATALOG.push(...gardenItems);
 CATALOG.push(...guideEntries(CATALOG));
 
 export const FAUNA_IDS = CATALOG.filter(item => item.category === 'fauna').map(item => item.id as FaunaItemId);
@@ -338,7 +340,7 @@ export function getCatalogItem(id: CatalogItemId): CatalogItem | undefined {
 }
 
 export function getEffectiveMaxCount(item: CatalogItem, tankTier: 1 | 2 | 3): number {
-  if (item.id === 'betta') return 1;
+  if (isGuideFish(item.id) && FIELD_GUIDE[item.id].company === 1) return 1;
   if (tankTier === 3) return Math.round(item.maxCount * 3);
   if (tankTier === 2) return Math.round(item.maxCount * 1.75);
   return item.maxCount;

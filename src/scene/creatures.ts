@@ -109,7 +109,7 @@ interface SpeciesProfile {
 const SPECIES_PROFILES: Record<SpeciesId, SpeciesProfile> = {
   ...Object.fromEntries(GUIDE_IDS.map(id => {
     const f = FIELD_GUIDE[id];
-    return [id, { speciesName: f.name, latinName: f.latin, role: f.zone + (f.company === 1 ? ' · Solitary' : ' · Shoaler'), speciesNote: f.note }];
+    return [id, { speciesName: f.name, latinName: f.latin, role: f.zone + (f.company === 1 ? ' · Solitary' : f.company === 2 ? ' · Pair' : ' · Shoaler'), speciesNote: f.note }];
   })) as Record<GuideId, SpeciesProfile>,
   rasbora: {
     speciesName: 'Ember Tetra',
@@ -1673,12 +1673,16 @@ function getFishSpeciesAssets(species: SwimmerId): FishSpeciesAssets {
   const staticFinsGeo=mergeGeometries(staticFinParts,false)!;
   staticFinParts.forEach(g=>g.dispose());
 
-  const finY=isCory?-.017:-.009;
+  const finY=species==='hatchet'?.009:isCory?-.017:-.009;
   const finZ=(nose-gill-5)*.001;
   ray.set(new THREE.Vector3(.1,finY,finZ),new THREE.Vector3(-1,0,0));
   const finX=(ray.intersectObject(surface,false)[0]?.point.x ?? .022)-.002;
   const makePectoralGeo = (side: number) =>
     buildFinBladeGeometry(6, 12, (u,v)=>{
+      if (species === 'hatchet') {
+        const span = .12 * (1 - .48*v);
+        return [side*u*span, .017*u*(1-v), -.009*v - .048*u - .033*u*v];
+      }
       const span=(isCory?.06:isGourami?.067:.051)*(.62+.38*Math.sqrt(1-(v*2-1)**2));
       return [side*(u*span*(isCory?.77:.36)+Math.sin(u*Math.PI)*.004),
         (v-.5)*(.004+u*(isCory?.011:.016))-u*(isCory?.011:.018),-u*span-.004*v];
@@ -2288,7 +2292,7 @@ export function createCreatures(
         ...built,
         pos: startPos,
         vel: new THREE.Vector3(Math.cos(idx * 2.1) * 0.18, 0, Math.sin(idx * 2.1) * 0.18),
-        radius: (species === 'angel' ? .18 : species === 'discus' ? .145 : species === 'gourami' ? .13 : .11) * baseScale,
+        radius: (species === 'angel' ? .18 : species === 'discus' || species === 'swordtail' || species === 'hatchet' ? .145 : species === 'gourami' ? .13 : .11) * baseScale,
         phase: idx * 1.43,
         swimPhase: idx * 1.9,
         speedScale:
@@ -2686,7 +2690,7 @@ export function createCreatures(
       const guide = isGuideFish(fish.speciesId) ? FIELD_GUIDE[fish.speciesId] : null;
       const prefs: PreferenceCheck[] = guide ? [
         {
-          label: guide.company === 1 ? 'Solitary territory' : 'Shoal · ' + sameCount + '/' + guide.company,
+          label: guide.company === 1 ? 'Solitary territory' : (guide.company===2?'Pair':'Shoal') + ' · ' + sameCount + '/' + guide.company,
           status: sameCount >= guide.company ? 'thriving' : 'wants',
           detail: guide.company === 1 ? 'One per aquarium' : sameCount >= guide.company ? 'In good company' : 'Welcome more of the same species',
         },
@@ -3116,7 +3120,7 @@ export function createCreatures(
         } else {
           const guide = isGuideFish(fish.speciesId) ? FIELD_GUIDE[fish.speciesId] : null;
           const isCory = fish.speciesId === 'corydoras' || guide?.zone === 'Sand';
-          const isGourami = fish.speciesId === 'gourami' || guide?.company === 1;
+          const isGourami = fish.speciesId === 'gourami' || fish.speciesId === 'betta';
           const school = shoals.get(fish.speciesId)!;
           const lane = INNER_HALF_W * (isCory ? .69 : .59);
           const sweep = time * (.42 / Math.sqrt(INNER_HALF_W)) * (guide?.speed ?? .89)
@@ -3124,7 +3128,7 @@ export function createCreatures(
           const orbitGoal = tmpVec.set(
             Math.sin(sweep + (guide ? guide.scale * 17 : 0) + fish.phase * .13) * lane,
             isCory
-              ? sandHeightAt(fish.pos.x, fish.pos.z) + 0.16 + Math.abs(Math.sin(time * 0.34 + fish.phase)) * 0.32
+              ? sandHeightAt(fish.pos.x, fish.pos.z) + (fish.speciesId === 'shark' ? .34 : .16) + Math.abs(Math.sin(time * 0.34 + fish.phase)) * 0.32
               : fish.preferredY + Math.sin(time * (isGourami ? 0.24 : 0.36) + fish.phase) * (isGourami ? 0.14 : 0.2),
             Math.cos(time * (isGourami ? 0.16 : 0.24) + fish.phase * 0.45) * (isCory ? 0.66 : 0.58)
           );
@@ -3226,9 +3230,10 @@ export function createCreatures(
           fish.vel,
           _fwd,
           0.145 * fSc,
-          0.215 * fSc,
+          (fish.speciesId === 'swordtail' ? .28 : fish.speciesId === 'guppy' ? .235 : .215) * fSc,
           (fish.speciesId === 'angel' || fish.speciesId === 'discus' ? .131 :
-            fish.speciesId === 'betta' || fish.speciesId === 'skirt' || fish.speciesId === 'threadfin' ? .10 :
+            fish.speciesId === 'betta' || fish.speciesId === 'skirt' || fish.speciesId === 'threadfin' || fish.speciesId === 'ram' ||
+            fish.speciesId === 'hatchet' || fish.speciesId === 'tiger' || fish.speciesId === 'shark' ? .105 :
             fish.speciesId === 'gourami' ? .078 : .068) * fSc,
           0,
           colliders,
@@ -3310,9 +3315,10 @@ export function createCreatures(
           fish.vel,
           _fwd,
           0.145 * fSc,
-          0.215 * fSc,
+          (fish.speciesId === 'swordtail' ? .28 : fish.speciesId === 'guppy' ? .235 : .215) * fSc,
           (fish.speciesId === 'angel' || fish.speciesId === 'discus' ? .131 :
-            fish.speciesId === 'betta' || fish.speciesId === 'skirt' || fish.speciesId === 'threadfin' ? .10 :
+            fish.speciesId === 'betta' || fish.speciesId === 'skirt' || fish.speciesId === 'threadfin' || fish.speciesId === 'ram' ||
+            fish.speciesId === 'hatchet' || fish.speciesId === 'tiger' || fish.speciesId === 'shark' ? .105 :
             fish.speciesId === 'gourami' ? .078 : .068) * fSc,
           0,
           colliders,

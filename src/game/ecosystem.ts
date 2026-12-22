@@ -1,3 +1,4 @@
+import { gardenPlants, gardenStones, GARDEN_PLANTS, GARDEN_STONES } from './garden';
 import { activeHabitat } from './habitats';
 import { MoodId, tankSpec } from '../scene/constants';
 import {
@@ -54,6 +55,7 @@ export interface EcosystemState {
   tankTier: 1 | 2 | 3;
   avgHappiness: number;
   habitatComplete?: boolean;
+  ground?: string;
   birthsTotal: number;
   passingsTotal: number;
   settings: LifecycleSettings;
@@ -119,6 +121,7 @@ export function createEmptyCounts(): Record<CatalogItemId, number> {
     almondLeaf: 0,
     amphora: 0,
     quartzPebbles: 0,
+    hairgrass:0, crypt:0, tigerLotus:0, fanwort:0, lace:0, basalt:0, stoneLamp:0, moonGate:0,
     ...emptyFaunaCounts(),
   };
 }
@@ -146,6 +149,7 @@ export function createEcosystemEngine(): EcosystemEngine {
     tankTier: 1,
     avgHappiness: 82,
     habitatComplete: false,
+    ground: 'Original',
     birthsTotal: 0,
     passingsTotal: 0,
     settings: {
@@ -163,6 +167,7 @@ export function createEcosystemEngine(): EcosystemEngine {
 
   function totalPlants(): number {
     return (
+      gardenPlants.reduce((n,id)=>n+state.counts[id],0) +
       state.counts.mossCushion +
       state.counts.vallisneria +
       state.counts.javaFern +
@@ -187,7 +192,8 @@ export function createEcosystemEngine(): EcosystemEngine {
 
   function recalcCapacityAndBioload() {
     const baseCap = tankSpec(state.tankTier).baseCap;
-    const lavaBonus = state.counts.lavaRock * 3.0;
+    const lavaBonus = state.counts.lavaRock * 3.0 +
+      gardenStones.reduce((n,id)=>n+state.counts[id]*GARDEN_STONES[id].bonus,0);
     const woodBonus = state.counts.driftwood * 1.4;
     const plantBonus = totalPlants() * 0.9;
     const maturityBonus = (state.bioMaturity / 100) * 2.5;
@@ -390,6 +396,7 @@ export function createEcosystemEngine(): EcosystemEngine {
       }
 
       const rawPlantPower =
+        gardenPlants.reduce((n,id)=>n+state.counts[id]*GARDEN_PLANTS[id].power,0) +
         state.counts.vallisneria * 1.8 +
         state.counts.javaFern * 1.6 +
         state.counts.anubias * 1.5 +
@@ -411,7 +418,8 @@ export function createEcosystemEngine(): EcosystemEngine {
         state.counts.lavaRock * 2.8 +
         state.counts.driftwood * 1.6 +
         state.counts.almondLeaf * 0.9 +
-        state.counts.riverStone * 0.4;
+        state.counts.riverStone * 0.4 +
+        gardenStones.reduce((n,id)=>n+state.counts[id]*GARDEN_STONES[id].bonus*.65,0);
 
       // Grazing Carrying Capacity: biofilm surfaces + plants + botanical leaves + supplemental feeding!
       const grazingSupply =
@@ -420,7 +428,7 @@ export function createEcosystemEngine(): EcosystemEngine {
         state.counts.mossCushion * 2.2 +
         state.counts.almondLeaf * 2.0 +
         rawPlantPower * 0.72 +
-        state.counts.riverStone * 0.6 +
+        (state.counts.riverStone + state.counts.hairgrass + state.counts.basalt + state.counts.stoneLamp) * 0.6 +
         state.counts.quartzPebbles * 0.6 +
         state.recentFeeding * 4.5 +
         Math.max(0, state.algae - 12) * 0.14;
@@ -583,6 +591,7 @@ export function createEcosystemEngine(): EcosystemEngine {
         harmony: state.harmony,
         tankTier: state.tankTier,
         habitatComplete: state.habitatComplete,
+        ground: state.ground,
         birthsTotal: state.birthsTotal,
         passingsTotal: state.passingsTotal,
         settings: { ...state.settings },
@@ -603,6 +612,7 @@ export function createEcosystemEngine(): EcosystemEngine {
       if (data.harmony !== undefined) state.harmony = data.harmony;
       if (data.tankTier === 1 || data.tankTier === 2 || data.tankTier === 3) state.tankTier = data.tankTier;
       state.habitatComplete = !!data.habitatComplete;
+      state.ground = data.ground ?? 'Original';
       if (data.birthsTotal !== undefined) state.birthsTotal = data.birthsTotal;
       if (data.passingsTotal !== undefined) state.passingsTotal = data.passingsTotal;
       if (Array.isArray(data.journal)) state.journal = data.journal.slice(0, 32);
