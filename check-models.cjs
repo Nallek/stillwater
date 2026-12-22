@@ -31,6 +31,10 @@ function validate(root) {
    if(!m.isMesh||!m.material.visible) return
    const g=m.geometry
    for(let a in g.attributes)if(!g.attributes[a].array.every(Number.isFinite))throw Error("invalid "+a)
+   for(const morph of g.morphAttributes.position??[]){
+     assert.equal(morph.count,g.attributes.position.count)
+     assert.ok(morph.array.every(Number.isFinite))
+   }
    triangles+=(g.index||g.attributes.position).count/3
  })
  return triangles
@@ -180,6 +184,7 @@ function checkGoalRoom(h) {
   assert.equal(need,0,h.name + ' needs more planting room for ' + id)
 }
 
+const { critterIds } = require('./src/game/critters.ts')
 const { isMarine, colonyIds } = require('./src/game/reef.ts')
 const allItems = require('./src/game/catalog.ts').CATALOG
 const reefSeen = new Set()
@@ -245,6 +250,34 @@ for(const h of HABITATS) {
       assert.equal(card.preferences[0].status,'thriving')
     }
   }
+  if(h.sea){
+    const live=ids.filter(id=>critterIds.includes(animals.getCreatureSnapshot(id,sim.state).speciesId))
+    if(live.length){
+      const first=live[0]
+      const before=animals.getCreatureSnapshot(first,sim.state)
+      assert.ok(animals.feedNearCreature(first))
+      assert.ok(animals.getCreatureSnapshot(first,sim.state).satiety>=Math.min(100,before.satiety+26))
+      assert.ok(animals.renameCreature(first,'Nori'))
+      assert.ok(animals.exportCreatures().some(x=>x.name==='Nori'))
+      const starts=new Map(live.map(id=>{
+        const p=new T.Vector3()
+        assert.ok(animals.getCreaturePosition(id,p))
+        return [id,p]
+      }))
+      const p=new T.Vector3()
+      for(let frame=0;frame<360;frame++){
+        animals.update(3+frame/30,1/30,sim.state)
+        for(const id of live){
+          assert.ok(animals.getCreaturePosition(id,p))
+          assert.ok(p.toArray().every(Number.isFinite))
+          assert.ok(Math.abs(p.x)<c.INNER_HALF_W && Math.abs(p.z)<c.INNER_HALF_D)
+          assert.ok(p.y>=c.sandHeightAt(p.x,p.z)-.002 && p.y<c.WATER_Y,h.name+' '+id+' out of water')
+        }
+      }
+      assert.ok(live.some(id=>animals.getCreaturePosition(id,p)&&starts.get(id).distanceTo(p)>.06))
+      if(h.id==='tide')assert.ok(live.some(id=>animals.getCreatureSnapshot(id,sim.state).activity.includes('glass')))
+    }
+  }
   sim.setAvgHappiness(82)
   for(let i=0;i<2000;i++) sim.update(.1)
   assert.equal(sim.state.imbalance,null,h.name+' '+sim.state.imbalance?.kind)
@@ -284,7 +317,7 @@ for(const h of HABITATS) {
   console.log(h.name, ids.length,'residents',h.planting.length,'placements', Math.round(sim.state.harmony)+'% harmony')
 }
 for(const id of colonyIds)assert.ok(reefSeen.has(id),id+' missing from reefs')
-for(const id of Object.keys(FIELD_GUIDE)) assert.ok(featured.has(id),id+' missing from habitats')
+for(const id of [...Object.keys(FIELD_GUIDE), ...critterIds]) assert.ok(featured.has(id),id+' missing from habitats')
 chooseHabitat(null)
 animals.clearPreview()
 decor.clearAndRebuild([])
@@ -301,7 +334,8 @@ const sim=createEcosystemEngine()
 assert.equal(new Set(CATALOG.map(i=>i.id)).size,CATALOG.length)
 assert.equal(grounds.at(-1).needed,subjects.length)
 assert.equal(grounds.find(g=>g.name==='Sunstone').needed,42)
-assert.equal(subjects.filter(s=>isMarine(s.id)).length,22)
+assert.equal(subjects.filter(s=>isMarine(s.id)).length,22+critterIds.length)
+assert.equal(grounds.find(g=>g.name==='Pearl').needed,64)
 assert.equal(recordSketch(storage,sim.state,'ram','Test'),undefined)
 sim.loadSaveData({hasStarted:true,dayCount:4.2})
 assert.equal(recordSketch(storage,sim.state,'ram','Test'),undefined)

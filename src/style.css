@@ -645,7 +645,9 @@ button:focus-visible, summary:focus-visible { outline: 3px solid #c87535; outlin
 }
 
 .creature-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr);
+  position:relative;
   justify-content: space-between;
   align-items: flex-start;
   gap: 8px;
@@ -660,6 +662,7 @@ button:focus-visible, summary:focus-visible { outline: 3px solid #c87535; outlin
 
 .creature-name-row h2 {
   margin: 0;
+  overflow-wrap:anywhere;
   font-family: 'Fraunces', Georgia, serif;
   font-size: 19px;
   font-weight: 600;
@@ -679,12 +682,17 @@ button:focus-visible, summary:focus-visible { outline: 3px solid #c87535; outlin
   opacity: 0.78;
 }
 
+.creature-head .badge-soft { white-space:normal; }
 .creature-head-actions {
+  grid-column:2;
   display: flex;
   align-items: center;
   gap: 5px;
 }
 
+.creature-head-actions:has(#btn-follow-creature[style*="display: none"]) { height:0; }
+.creature-head-actions .close-btn { position:absolute; top:0; right:0; }
+.creature-name-row { padding-right:24px; }
 .creature-note {
   margin: 0;
   font-size: 11.5px;
@@ -810,7 +818,7 @@ button:focus-visible, summary:focus-visible { outline: 3px solid #c87535; outlin
   #app:has(.grow-drawer:not(.hidden)) .creature-card { visibility:hidden; pointer-events:none; }
 }
 .grow-drawer:has(#fauna-filters:not([hidden])) { height:min(470px, 60vh); }
-#fauna-filters:not([hidden]) { display:flex; gap:4px; }
+#fauna-filters:not([hidden]) { display:flex; gap:4px; flex-wrap:wrap; }
 #fauna-filters button { padding:5px 8px; font-size:11px; flex:1 0 auto; }
 #fauna-filters button[aria-pressed=true] { color:#fff8ed; background:var(--moss); }
 #grow-goal { font-size:12px; font-weight:600; color:var(--moss); padding:0 3px; }
@@ -1295,7 +1303,7 @@ button:focus-visible, summary:focus-visible { outline: 3px solid #c87535; outlin
 .book-link small { font-weight:600; }
 .journal-species-grid { flex:none; overflow:auto; max-height:32vh; }
 .journal-entries { flex:none; }
-#grounds { display:grid; grid-template-columns:repeat(5,1fr); gap:5px; }
+#grounds { display:grid; grid-template-columns:repeat(6,1fr); gap:5px; }
 #grounds button { display:grid; place-items:center; border-radius:100%; aspect-ratio:1; font-size:11px;
   cursor:pointer; border:1px solid #45251238; padding:0; font-weight:bold; color:#1b332c; text-shadow:0 1px 3px #fff; }
 #grounds button[disabled] { opacity:.62; border-style:dashed; cursor:default; }
@@ -1472,3 +1480,5 @@ body:not(.marine) .reef-only, .marine .fresh-only { display:none !important; }
   #book-filter button { font-size:9.5px; }
   #book-filter { flex-wrap:wrap; }
 }
+
+.miniature .sea-portrait { height:94%; width:auto; aspect-ratio:1; transform:rotate(-9deg); }

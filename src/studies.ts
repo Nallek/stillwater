@@ -1,6 +1,8 @@
 // Specimen review at /models.html. Uses the actual rigs without touching saves.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { isCritter } from './game/critters';
+import { studyAngles } from './scene/tideLife';
 import { reefFish, isMarine } from './game/reef';
 import { gardenItems } from './game/garden';
 import { GUIDE_IDS, GARDEN_FISH } from './game/fieldGuide';
@@ -49,6 +51,8 @@ const groups = {
   Rivers: CATALOG.filter(x => GARDEN_FISH.slice(0,5).some(id => id === x.id)),
   Jewels: CATALOG.filter(x => GARDEN_FISH.slice(5).some(id => id === x.id)),
   Gardens: gardenItems,
+  Drifters: CATALOG.filter(x=>['pacific','pygmy','luna','lagoonJelly','nettle','cuttle'].includes(x.id)),
+  Rockpool: CATALOG.filter(x=>['sally','boxer','batStar','blueStar','bunny','mantis'].includes(x.id)),
   Lagoon: CATALOG.filter(x=>reefFish.slice(0,6).some(id=>id===x.id)),
   Ocean: CATALOG.filter(x=>reefFish.slice(6).some(id=>id===x.id)),
   Corals: CATALOG.filter(x=>['staghorn','plate','brain','buttons','fan','torch'].includes(x.id)),
@@ -61,6 +65,10 @@ const groupButtons = new Map<CatalogItem[], HTMLButtonElement>();
 const items: THREE.Object3D[] = [];
 let potato: CatRig | undefined;
 let portrait = false, flowing = false;
+let closeEye:THREE.Vector3|undefined;
+let eyeRange=.47;
+const eyeSubjects = ['cuttle','mantis','pacific','cardinal','wrasse','mandarin','panda','discus','betta','shark'];
+const eyeList = eyeSubjects.map(id=>CATALOG.find(item=>item.id===id)!);
 const studio = new THREE.Group();
 let shelf: THREE.Mesh;
 const focus = new THREE.Vector3();
@@ -92,6 +100,15 @@ function fit() {
     invalidate();
     return;
   }
+  if(closeEye) {
+    // Aim at the actual lens, independent of the scale of the specimen.
+    orbit.target.copy(closeEye);
+    const d=eyeRange*Math.max(1,1/camera.aspect);
+    camera.position.copy(closeEye).add(new THREE.Vector3(-.065*d,.08*d,d));
+    orbit.update();
+    invalidate();
+    return;
+  }
   const columns = Math.min(items.length, (items.length === 4 && camera.aspect > 2.25 || items.length >= 7 && camera.aspect > 1.2) ? 4 : camera.aspect < 1 || items.length === 4 ? 2 : 3);
   const rows = Math.ceil(items.length / columns);
   items.forEach((root, i) => {
@@ -111,6 +128,7 @@ function fit() {
 
 function clearDisplay() {
   for (const old of items) if (old.userData.placeable) disposeSubtreeGeometries(old);
+  closeEye=undefined;
   items.length = 0;
   models.clear();
   animals.clearPreview();
@@ -123,21 +141,26 @@ function clearDisplay() {
   }
 }
 
-function display(list: CatalogItem[]) {
+function display(list: CatalogItem[], study=false) {
   clearDisplay();
   portrait = false;
-  flowing = list.some(item => ['magnifica','bubbletip','torch'].includes(item.id));
+  flowing = list.some(item => isCritter(item.id) || ['magnifica','bubbletip','torch'].includes(item.id));
   lastTime = 0;
   caption.textContent = list.length === 1
     ? names[list[0].id] ?? list[0].tagline.split(' · ')[0] : '';
   for (const [group, trigger] of groupButtons) {
-    const active = group.includes(list[0]);
+    const active = !study && group.includes(list[0]);
     trigger.classList.toggle('active', active);
     trigger.setAttribute('aria-pressed', String(active));
     if (active) {
       nav.replaceChildren();
       for (const item of group) button(item.name, nav, () => display([item]));
     }
+  }
+  if(study){
+    eyesTab.setAttribute('aria-pressed','true');
+    eyesTab.classList.add('active');
+    for(const subject of eyeList)button(subject.name,nav,()=>display([subject],true));
   }
   for (const item of list) {
     const root = new THREE.Group();
@@ -147,6 +170,11 @@ function display(list: CatalogItem[]) {
       const animal = animals.group.children.at(-1)!;
       animal.position.set(0, 0, 0);
       animal.rotation.set(0, -Math.PI * 0.5, 0);
+      if(isCritter(item.id)){
+        const [tilt,yaw]=studyAngles(item.id);
+        animal.rotation.y=yaw;
+        pivot.rotation.x=tilt;
+      }
       pivot.add(animal);
     } else {
       root.userData.placeable = true;
@@ -166,6 +194,17 @@ function display(list: CatalogItem[]) {
     root.add(pivot);
     root.scale.setScalar(0.95 / Math.max(size.x, size.y, size.z, 0.01));
     models.add(root);
+    if(study){
+      root.updateMatrixWorld(true);
+      eyeRange=item.id==='cuttle'?.88:item.id==='mantis'?.79:item.id==='pacific'?.65:.48;
+      const eye=root.getObjectByName('fishEyes') as THREE.Mesh | undefined;
+      const stalk=root.getObjectByName('leftEye');
+      if(eye){
+        const p=eye.geometry.attributes.position;
+        closeEye=eye.localToWorld(new THREE.Vector3(p.getX(0),p.getY(0),p.getZ(0)));
+      }else if(stalk)closeEye=stalk.getWorldPosition(new THREE.Vector3());
+      else if(item.id==='cuttle') closeEye=pivot.children[0].localToWorld(new THREE.Vector3(.146,.039,.129));
+    }
     items.push(root);
   }
   for (const b of document.querySelectorAll('nav button')) {
@@ -176,6 +215,7 @@ function display(list: CatalogItem[]) {
 for (const [name, group] of Object.entries(groups)) {
   groupButtons.set(group, button(name, header, () => display(group)));
 }
+const eyesTab=button('Eyes',header,()=>display([eyeList[0]],true));
 const poseLabels: Record<CatActivity, string> = {
   watching: 'Watch fish', sleeping: 'Nap', rolled: 'Belly up',
   windowsill: 'Windowsill', strolling: 'Stroll', standing: 'Stand',
@@ -251,6 +291,7 @@ function invalidate() {
       elapsed += dt;
       lastTime = now;
       water.update(elapsed, dt);
+      animals.animateStudies(elapsed);
     }
     pipeline.render(scene, camera, elapsed);
     if (portrait || flowing) invalidate();
@@ -259,5 +300,6 @@ function invalidate() {
 orbit.addEventListener('change', invalidate);
 const subject = location.hash.slice(1);
 if (subject.toLowerCase() === 'potato') showPotato();
+else if (subject.toLowerCase()==='eyes') display([eyeList[0]],true);
 else if (subject && CATALOG.some(item => item.id === subject)) display(CATALOG.filter(item => item.id === subject));
 else display(Object.entries(groups).find(([name]) => name.toLowerCase() === subject.toLowerCase())?.[1] ?? groups.Fish);

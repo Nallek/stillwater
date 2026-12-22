@@ -1,5 +1,8 @@
+import { CritterId, critters, critterIds, isCritter } from '../game/critters';
+import { makeCritter, placeCritter, updateTide } from './tideLife';
 import { activeHabitat } from '../game/habitats';
 import * as THREE from 'three';
+import { fishEyes } from './eyes';
 import { bodies, bodyQuads } from './fishSculpts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FaunaItemId, emptyFaunaCounts, faunaLoad, grazerDemand, getCatalogItem, getEffectiveMaxCount } from '../game/catalog';
@@ -78,6 +81,7 @@ export interface CreatureSnapshot {
 
 export interface CreaturesRig {
   clearPreview: () => void;
+  animateStudies: (time:number) => void;
   group: THREE.Group;
   addCreature: (
     species: FaunaItemId,
@@ -108,6 +112,10 @@ interface SpeciesProfile {
 }
 
 const SPECIES_PROFILES: Record<SpeciesId, SpeciesProfile> = {
+  ...Object.fromEntries(critterIds.map(id=>{
+    const c=critters[id];
+    return [id,{speciesName:c.name,latinName:c.latin,role:c.role,speciesNote:c.note}];
+  })) as Record<CritterId,SpeciesProfile>,
   ...Object.fromEntries(GUIDE_IDS.map(id => {
     const f = FIELD_GUIDE[id];
     return [id, { speciesName: f.name, latinName: f.latin, role: f.zone + (f.company === 1 ? ' · Solitary' : f.company === 2 ? ' · Pair' : ' · Shoaler'), speciesNote: f.note }];
@@ -167,7 +175,7 @@ const SPECIES_PROFILES: Record<SpeciesId, SpeciesProfile> = {
   },
 };
 
-const NAME_POOLS: Record<Exclude<SpeciesId, GuideId>, Array<{ name: string; personality: string; favoriteThing: string }>> = {
+const NAME_POOLS: Record<Exclude<SpeciesId, GuideId | CritterId>, Array<{ name: string; personality: string; favoriteThing: string }>> = {
   rasbora: [
     { name: 'Pip', personality: 'Curious Explorer', favoriteThing: 'Tall Vallisneria & sunlit hides' },
     { name: 'Saffron', personality: 'Calm School Leader', favoriteThing: 'Open mid-water glides' },
@@ -1007,44 +1015,9 @@ const marineRadius:Record<ReefFish,number>={
 };
 type SwimmerId = FishSpeciesId | GuideId;
 function buildEyes(species:SwimmerId, body:THREE.Mesh) {
-  const { eye:[along,up,orbit],nose }=isGuideFish(species) ? forms[species] : bodies[species];
-  const radius=orbit*(species==='corydoras'?.94:.87);
-  const p:number[]=[], colors:number[]=[], faces:number[]=[];
-  const ray = new THREE.Raycaster();
-  const segments=32;
-  const iris = isGuideFish(species) ? forms[species].colors[4] : species==='rasbora'?'#ee9e21':species==='corydoras'?'#746344':species==='gourami'?'#b98246':'#bdb9a8';
-  for(const side of [-1,1]) {
-    const rings = [0,.28,.54,.59,.62,.72,.88,.95,.99,1.06,1.14];
-    const start=p.length/3;
-    for (const [j,r] of rings.entries()) {
-      for(let i=0;i<segments;i++){
-        const a=i*Math.PI*2/segments;
-        const x=r*Math.cos(a),y=r*Math.sin(a);
-        const py=(up+radius*y)*.001,pz=(nose-along+radius*x)*.001;
-        ray.set(new THREE.Vector3(.1,py,pz),new THREE.Vector3(-1,0,0));
-        const sx=ray.intersectObject(body,false)[0]?.point.x ?? .001;
-        const bulge=.00085+.0041*(1-r*r);
-        p.push(side*(sx+bulge),py,pz);
-        const color=new THREE.Color(j<4?'#06070c':j===4?'#f5d284':j<8?iris:'#291d18');
-        if (j>=5&&j<8) color.multiplyScalar(.84+.24*Math.sin(99*a)-.32*y);
-        if (j<4 && y>.1) color.lerp(new THREE.Color('#667e89'),.20*y);
-        if (j===1 && (i===5 || i===6)) color.set('#ffffff');
-        if (j===2 && i===5) color.set('#a6bdd1');
-        if (j===2 && i===22) color.set('#617c87');
-        colors.push(color.r,color.g,color.b);
-        if (j===0) continue;
-        const k=start+j*segments+i,l=start+j*segments+(i+1)%segments;
-        if (side===1) faces.push(k,k-segments,l,l,k-segments,l-segments);
-        else faces.push(k,l,k-segments,l,l-segments,k-segments);
-      }
-    }
-  }
-  const geo=new THREE.BufferGeometry();
-  geo.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
-  geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-  geo.setIndex(faces);
-  geo.computeVertexNormals();
-  return geo;
+  const { eye,nose }=isGuideFish(species) ? forms[species] : bodies[species];
+  const iris = isGuideFish(species) ? forms[species].colors[4] : species==='rasbora'?'#ee9e21':species==='gourami'?'#b98246':'#bdb9a8';
+  return fishEyes(species,body,Array.from(eye),nose,iris);
 }
 
 function buildFinBladeGeometry(
@@ -1819,6 +1792,7 @@ function buildFishMesh(species: SwimmerId, hueShift: number, sizeScale: number, 
 
   // Unified vertex-colored eyes (1 draw call instead of 6!)
   const eyesMesh = new THREE.Mesh(assets.eyesGeo, sharedVertexEyeMat);
+  eyesMesh.name='fishEyes';
   eyesMesh.userData.skipOutline = true;
   bodyPivot.add(eyesMesh);
 
@@ -1962,7 +1936,9 @@ function getShrimpSpeciesAssets(species: 'shrimp' | 'blueShrimp' | 'cleaner'): S
   rostrumGeo.dispose();
   mergedTail.dispose();
 
-  const shEyePair = colorizeGeo(mergeTwoSides(new THREE.SphereGeometry(0.0052, 12, 8), 0.013, 0.065, 0.074), '#110f10');
+  const shEyePair = colorizeGeo(mergeTwoSides(new THREE.SphereGeometry(0.0052, 12, 8).scale(
+    species==='cleaner'?1.25:1, species==='blueShrimp'?1.13:.94, species==='cleaner'?1.47:1.09
+  ), .013, .065, .074), species==='blueShrimp'?'#21173d':species==='cleaner'?'#1e1828':'#211110');
   const shGlintPair = colorizeGeo(mergeTwoSides(new THREE.SphereGeometry(0.0011, 7, 5), 0.017, 0.067, 0.076), '#ffffff');
   const eyesGeo = mergeGeometries([shEyePair, shGlintPair], false) ?? shEyePair;
   shEyePair.dispose();
@@ -2211,6 +2187,7 @@ export function createCreatures(
   const fishes: FishAgent[] = [];
   const shrimps: ShrimpAgent[] = [];
   const snails: SnailAgent[] = [];
+  const tide: Array<IndividualMeta & ReturnType<typeof makeCritter>> = [];
 
   const nameIndex = emptyFaunaCounts();
   const shoals = new Map<SpeciesId, { sum: THREE.Vector3; count: number }>();
@@ -2231,13 +2208,14 @@ export function createCreatures(
 
   // Selection halo ring
   const selectionRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.11, 0.138, 32),
+    new THREE.RingGeometry(0.123, 0.138, 48),
     new THREE.MeshBasicMaterial({
       color: '#fff2be',
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.62,
       side: THREE.DoubleSide,
-      depthTest: false,
+      depthTest: true,
+      depthWrite: false,
     })
   );
   selectionRing.visible = false;
@@ -2247,7 +2225,10 @@ export function createCreatures(
   let selectedId: string | null = null;
 
   function nextIdentity(species: SpeciesId) {
-    const pool = isGuideFish(species) ? FIELD_GUIDE[species].names.map((name,i) => ({
+    const pool = isCritter(species) ? critters[species].names.map((name,i)=>({
+      name, personality:['Inquisitive','Dreamy','Patient','Bold'][i%4]+' '+critters[species].role,
+      favoriteThing:getCatalogItem(critters[species].favorite)!.name,
+    })) : isGuideFish(species) ? FIELD_GUIDE[species].names.map((name,i) => ({
       name, personality: ['Bold', 'Dreamy', 'Curious', 'Gentle', 'Watchful', 'Playful'][i % 6] + ' ' + FIELD_GUIDE[species].zone + ' Explorer',
       favoriteThing: getCatalogItem(FIELD_GUIDE[species].favorite)!.name,
     })) : NAME_POOLS[species];
@@ -2279,6 +2260,25 @@ export function createCreatures(
     const satiety = opts?.satiety ?? 74;
     const breedReadiness = opts?.breedReadiness ?? 0;
 
+    if (isCritter(species)) {
+      const rig=makeCritter(species,tide.length);
+      const info=critters[species];
+      const baseScale=info.scale*(.94+(tide.length%3)*.044);
+      const hitMesh=makeHitSphere(rig.radius,identity.id);
+      if(rig.floor) hitMesh.scale.y=rig.above*.71;
+      if(info.gait==='hitch')hitMesh.scale.set(.135,.326,.163);
+      hitMesh.position.y=rig.floor?rig.above*.36:0;
+      rig.root.scale.setScalar(getGrowthScale(ageDays,baseScale));
+      rig.root.add(hitMesh);
+      const c={...rig,id:identity.id,name,personality,favoriteThing,generation,ageDays,maxLifespanDays,
+        health,happiness,satiety,breedReadiness,baseScale,hitMesh,activity:info.activity};
+      placeCritter(c,tide,aquascape,opts?.spawnNear);
+      tide.push(c);
+      pickables.push(hitMesh);
+      group.add(rig.root);
+      spawnBubbleBurst(c.pos.x,c.pos.y,c.pos.z,4);
+      return {id:identity.id,name};
+    }
     if (species !== 'shrimp' && species !== 'blueShrimp' && species !== 'cleaner' && species !== 'snail') {
       const guide = isGuideFish(species) ? FIELD_GUIDE[species] : undefined;
       const idx = fishes.length;
@@ -2643,6 +2643,8 @@ export function createCreatures(
       out.copy(sh.pos).add(new THREE.Vector3(0, 0.05, 0));
       return true;
     }
+    const visitor=tide.find(x=>x.id===id);
+    if(visitor){out.copy(visitor.pos);return true;}
     const sn = snails.find((x) => x.id === id);
     if (sn) {
       out.copy(sn.pos);
@@ -2715,6 +2717,28 @@ export function createCreatures(
   }
 
   function buildSnapshot(id: string, eco: EcosystemState): CreatureSnapshot | null {
+    const c=tide.find(a=>a.id===id);
+    if(c){
+      const info=critters[c.speciesId];
+      const favourite=getCatalogItem(info.favorite)!.name;
+      const flow=info.flow<1?'Gentle':info.flow>1.5?'Surge':'Rolling';
+      return {
+        id,name:c.name,speciesId:c.speciesId,...SPECIES_PROFILES[c.speciesId],
+        personality:c.personality,favoriteThing:c.favoriteThing,activity:c.activity,
+        stage:getLifeStage(c.ageDays,c.maxLifespanDays),generation:c.generation,
+        ageDays:Math.floor(c.ageDays),maxLifespanDays:Math.round(c.maxLifespanDays),
+        breedReadiness:Math.round(c.breedReadiness),health:Math.round(c.health),
+        happiness:Math.round(c.happiness),satiety:Math.round(c.satiety),
+        preferences:[
+          {label:favourite,status:eco.counts[info.favorite]?'thriving':'wants',
+            detail:eco.counts[info.favorite]?'Favourite habitat present':'Add one from Grow'},
+          {label:flow+' flow',status:Math.abs(info.flow-eco.current)<.48?'thriving':'neutral',
+            detail:'Set the reef current in Style & Rules'},
+          {label:'Salinity · '+eco.salinity.toFixed(1)+' ppt',status:eco.salinity>36.5?'wants':'thriving',
+            detail:'Refresh tops up evaporated water'},
+        ],
+      };
+    }
     const fish = fishes.find((x) => x.id === id);
     if (fish) {
       const prof = SPECIES_PROFILES[fish.speciesId];
@@ -2982,13 +3006,14 @@ export function createCreatures(
       satiety: m.satiety,
       breedReadiness: m.breedReadiness,
     });
-    return [...fishes.map(pack), ...shrimps.map(pack), ...snails.map(pack)];
+    return [...fishes.map(pack), ...shrimps.map(pack), ...snails.map(pack), ...tide.map(pack)];
   }
 
   function getFaunaCounts(): Record<FaunaItemId, number> {
     const counts = emptyFaunaCounts();
     for (const f of fishes) counts[f.speciesId] += 1;
     for (const sh of shrimps) counts[sh.speciesId] += 1;
+    for (const animal of tide) counts[animal.speciesId]++;
     for (const sn of snails) counts[sn.speciesId] += 1;
     return counts;
   }
@@ -2997,16 +3022,20 @@ export function createCreatures(
     return (
       fishes.find((x) => x.id === id) ??
       shrimps.find((x) => x.id === id) ??
-      snails.find((x) => x.id === id)
+      snails.find((x) => x.id === id) ??
+      tide.find(x=>x.id===id)
     );
   }
 
   return {
     group,
     addCreature,
+    animateStudies(time) {
+      for(const animal of tide)animal.animate(time);
+    },
     clearPreview() {
       // The meshes reuse the species caches. Remove only their scene instances.
-      for (const list of [fishes, shrimps, snails]) {
+      for (const list of [fishes, shrimps, snails, tide]) {
         for (const animal of list) group.remove(animal.root);
         list.length = 0;
       }
@@ -3050,6 +3079,7 @@ export function createCreatures(
         out.copy(best.pos);
         return true;
       }
+      if(tide.length){out.copy(tide[0].pos);return true;}
       if (shrimps.length > 0) {
         out.copy(shrimps[0].pos);
         return true;
@@ -3071,15 +3101,23 @@ export function createCreatures(
     feedNearCreature(id: string): boolean {
       const meta = findMetaById(id);
       if (!meta) return false;
-      dropFood(meta.pos.x, meta.pos.z, 3);
+      // Give the chosen resident the first morsel at its own depth.
+      // The two extras drift down normally and can be shared.
+      meta.satiety=Math.min(100,meta.satiety+28);
+      meta.happiness=Math.min(100,meta.happiness+5);
+      spawnBubbleBurst(meta.pos.x,meta.pos.y,meta.pos.z,3);
+      const visitor=tide.find(c=>c.id===id);
+      if(visitor)visitor.feeding=1.25;
+      dropFood(meta.pos.x, meta.pos.z, 2);
       return true;
     },
     getAverageHappiness() {
-      const totalCount = fishes.length + shrimps.length + snails.length;
+      const totalCount = fishes.length + shrimps.length + snails.length + tide.length;
       if (totalCount === 0) return 80;
       let sum = 0;
       for (const f of fishes) sum += f.happiness;
       for (const sh of shrimps) sum += sh.happiness;
+      for (const c of tide) sum += c.happiness;
       for (const sn of snails) sum += sn.happiness;
       return sum / totalCount;
     },
@@ -3114,6 +3152,8 @@ export function createCreatures(
           f.mesh.visible = false;
         }
       }
+
+      if(tide.length)updateTide(tide,aquascape,foods,eco,clampedDt);
 
       // 2. Update Fish (Solid Collisions + Silky Smooth Accumulated Fins!)
       // Each species follows its own centre of mass through the water column.
@@ -3748,14 +3788,20 @@ export function createCreatures(
         stepLifecycle(fishes, maxCapForSpecies);
         stepLifecycle(shrimps, maxCapForSpecies);
         stepLifecycle(snails, maxCapForSpecies);
+        if(tide.length)stepLifecycle(tide,maxCapForSpecies);
       }
 
       // 5. Selection Halo Ring
       if (selectedId && getIndividualPosition(selectedId, selPos)) {
         selectionRing.visible = true;
         selectionRing.position.copy(selPos);
-        selectionRing.scale.setScalar(1.0 + Math.sin(time * 3.8) * 0.08);
-        selectionRing.rotation.x = Math.PI * 0.5;
+        const animal = tide.find(c => c.id === selectedId);
+        const size = animal ? (animal.radius * animal.root.scale.x + .038) / .123 : 1;
+        selectionRing.scale.setScalar(size * (1 + Math.sin(time * 3.8) * .04));
+        selectionRing.rotation.x = animal?.glass ? 0 : Math.PI * .5;
+        if (animal && !animal.glass) {
+          selectionRing.position.y += animal.floor ? .029 : -animal.below * animal.root.scale.x * .86;
+        }
         selectionRing.rotation.z = time * 0.8;
       } else {
         selectionRing.visible = false;

@@ -1,3 +1,4 @@
+import { isCritter } from '../game/critters';
 import { isMarine, isColony, isReefFish } from '../game/reef';
 import { FIELD_GUIDE } from '../game/fieldGuide';
 import { gardenPlants } from '../game/garden';
@@ -313,12 +314,17 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       goal.textContent = s.habitatComplete ? '★ ' + activeHabitat.name + ' goal complete' :
         '☆ ' + itemInfo(id)!.name + ' ' + s.counts[id] + '/' + target + ' · 80% Harmony · ✦ 100';
     }
+    if (!activeHabitat?.sea && filter === 'critters') {
+      filter='all';
+      buttons.forEach(b => b.setAttribute('aria-pressed',String(b.dataset.filter === filter)));
+    }
     filters.hidden = activeCategory !== 'fauna';
     const items = CATALOG.filter(it => {
       if (isMarine(it.id)!==!!activeHabitat?.sea)return false;
       if (it.category !== activeCategory) return false;
       if (it.category !== 'fauna') return true;
       if (filter === 'available') return eco.canAfford(it);
+      if (filter === 'critters') return isCritter(it.id);
       if (filter === 'new') return activeHabitat?.sea ? isReefFish(it.id) && FIELD_GUIDE[it.id].company>2 : GARDEN_FISH.some(id => id === it.id);
       if (filter === 'residents') return s.counts[it.id] > 0;
       return true;
@@ -714,7 +720,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
 
       const stageLabel =
         snap.stage === 'fry'
-          ? snap.speciesId === 'shrimp' || snap.speciesId === 'blueShrimp'||snap.speciesId==='cleaner'
+          ? isCritter(snap.speciesId) ? 'Hatchling' : snap.speciesId === 'shrimp' || snap.speciesId === 'blueShrimp'||snap.speciesId==='cleaner'
             ? 'Shrimplet'
             : snap.speciesId === 'snail'
               ? 'Baby Snail'

@@ -1,4 +1,5 @@
 import type { FaunaItemId, PlaceableItemId } from './catalog';
+import type { CritterId } from './critters';
 import type { GuideId } from './fieldGuide';
 import type { PlacedItemRecord } from './ecosystem';
 import type { MoodId, TankTier } from '../scene/constants';
@@ -24,7 +25,7 @@ export interface Habitat {
   light: string;
   flow: number;
   tannin: number;
-  hero: GuideId;
+  hero: GuideId | CritterId;
   residents: Partial<Record<FaunaItemId, number>>;
   planting: PlacedItemRecord[];
   goal: [PlaceableItemId, number];
@@ -186,6 +187,38 @@ export const HABITATS: Habitat[] = [
       ['o',0,.014,.14],['f',2.35,.15,.49],['v',-1.936,-.025,.086],['j',1.969,-.016,-.032],
       ['a',-2.85,.66,.05],['r',2.03,.75,.026]]),
     goal:['crypt',4], description:'Grow two bronze rosettes in the shadow of the spires for the tiger barbs.',
+  },
+  {
+    id:'silk',name:'Moonlit Silk',sea:true,type:'Jellyfish garden',tier:2,
+    liters:260,width:6.55,height:3.84,depth:3.26,baseCap:32,
+    mood:'lamp',window:'twilight',tint:'#384dc9',sand:'#6278ab',wood:'#263568',metal:'#d9acfe',light:'#82c9ff',
+    flow:.85,tannin:0,hero:'luna',residents:{luna:5,nettle:2,lagoonJelly:4},
+    planting:shelf(['TP..PT','DC..CD','Z....Z']),
+    goal:['clam',4],description:'Set two more clams into the sand. Leave open water for the jellies to follow their slow circular current.',
+  },
+  {
+    id:'ribbon',name:'Ribbon Garden',sea:true,type:'Seahorse grove',tier:2,
+    liters:185,width:5.56,height:3.18,depth:3.27,baseCap:26,
+    mood:'morning',window:'garden',tint:'#15bcb5',sand:'#fff1c4',wood:'#34665c',metal:'#ffcd77',light:'#baffea',
+    flow:.85,tannin:0,hero:'pacific',residents:{pacific:3,pygmy:4,bunny:2,cleaner:2},
+    planting:shelf(['FSFTF','RZ.BD','H...C']),
+    goal:['fan',5],description:'Grow the sea fan grove by two fans and watch the tiny pink seahorses hover beside them.',
+  },
+  {
+    id:'tide',name:'Citrus Pools',sea:true,type:'Rock pool',tier:2,
+    liters:150,width:6.54,height:2.69,depth:3.28,baseCap:34,
+    mood:'golden',window:'autumn',tint:'#34c6c3',sand:'#ffdaad',wood:'#b45a42',metal:'#ffb557',light:'#fff3b2',
+    flow:1.25,tannin:0,hero:'sally',residents:{sally:2,boxer:3,blueStar:2,batStar:2,bunny:2,chromis:5},
+    planting:shelf(['PTRBPT','DZ..RD','......']),
+    goal:['conch',2],description:'Lay two painted conches by the rock pools. Follow the scuttling crabs and look for the eyespots at the tips of the bat stars.',
+  },
+  {
+    id:'prism',name:'Prism Grotto',sea:true,type:'Reef cavern',tier:3,
+    liters:485,width:7.86,height:3.72,depth:3.31,baseCap:52,
+    mood:'afternoon',window:'rain',tint:'#2976c3',sand:'#d5c5ec',wood:'#303b5d',metal:'#f39b7e',light:'#77f4ff',
+    flow:1.25,tannin:0,hero:'cuttle',residents:{cuttle:1,mantis:1,blueStar:2,batStar:1,gramma:1,anthias:5},
+    planting:shelf(['SFPRSPF','TB..ZDR','C.....H'],-.52),
+    goal:['plate',4],description:'Build two new sunset ledges. Look for the W-shaped pupils of the cuttlefish and the rotating eyes of the mantis shrimp.',
   },
   {
     id:'lagoon',name:'Clownfish Cove',sea:true,type:'Saltwater lagoon',tier:2,

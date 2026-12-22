@@ -127,7 +127,7 @@ export function setTankDimensionsForTier(tier: TankTier): TankTierSpec {
     const tall = activeHabitat.id === 'lantern' || activeHabitat.id === 'lotus';
     view.target.y += delta + (tall ? .13 : 0);
     view.position.y += delta;
-    const clearance = {lantern:1.2, lotus:1.4, tea:.55, moon:.45, court:.85, orchard:.35, lagoon:1.08, atoll:1.25, shelf:1.3, dusk:1.24}[activeHabitat.id] ?? 0;
+    const clearance = {lantern:1.2, lotus:1.4, tea:.55, moon:.45, court:.85, orchard:.35, lagoon:1.08, atoll:1.25, shelf:1.3, dusk:1.24, silk:.86, ribbon:1.0, tide:1.34, prism:1.17}[activeHabitat.id] ?? 0;
     view.position.z += Math.max(0,delta*2.9) + clearance;
     CAMERA_PRESETS.top.position.y += Math.max(0,delta*2);
     CAMERA_PRESETS.room.position.z += Math.max(0,delta*2);

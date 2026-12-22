@@ -1,3 +1,5 @@
+import { critterArt } from './critterArt';
+import { isCritter } from '../game/critters';
 import type { CatalogItemId } from '../game/catalog';
 import { isMarine } from '../game/reef';
 import { isGuideFish } from '../game/fieldGuide';
@@ -81,7 +83,7 @@ export function illustrate(el: HTMLElement, id: CatalogItemId) {
   el.dataset.specimen = id;
   el.setAttribute('aria-hidden','true');
   if (isMarine(id) || isGuideFish(id) || isGardenPlant(id) || isGardenStone(id)) {
-    const url=isGuideFish(id)?specimenPlate(id):gardenPrint(id);
+    const url=isCritter(id)?critterArt(id):isGuideFish(id)?specimenPlate(id):gardenPrint(id);
     el.style.background = 'center / contain no-repeat url("' + url + '")';
     return;
   }

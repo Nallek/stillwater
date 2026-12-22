@@ -1,3 +1,5 @@
+import { critterArt } from './critterArt';
+import { isCritter } from '../game/critters';
 import { getCatalogItem } from '../game/catalog';
 import type { EcosystemEngine, EcosystemState } from '../game/ecosystem';
 import { activeHabitat, Habitat, HABITATS, saveKey } from '../game/habitats';
@@ -111,7 +113,10 @@ export function setupCollection(eco: EcosystemEngine, switchTo: (h?: Habitat)=>v
         scene.className='miniature';
         scene.style.backgroundImage='url('+miniature(h)+')';
         const fish = document.createElement('img');
-        fish.src=specimenPlate(h.hero);
+        if(isCritter(h.hero)){
+          fish.src=critterArt(h.hero);
+          fish.className='sea-portrait';
+        } else fish.src=specimenPlate(h.hero);
         fish.alt='';
         scene.append(fish);
         card.append(scene);

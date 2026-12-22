@@ -1,3 +1,4 @@
+import { CritterId, critterItems, critters, isCritter } from './critters';
 import { Colony, Formation, reefItems } from './reef';
 import { gardenItems, GardenPlant, GardenStone } from './garden';
 import { FIELD_GUIDE, GuideId, guideEntries, isGuideFish } from './fieldGuide';
@@ -13,7 +14,7 @@ export type DecorItemId = Formation | GardenStone
   | 'almondLeaf'
   | 'amphora'
   | 'quartzPebbles';
-export type FaunaItemId = 'cleaner' | GuideId | 'rasbora' | 'shrimp' | 'snail' | 'blueShrimp' | 'danio' | 'corydoras' | 'gourami';
+export type FaunaItemId = CritterId | 'cleaner' | GuideId | 'rasbora' | 'shrimp' | 'snail' | 'blueShrimp' | 'danio' | 'corydoras' | 'gourami';
 export type PlaceableItemId = PlantItemId | DecorItemId;
 export type CatalogItemId = PlaceableItemId | FaunaItemId;
 
@@ -318,7 +319,7 @@ export const CATALOG: CatalogItem[] = [
 ];
 
 CATALOG.push(...gardenItems, ...reefItems);
-CATALOG.push(...guideEntries(CATALOG));
+CATALOG.push(...guideEntries(CATALOG), ...critterItems);
 
 export const FAUNA_IDS = CATALOG.filter(item => item.category === 'fauna').map(item => item.id as FaunaItemId);
 export function emptyFaunaCounts() {
@@ -330,10 +331,10 @@ export function grazerDemand(id: FaunaItemId) {
   return id === 'shrimp' ? 1.45 : id === 'blueShrimp' ? 1.6 : id === 'snail' ? 1.55 : 0;
 }
 export function faunaLoad(id: FaunaItemId) {
-  return isGuideFish(id) ? FIELD_GUIDE[id].load : originalLoad[id];
+  return isCritter(id) ? critters[id].load : isGuideFish(id) ? FIELD_GUIDE[id].load : originalLoad[id];
 }
 export function faunaVitality(id: FaunaItemId) {
-  return isGuideFish(id) ? FIELD_GUIDE[id].cost * .013 : originalYield[id];
+  return isCritter(id) ? critters[id].cost*.013 : isGuideFish(id) ? FIELD_GUIDE[id].cost * .013 : originalYield[id];
 }
 
 export function getCatalogItem(id: CatalogItemId): CatalogItem | undefined {
@@ -341,6 +342,7 @@ export function getCatalogItem(id: CatalogItemId): CatalogItem | undefined {
 }
 
 export function getEffectiveMaxCount(item: CatalogItem, tankTier: 1 | 2 | 3): number {
+  if (isCritter(item.id) && item.maxCount === 1) return 1;
   if (isGuideFish(item.id) && FIELD_GUIDE[item.id].company === 1) return 1;
   if (tankTier === 3) return Math.round(item.maxCount * 3);
   if (tankTier === 2) return Math.round(item.maxCount * 1.75);

@@ -1,3 +1,4 @@
+import { isCritter, critters } from '../game/critters';
 import { isMarine, isColony } from '../game/reef';
 import { CatalogItem, CatalogItemId, FaunaItemId, getCatalogItem } from '../game/catalog';
 import { FIELD_GUIDE, isGuideFish } from '../game/fieldGuide';
@@ -72,7 +73,7 @@ export function setupBook(eco:EcosystemEngine, actions:{
     page.querySelector('i')!.textContent=ob?'✓ Sketched':'No. '+String(subjects.indexOf(selected)+1).padStart(2,'0');
     page.querySelector('h3')!.textContent=name;
     page.querySelector('em')!.textContent=plant?.latinName??fish?.latin??tagline.split(' · ')[0];
-    page.querySelector('p')!.textContent=fish?.note??plant?.botanicalNote??effectText;
+    page.querySelector('p')!.textContent=isCritter(id)?critters[id].note:fish?.note??plant?.botanicalNote??effectText;
     page.querySelector('small')!.textContent=ob?[ob.name,ob.tank,'Day '+ob.day].filter(Boolean).join(' · '):
       here?'View this resident and select Sketch on its field card to earn ✦ 20.':
       start?'Found in the original layout of '+start.name+'.':'Find it in Grow → '+(isColony(id)?'Living reef':category==='plants'?'Plants':'Fauna')+'. '+(selected.unlockHint??'');

@@ -121,7 +121,7 @@ export function createEcosystemEngine(): EcosystemEngine {
     hasStarted: false,
     salinity: 35,
     current: activeHabitat?.flow ?? 1,
-    actinic: activeHabitat?.id === 'dusk',
+    actinic: activeHabitat?.id === 'dusk' || activeHabitat?.id === 'silk',
     dayCount: 1,
     vitality: 20, // Cozy starting reserve once you place your free first spark!
     vitalityRate: 0.25,

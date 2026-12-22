@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { eyeProfile } from './eyes';
 import { isReefFish } from '../game/reef';
 import { paintReef, reefFin } from './marinePaint';
 import { GuideId } from '../game/fieldGuide';
@@ -522,9 +523,12 @@ export function specimenPlate(id: GuideId) {
   ctx.closePath();ctx.stroke();ctx.save();ctx.clip();
   ctx.drawImage(pigment(id),0,-120,264,240);
   ctx.restore();
-  ctx.fillStyle='#fff0b9';ctx.beginPath();ctx.arc(ex,-ey,rad*1.2,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='#152331';ctx.beginPath();ctx.arc(ex,-ey,rad*.92,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='white';ctx.beginPath();ctx.arc(ex-4,-ey-4,3,0,Math.PI*2);ctx.fill();
+  const [width,height,pupil,tilt,brow,, ,tint]=eyeProfile(id);
+  ctx.translate(ex,-ey);ctx.rotate(tilt);
+  ctx.fillStyle=tint??f.colors[4];ctx.strokeStyle='#301e20';ctx.lineWidth=2;
+  ctx.beginPath();ctx.ellipse(0,0,rad*width,rad*height*(1-.4*brow),0,0,Math.PI*2);ctx.fill();ctx.stroke();
+  ctx.fillStyle='#101625';ctx.beginPath();ctx.arc(0,.03*rad,rad*pupil,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#fffefa';ctx.beginPath();ctx.arc(-.2*rad,-.22*rad,rad*.16,0,Math.PI*2);ctx.fill();
   const url=canvas.toDataURL();
   plates.set(id,url);
   return url;

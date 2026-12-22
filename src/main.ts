@@ -136,6 +136,8 @@ let selectedPlantId: PlantSpeciesId | null = null;
 let selectedPlacedIndex: number | null = null;
 let selectedDecorItem: CatalogItem | null = null;
 let followSelected = false;
+let trackDetail = false, trackSand = false;
+const followLens = new THREE.Vector3();
 const followPos = new THREE.Vector3();
 
 // Placeholder reference for toast notifications inside lifecycle callbacks
@@ -801,7 +803,14 @@ const hud = createHud(eco, {
   onToggleFollow() {
     if (!selectedCreatureId) return false;
     followSelected = !followSelected;
-    if (followSelected) cameraLerpActive = false;
+    if (followSelected) {
+      cameraLerpActive=false;
+      trackDetail=true;
+      const id=creaturesRig.getCreatureSnapshot(selectedCreatureId,eco.state)?.speciesId;
+      trackSand=!!id && ['sally','boxer','blueStar','batStar','bunny','corydoras','panda'].includes(id);
+      camCycleIndex=CAM_CYCLE.length-1;
+      hud.setCameraLabel('Detail');
+    }
     return followSelected;
   },
   onRenameCreature(newName) {
@@ -885,6 +894,7 @@ clearCardIfSelected = (id: string) => {
 };
 
 controls.addEventListener('start', () => {
+  trackDetail=false;
   if(drifting){setDrift(false);hud.setCameraLabel('Detail');}
   cameraLerpActive = false;
 });
@@ -1346,6 +1356,14 @@ function animate() {
     controls.target.lerp(targetOrbit,step);
   }else if (followSelected && selectedCreatureId && creaturesRig.getCreaturePosition(selectedCreatureId, followPos)) {
     const t = 1 - Math.exp(-dt * 4.2);
+    // Track from outside the front glass. A manual orbit or pinch releases
+    // the lens but keeps the subject in focus. Use a steeper angle for stars.
+    if(trackDetail){
+      const distance=Math.max(1.56,INNER_HALF_D+.7-followPos.z);
+      followLens.set(followPos.x-.21,followPos.y+(trackSand?.84:.19),followPos.z+distance);
+      if(camera.aspect<.88)followPos.y-=Math.min(1.35,distance*(trackSand ? .435 : .335));
+      camera.position.lerp(followLens,1-Math.exp(-dt*3.1));
+    }
     controls.target.lerp(followPos, t);
   } else if (cameraLerpActive) {
     const t = 1 - Math.exp(-dt * 4.8);

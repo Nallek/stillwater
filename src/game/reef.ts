@@ -1,3 +1,4 @@
+import { isCritter } from './critters';
 import type { CatalogItem } from './catalog';
 import type { EcosystemState } from './ecosystem';
 import type { PlantSnapshot } from './plants';
@@ -43,7 +44,7 @@ export const formations={
 export type Formation=keyof typeof formations;
 export const formationIds=Object.keys(formations) as Formation[];
 export const isFormation=(id:string):id is Formation=>Object.hasOwn(formations,id);
-export const isMarine=(id:string)=>isReefFish(id)||id==='cleaner'||isColony(id)||isFormation(id);
+export const isMarine=(id:string)=>isCritter(id)||isReefFish(id)||id==='cleaner'||isColony(id)||isFormation(id);
 
 export const reefItems:CatalogItem[]=[
   ...colonyIds.map(id=>{
