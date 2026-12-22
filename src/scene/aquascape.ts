@@ -1,5 +1,6 @@
+import { activeHabitat } from '../game/habitats';
 import * as THREE from 'three';
-import { CURRENT_TANK_TIER, INNER_HALF_D, INNER_HALF_W, TANK_TIERS, channelDistance, sandHeightAt } from './constants';
+import { CURRENT_TANK_TIER, INNER_HALF_D, INNER_HALF_W, tankSpec, channelDistance, sandHeightAt } from './constants';
 import { createSandTexture, createStrata, seededRand } from './textures';
 import { WaterRig, enhanceUnderwaterMaterial } from './water';
 
@@ -16,6 +17,8 @@ export interface SphereCollider {
 
 export interface PlacedBoxRecord {
   id: string;
+  // The rotated mesh bounds and the larger clearance box for neighbouring pieces.
+  bounds: THREE.Box3;
   box: THREE.Box3;
   surfaceOnly: boolean;
 }
@@ -252,6 +255,9 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
 
   function rebuildForTier() {
     lastCount = -1;
+    sandMat.color.set(activeHabitat?.sand ?? '#fff5e2');
+    skirtMat.color.set(activeHabitat?.sand ?? '#fbeedc');
+    chips.material.color.set(activeHabitat?.sand ?? '#ffffff').lerp(new THREE.Color('#ffffff'),.36);
     sandMesh.geometry.dispose();
     sandMesh.geometry = buildSandGeometry();
 
@@ -264,7 +270,7 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
     buildSandSkirt('back');
     buildSandSkirt('left');
     buildSandSkirt('right');
-    habitat.openWaterLiters = TANK_TIERS[CURRENT_TANK_TIER].liters;
+    habitat.openWaterLiters = tankSpec(CURRENT_TANK_TIER).liters;
   }
 
   rebuildForTier();

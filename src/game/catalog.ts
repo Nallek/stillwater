@@ -1,3 +1,5 @@
+import { FIELD_GUIDE, GuideId, guideEntries, isGuideFish } from './fieldGuide';
+
 export type CatalogCategory = 'plants' | 'decor' | 'fauna';
 
 export type PlantItemId = 'vallisneria' | 'javaFern' | 'anubias' | 'mossCushion' | 'ludwigia' | 'frogbit';
@@ -9,7 +11,7 @@ export type DecorItemId =
   | 'almondLeaf'
   | 'amphora'
   | 'quartzPebbles';
-export type FaunaItemId = 'rasbora' | 'shrimp' | 'snail' | 'blueShrimp' | 'danio' | 'corydoras' | 'gourami';
+export type FaunaItemId = GuideId | 'rasbora' | 'shrimp' | 'snail' | 'blueShrimp' | 'danio' | 'corydoras' | 'gourami';
 export type PlaceableItemId = PlantItemId | DecorItemId;
 export type CatalogItemId = PlaceableItemId | FaunaItemId;
 
@@ -313,11 +315,30 @@ export const CATALOG: CatalogItem[] = [
   },
 ];
 
+CATALOG.push(...guideEntries(CATALOG));
+
+export const FAUNA_IDS = CATALOG.filter(item => item.category === 'fauna').map(item => item.id as FaunaItemId);
+export function emptyFaunaCounts() {
+  return Object.fromEntries(FAUNA_IDS.map(id => [id, 0])) as Record<FaunaItemId, number>;
+}
+const originalLoad = { rasbora: 1.15, danio: 1.35, corydoras: .9, gourami: 1.85, shrimp: .45, blueShrimp: .5, snail: .4 };
+const originalYield = { rasbora: .32, danio: .6, corydoras: .44, gourami: 1.05, shrimp: .24, blueShrimp: .52, snail: .2 };
+export function grazerDemand(id: FaunaItemId) {
+  return id === 'shrimp' ? 1.45 : id === 'blueShrimp' ? 1.6 : id === 'snail' ? 1.55 : 0;
+}
+export function faunaLoad(id: FaunaItemId) {
+  return isGuideFish(id) ? FIELD_GUIDE[id].load : originalLoad[id];
+}
+export function faunaVitality(id: FaunaItemId) {
+  return isGuideFish(id) ? FIELD_GUIDE[id].cost * .013 : originalYield[id];
+}
+
 export function getCatalogItem(id: CatalogItemId): CatalogItem | undefined {
   return CATALOG.find((item) => item.id === id);
 }
 
 export function getEffectiveMaxCount(item: CatalogItem, tankTier: 1 | 2 | 3): number {
+  if (item.id === 'betta') return 1;
   if (tankTier === 3) return Math.round(item.maxCount * 3);
   if (tankTier === 2) return Math.round(item.maxCount * 1.75);
   return item.maxCount;

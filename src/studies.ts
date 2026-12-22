@@ -1,6 +1,7 @@
 // Specimen review at /models.html. Uses the actual rigs without touching saves.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GUIDE_IDS } from './game/fieldGuide';
 import { CATALOG, CatalogItem } from './game/catalog';
 import { createWaterSystem } from './scene/water';
 import { createAquascape } from './scene/aquascape';
@@ -41,6 +42,8 @@ const names: Record<string, string> = {
 };
 const groups = {
   Fish: CATALOG.filter(x => ['rasbora', 'danio', 'gourami', 'corydoras'].includes(x.id)),
+  Shoals: CATALOG.filter(x => GUIDE_IDS.slice(0, 7).some(id => id === x.id)),
+  Showpieces: CATALOG.filter(x => GUIDE_IDS.slice(7).some(id => id === x.id)),
   Invertebrates: CATALOG.filter(x => ['shrimp', 'blueShrimp', 'snail'].includes(x.id)),
   Plants: CATALOG.filter(x => x.category === 'plants'),
   Hardscape: CATALOG.filter(x => x.category === 'decor'),
@@ -236,4 +239,5 @@ function invalidate() {
 orbit.addEventListener('change', invalidate);
 const subject = location.hash.slice(1);
 if (subject.toLowerCase() === 'potato') showPotato();
+else if (subject && CATALOG.some(item => item.id === subject)) display(CATALOG.filter(item => item.id === subject));
 else display(Object.entries(groups).find(([name]) => name.toLowerCase() === subject.toLowerCase())?.[1] ?? groups.Fish);

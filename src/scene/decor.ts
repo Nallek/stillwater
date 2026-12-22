@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DecorItemId, PlaceableItemId, PlantItemId } from '../game/catalog';
 import { PlacedItemRecord } from '../game/ecosystem';
 import { AquascapeRig } from './aquascape';
+import { activeHabitat } from '../game/habitats';
 import { CURRENT_TANK_TIER, INNER_HALF_D, INNER_HALF_W, WATER_Y, sandHeightAt } from './constants';
 import { disposeSubtreeGeometries, mergeGroupByMaterial } from './mergeUtils';
 import { createAnubiasTexture, mineralVeins, createDriftwoodTexture, createMossTexture, createStoneTexture } from './textures';
@@ -1857,7 +1858,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
     box.max.x += padXZ;
     box.min.z -= padXZ;
     box.max.z += padXZ;
-    aquascape.placedBoxes.push({ id, box, surfaceOnly });
+    aquascape.placedBoxes.push({ id, bounds: _tmpBox.clone(), box, surfaceOnly });
 
     // Invisible click hitbox matching this placed plant or ornament for Move / Remove / Inspect!
     _tmpBox.getCenter(_tmpCenter);
@@ -2036,7 +2037,8 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       cluster.add(babyCrown);
 
       // 8 outer mature + 2 inner young blades oriented strictly RADIALLY OUTWARD so zero blades ever cross!
-      const tallMult = CURRENT_TANK_TIER === 3 ? 1.85 : CURRENT_TANK_TIER === 2 ? 1.25 : 1.0;
+      const tallMult = activeHabitat?.id === 'lantern' ? 1.5 : activeHabitat?.id === 'lotus' ? 1.8 :
+        activeHabitat?.id === 'moon' ? 2.25 : CURRENT_TANK_TIER === 3 ? 1.85 : CURRENT_TANK_TIER === 2 ? 1.25 : 1.0;
       const bladesGroup = new THREE.Group();
       const outerCount = 14;
       for (let i = 0; i < outerCount; i++) {
@@ -2275,7 +2277,7 @@ export function createDecorSystem(aquascape: AquascapeRig, waterRig: WaterRig): 
       stemGroup.position.set(x, sy - 0.02, z);
       stemGroup.rotation.y = rotY;
       const maxH = Math.max(0.64, WATER_Y - sy - 0.14);
-      const ludMult = CURRENT_TANK_TIER === 3 ? 1.82 : CURRENT_TANK_TIER === 2 ? 1.24 : 1.0;
+      const ludMult = activeHabitat?.id === 'lotus' ? 1.6 : activeHabitat?.id === 'moon' ? 2.16 : CURRENT_TANK_TIER === 3 ? 1.82 : CURRENT_TANK_TIER === 2 ? 1.24 : 1.0;
       const extraTiers = CURRENT_TANK_TIER === 3 ? 6 : CURRENT_TANK_TIER === 2 ? 4 : 2;
 
       const stemSpecs = [

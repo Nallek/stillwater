@@ -806,6 +806,17 @@ button:focus-visible, summary:focus-visible { outline: 3px solid #c87535; outlin
   margin-left: auto;
 }
 
+@media(max-width:1140px) {
+  #app:has(.grow-drawer:not(.hidden)) .creature-card { visibility:hidden; pointer-events:none; }
+}
+.grow-drawer:has(#fauna-filters:not([hidden])) { height:min(470px, 60vh); }
+#fauna-filters:not([hidden]) { display:flex; gap:4px; }
+#fauna-filters button { padding:5px 8px; font-size:11px; flex:1 0 auto; }
+#fauna-filters button[aria-pressed=true] { color:#fff8ed; background:var(--moss); }
+#grow-goal { font-size:12px; font-weight:600; color:var(--moss); padding:0 3px; }
+.grow-empty { font-size:13px; text-align:center; padding:20px 0; }
+@media(max-width:365px) { #fauna-filters button { font-size:10px; padding:5px 4px; } }
+
 .grow-list {
   display: flex;
   flex-direction: column;
@@ -1193,4 +1204,70 @@ button:focus-visible, summary:focus-visible { outline: 3px solid #c87535; outlin
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
+}
+
+/* Aquarium collection */
+#btn-tanks { background:#28594c; color:#fff7df; }
+#btn-tanks:hover { background:#417660; }
+#browse-tanks {
+  display:block; margin:12px auto 0; padding:3px 9px; border:0; background:none;
+  font:600 12px 'Plus Jakarta Sans',sans-serif; color:#28594c; cursor:pointer;
+}
+#browse-tanks:hover { text-decoration:underline; }
+#collection {
+  color:var(--ink); background:linear-gradient(120deg,#fffbec,#f6eed9); width:min(920px,95vw);
+  border:1px solid #70533c90; box-shadow:var(--shadow); padding:22px 26px 16px;
+  border-radius:24px; max-height:93dvh; overscroll-behavior:contain;
+}
+#collection::backdrop { background:#14262495; backdrop-filter:blur(5px); }
+#collection header, #collection footer, .home-card { display:flex; align-items:center; justify-content:space-between; }
+#collection h2 { font:400 32px/1.15 var(--serif); letter-spacing:-1px; margin:0; }
+#collection p { font-size:12px; margin:5px 0 0; color:var(--ink-soft); }
+#close-collection { width:35px; height:35px; border:1px solid #885c3a33; border-radius:50%; background:#fffbeb; cursor:pointer; color:inherit; font:24px Georgia; flex:none; }
+#tank-shelf { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:16px 0; }
+#tank-shelf button {
+  background:#fffdf3; cursor:pointer; font:inherit; color:inherit; text-align:left;
+  border:1px solid #71533038; border-radius:14px; overflow:hidden; position:relative;
+  padding:0; box-shadow:0 2px 2px #75401e15; transition:transform .17s, box-shadow .17s;
+}
+#tank-shelf button:hover { transform:translateY(-2px); box-shadow:0 5px 9px #5c361d29; }
+#tank-shelf button[aria-current=true] { outline:2px solid var(--moss); outline-offset:1px; }
+#tank-shelf .home-card { grid-column:1/-1; padding:0 16px 0 8px; background:#f1eed6; }
+.miniature { display:flex; overflow:hidden; height:clamp(78px,14vh,115px); background-size:cover; background-position:center; align-items:center; justify-content:center; }
+.miniature img { height:154%; transform:rotate(-6deg); filter:drop-shadow(0 5px 4px #081c2b67); }
+.habitat-info { display:flex; flex-direction:column; padding:10px 14px 12px; gap:3px; }
+.habitat-info strong { font:400 21px/1.13 var(--serif); letter-spacing:-.6px; }
+.habitat-info small { font-size:12px; color:var(--ink-soft); }
+.habitat-info span { font-weight:600; color:var(--moss); font-size:11px; }
+.habitat-tag { background:#fff8e8f7; color:var(--ink); padding:4px 9px; border-radius:14px; font-weight:600; font-size:10px; }
+.habitat-card .habitat-tag { position:absolute; right:7px; top:7px; }
+[aria-current=true] .habitat-tag { background:#28594c; color:#fffae9; }
+#collection footer { font-size:12px; color:#875025; }
+#collection a { color:var(--moss); font-weight:600; }
+@media(max-width:990px) {
+  .icon-pill { padding:8px 9px; }
+  #tank-label { display:none; }
+}
+@media(max-width:780px) {
+  .icon-pill { padding:0; }
+  #collection { padding:15px; }
+  #collection h2 { font-size:25px; }
+  #tank-shelf { gap:9px; margin:12px 0; }
+  .habitat-info { padding:9px; }
+  .habitat-info strong { font-size:18px; }
+  .habitat-info small, .habitat-info span { font-size:10px; }
+}
+@media(max-width:615px) {
+  #tank-shelf { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .miniature { height:75px; }
+  .miniature img { height:135%; }
+  .habitat-card .habitat-tag { top:4px; right:4px; padding:2px 6px; font-size:9px; }
+  #collection footer { font-size:10px; }
+  #collection p { font-size:11px; }
+  #browse-tanks { margin:6px auto 0; }
+}
+@media(max-width:370px) {
+  .icon-pill { width:31px; }
+  .brand-badge h1 { font-size:17px; }
+  #brand-art { width:28px; }
 }

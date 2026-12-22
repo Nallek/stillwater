@@ -1,10 +1,13 @@
+import { activeHabitat } from '../game/habitats';
 import * as THREE from 'three';
 import { bodies, bodyQuads } from './fishSculpts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { FaunaItemId } from '../game/catalog';
+import { FaunaItemId, emptyFaunaCounts, faunaLoad, grazerDemand, getCatalogItem, getEffectiveMaxCount } from '../game/catalog';
+import { FIELD_GUIDE, GUIDE_IDS, GuideId, isGuideFish } from '../game/fieldGuide';
+import { blades, forms, freshwaterMap, sculptFish, tailShape } from './freshwater';
 import { EcosystemState, SECONDS_PER_TANK_DAY } from '../game/ecosystem';
 import { AquascapeRig, TankColliders } from './aquascape';
-import { INNER_HALF_D, INNER_HALF_W, WATER_Y, sandHeightAt } from './constants';
+import { INNER_HALF_D, INNER_HALF_W, WATER_Y, sandHeightAt, tankSpec } from './constants';
 import { WaterRig, waterWaveOffset } from './water';
 
 export type SpeciesId = FaunaItemId;
@@ -104,6 +107,10 @@ interface SpeciesProfile {
 }
 
 const SPECIES_PROFILES: Record<SpeciesId, SpeciesProfile> = {
+  ...Object.fromEntries(GUIDE_IDS.map(id => {
+    const f = FIELD_GUIDE[id];
+    return [id, { speciesName: f.name, latinName: f.latin, role: f.zone + (f.company === 1 ? ' · Solitary' : ' · Shoaler'), speciesNote: f.note }];
+  })) as Record<GuideId, SpeciesProfile>,
   rasbora: {
     speciesName: 'Ember Tetra',
     latinName: 'Hyphessobrycon amandae',
@@ -155,7 +162,7 @@ const SPECIES_PROFILES: Record<SpeciesId, SpeciesProfile> = {
   },
 };
 
-const NAME_POOLS: Record<SpeciesId, Array<{ name: string; personality: string; favoriteThing: string }>> = {
+const NAME_POOLS: Record<Exclude<SpeciesId, GuideId>, Array<{ name: string; personality: string; favoriteThing: string }>> = {
   rasbora: [
     { name: 'Pip', personality: 'Curious Explorer', favoriteThing: 'Tall Vallisneria & sunlit hides' },
     { name: 'Saffron', personality: 'Calm School Leader', favoriteThing: 'Open mid-water glides' },
@@ -210,7 +217,7 @@ const NAME_POOLS: Record<SpeciesId, Array<{ name: string; personality: string; f
     { name: 'Nectar', personality: 'Serene Sovereign', favoriteThing: 'Shaded Amazon Frogbit roots' },
     { name: 'Aurelia', personality: 'Gentle Explorer', favoriteThing: 'Tapping crimson Ludwigia leaves' },
     { name: 'Solstice', personality: 'Warm Sunbather', favoriteThing: 'Calm golden-hour sunbeams' },
-    { name: 'Buttercup', personality: 'Thoughtful Observer', favoriteThing: 'Spacious 30L studio headroom' },
+    { name: 'Buttercup', personality: 'Thoughtful Observer', favoriteThing: 'Spacious headroom' },
   ],
 };
 
@@ -253,6 +260,15 @@ function randomLifespanDays(species: SpeciesId): number {
   if (species === 'shrimp' || species === 'blueShrimp') return 32 + Math.random() * 12;
   if (species === 'snail') return 36 + Math.random() * 14;
   return 56 + Math.random() * 18;
+}
+
+function swimHeight(id: SpeciesId, index: number) {
+  const zone = isGuideFish(id) ? FIELD_GUIDE[id].zone : 'Midwater';
+  if (zone === 'Sand' || id === 'corydoras') return .54;
+  if (zone === 'Surface' || id === 'danio') return WATER_Y - .36;
+  if (id === 'gourami') return WATER_Y - .48;
+  const depth = zone === 'Upper' ? .75 : zone === 'Lower' ? .36 : .56;
+  return .32 + (WATER_Y - .56) * (depth + (index % 3 - 1) * .085);
 }
 
 interface FishAgent extends IndividualMeta {
@@ -965,13 +981,14 @@ function buildFishBodyGeometry(species: FishSpeciesId) {
 
 // Individual eye sockets follow the curved skull, with one continuous
 // cornea over the pupil and flecked iris. All details share one draw call.
-function buildEyes(species:FishSpeciesId, body:THREE.Mesh) {
-  const { eye:[along,up,orbit],nose }=bodies[species];
+type SwimmerId = FishSpeciesId | GuideId;
+function buildEyes(species:SwimmerId, body:THREE.Mesh) {
+  const { eye:[along,up,orbit],nose }=isGuideFish(species) ? forms[species] : bodies[species];
   const radius=orbit*(species==='corydoras'?.94:.87);
   const p:number[]=[], colors:number[]=[], faces:number[]=[];
   const ray = new THREE.Raycaster();
   const segments=32;
-  const iris = species==='rasbora'?'#ee9e21':species==='corydoras'?'#746344':species==='gourami'?'#b98246':'#bdb9a8';
+  const iris = isGuideFish(species) ? forms[species].colors[4] : species==='rasbora'?'#ee9e21':species==='corydoras'?'#746344':species==='gourami'?'#b98246':'#bdb9a8';
   for(const side of [-1,1]) {
     const rings = [0,.28,.54,.59,.62,.72,.88,.95,.99,1.06,1.14];
     const start=p.length/3;
@@ -1546,23 +1563,25 @@ interface FishSpeciesAssets {
   eyesGeo: THREE.BufferGeometry;
   bodyMats: THREE.MeshStandardMaterial[];
   finMats: THREE.MeshStandardMaterial[];
+  tailMat?: THREE.MeshStandardMaterial;
   feelerMat?: THREE.MeshStandardMaterial;
   feelerSpecs?: Array<{ geo: THREE.BufferGeometry; pos: [number, number, number] }>;
 }
 
-const fishAssetsCache: Partial<Record<FishSpeciesId, FishSpeciesAssets>> = {};
+const fishAssetsCache: Partial<Record<SwimmerId, FishSpeciesAssets>> = {};
 const sharedFishPupilMat = new THREE.MeshStandardMaterial({ color: '#0e0b0c', roughness: 0.06, metalness: 0.18 });
 
-function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
+function getFishSpeciesAssets(species: SwimmerId): FishSpeciesAssets {
   const existing = fishAssetsCache[species];
   if (existing) return existing;
 
   const isDanio = species === 'danio';
-  const isCory = species === 'corydoras';
+  const isCory = species === 'corydoras' || species === 'panda';
   const isGourami = species === 'gourami';
 
-  const bodyTex = getFishBodyTexture(species);
-  const finTex = getFishFinTexture(species);
+  const fresh = isGuideFish(species);
+  const bodyTex = fresh ? freshwaterMap(species, 'skin') : getFishBodyTexture(species);
+  const finTex = fresh ? freshwaterMap(species, 'fin') : getFishFinTexture(species);
 
   const hueVariants = [-0.018, 0, 0.018];
   const bodyMats = hueVariants.map((h) => {
@@ -1570,7 +1589,7 @@ function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
     return new THREE.MeshStandardMaterial({
       map: bodyTex,
       emissiveMap: bodyTex,
-      emissive: isDanio ? '#84bfff' : isCory ? '#b5e3ce' : '#ffab48',
+      emissive: fresh ? '#d6efff' : isDanio ? '#84bfff' : isCory ? '#b5e3ce' : '#ffab48',
       emissiveIntensity: 0.22,
       color: tint,
       roughness: isDanio ? 0.24 : isGourami ? 0.26 : 0.30,
@@ -1596,11 +1615,11 @@ function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
     });
   });
 
-  const bodyGeo = buildFishBodyGeometry(species);
+  const bodyGeo = fresh ? sculptFish(species) : buildFishBodyGeometry(species);
 
   const surface = new THREE.Mesh(bodyGeo, bodyMats[0]);
   const eyesGeo = buildEyes(species,surface);
-  const {nose, gill} = bodies[species];
+  const {nose, gill} = fresh ? forms[species] : bodies[species];
   const ray = new THREE.Raycaster();
   const staticFinParts: THREE.BufferGeometry[] = [];
 
@@ -1624,7 +1643,9 @@ function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
     });
     staticFinParts.push(blade);
   }
-  if(isGourami) {
+  if (fresh) {
+    for (const [sign,start,end,path] of blades[species]) median(sign,start,end,path);
+  } else if(isGourami) {
     median(1,106,267,[[115,67],[140,71],[182,70],[238,67],[275,62],[289,59],[277,47],[265,32]]);
     median(-1,87,269,[[92,-57],[119,-69],[167,-72],[220,-71],[263,-66],[277,-57],[275,-40],[267,-26]]);
   } else if(isCory) {
@@ -1639,11 +1660,13 @@ function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
     median(1,218,232,[[227,20],[238,21],[241,17],[232,12]]);
     median(-1,147,222,[[171,-56],[181,-53],[196,-40],[225,-25],[225,-17]]);
   }
-  if (!isGourami) {
+  if (!isGourami && species !== 'angel') {
+    const low = fresh ? forms[species].belly[4] * -.00083 : 0;
+    const drop = species === 'betta' || species === 'discus' ? .054 : .022;
     for(const side of [-1,1]) {
-      const h = isDanio?-.026:isCory?-.023:-.034;
+      const h = low || (isDanio?-.026:isCory?-.023:-.034);
       staticFinParts.push(buildFinBladeGeometry(5,8,(u,v)=>[
-        side*(.007+u*.016),h-u*(.022-.011*v), (isDanio?.019:.013)-u*(.027+.014*Math.sin(Math.PI*v))-.009*v
+        side*(.007+u*.016),h-u*(drop-.011*v), (isDanio?.019:.013)-u*(.027+.014*Math.sin(Math.PI*v))-.009*v
       ]));
     }
   }
@@ -1663,6 +1686,11 @@ function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
   const leftFinGeo=makePectoralGeo(-1),rightFinGeo=makePectoralGeo(1);
   const tailGeo = buildFinBladeGeometry(7,32,(u,v)=>{
     const t=v*2-1, a=Math.abs(t);
+    if (fresh) {
+      const [length,height] = tailShape(species,v);
+      const root = forms[species].top[9] * .88;
+      return [.002*Math.sin(4*t+u*3)*u, .001*THREE.MathUtils.lerp(t*root,height,u), .008-u*length*.001];
+    }
     const lobe = isGourami ? .070-.007*a*a-.011*a**12 :
       isDanio ? .047+.034*a**1.3-.012*a**12 :
       isCory ? .037+.043*a**1.4-.016*a**12 :
@@ -1675,9 +1703,9 @@ function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
   let feelerMat: THREE.MeshStandardMaterial | undefined;
   let feelerSpecs: Array<{ geo: THREE.BufferGeometry; pos: [number, number, number] }> | undefined;
 
-  if (isGourami) {
+  if (isGourami || species === 'angel') {
     feelerMat = new THREE.MeshStandardMaterial({
-      color: '#f5b842',
+      color: species === 'angel' ? '#f6e3c3' : '#f5b842',
       roughness: 0.4,
       emissive: new THREE.Color('#6b3b06'),
       emissiveIntensity: 0.15,
@@ -1715,7 +1743,13 @@ function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
     });
   }
 
+  let tailMat;
+  if (fresh) {
+    tailMat = finMats[1].clone();
+    tailMat.map = tailMat.emissiveMap = freshwaterMap(species, 'tail');
+  }
   const assets: FishSpeciesAssets = {
+    tailMat,
     finX,finY,finZ,
     bodyGeo,
     staticFinsGeo,
@@ -1732,7 +1766,7 @@ function getFishSpeciesAssets(species: FishSpeciesId): FishSpeciesAssets {
   return assets;
 }
 
-function buildFishMesh(species: FishSpeciesId, hueShift: number, sizeScale: number, creatureId: string) {
+function buildFishMesh(species: SwimmerId, hueShift: number, sizeScale: number, creatureId: string) {
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
@@ -1741,7 +1775,7 @@ function buildFishMesh(species: FishSpeciesId, hueShift: number, sizeScale: numb
   const isCory = species === 'corydoras';
   const isGourami = species === 'gourami';
 
-  const hitMesh = makeHitSphere(isGourami ? 0.22 : 0.19, creatureId);
+  const hitMesh = makeHitSphere(species === 'angel' ? .215 : isGourami ? 0.22 : 0.19, creatureId);
   root.add(hitMesh);
 
   const assets = getFishSpeciesAssets(species);
@@ -1786,10 +1820,10 @@ function buildFishMesh(species: FishSpeciesId, hueShift: number, sizeScale: numb
 
   // Animated articulated caudal fin
   const tailPivot = new THREE.Group();
-  tailPivot.position.set(0, 0, isDanio ? -0.14 : isGourami ? -0.136 : isCory ? -0.112 : -0.122);
+  tailPivot.position.set(0, 0, isGuideFish(species) ? -.128 : isDanio ? -0.14 : isGourami ? -0.136 : isCory ? -0.112 : -0.122);
   bodyPivot.add(tailPivot);
 
-  const tailMesh = new THREE.Mesh(assets.tailGeo, finMat);
+  const tailMesh = new THREE.Mesh(assets.tailGeo, assets.tailMat ?? finMat);
   tailMesh.userData.skipOutline = true;
   tailPivot.add(tailMesh);
 
@@ -2142,15 +2176,8 @@ export function createCreatures(
   const shrimps: ShrimpAgent[] = [];
   const snails: SnailAgent[] = [];
 
-  const nameIndex: Record<SpeciesId, number> = {
-    rasbora: 0,
-    danio: 0,
-    corydoras: 0,
-    gourami: 0,
-    shrimp: 0,
-    blueShrimp: 0,
-    snail: 0,
-  };
+  const nameIndex = emptyFaunaCounts();
+  const shoals = new Map<SpeciesId, { sum: THREE.Vector3; count: number }>();
 
   function removePickable(hitMesh: THREE.Mesh) {
     const idx = pickables.indexOf(hitMesh);
@@ -2184,7 +2211,10 @@ export function createCreatures(
   let selectedId: string | null = null;
 
   function nextIdentity(species: SpeciesId) {
-    const pool = NAME_POOLS[species];
+    const pool = isGuideFish(species) ? FIELD_GUIDE[species].names.map((name,i) => ({
+      name, personality: ['Bold', 'Dreamy', 'Curious', 'Gentle', 'Watchful', 'Playful'][i % 6] + ' ' + FIELD_GUIDE[species].zone + ' Explorer',
+      favoriteThing: getCatalogItem(FIELD_GUIDE[species].favorite)!.name,
+    })) : NAME_POOLS[species];
     const idx = nameIndex[species];
     nameIndex[species] += 1;
     const base = pool[idx % pool.length];
@@ -2213,23 +2243,17 @@ export function createCreatures(
     const satiety = opts?.satiety ?? 74;
     const breedReadiness = opts?.breedReadiness ?? 0;
 
-    if (species === 'rasbora' || species === 'danio' || species === 'corydoras' || species === 'gourami') {
+    if (species !== 'shrimp' && species !== 'blueShrimp' && species !== 'snail') {
+      const guide = isGuideFish(species) ? FIELD_GUIDE[species] : undefined;
       const idx = fishes.length;
       const hueShift = ((idx % 5) - 2) * 0.012;
       const baseScale =
-        (species === 'gourami' ? 1.18 : species === 'danio' ? 0.94 : species === 'corydoras' ? 0.86 : 0.9) +
+        (guide?.scale ?? (species === 'gourami' ? 1.18 : species === 'danio' ? 0.94 : species === 'corydoras' ? 0.86 : 0.9)) +
         (idx % 3) * 0.06;
       const built = buildFishMesh(species, hueShift, getGrowthScale(ageDays, baseScale), identity.id);
       pickables.push(built.hitMesh);
 
-      const defaultY =
-        species === 'danio'
-          ? WATER_Y - 0.36
-          : species === 'gourami'
-            ? WATER_Y - 0.48
-            : species === 'corydoras'
-              ? 0.56
-              : Math.max(0.85, WATER_Y * 0.58 + (idx % 3 - 1) * 0.24);
+      const defaultY = swimHeight(species, idx);
       const startPos = opts?.spawnNear
         ? opts.spawnNear.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.16, 0.06, (Math.random() - 0.5) * 0.16))
         : new THREE.Vector3((Math.random() - 0.5) * (INNER_HALF_W * 1.45), defaultY, (Math.random() - 0.5) * (INNER_HALF_D * 1.35));
@@ -2254,7 +2278,7 @@ export function createCreatures(
         activity:
           ageDays < 4
             ? 'Exploring the tank as tiny fry!'
-            : species === 'danio'
+            : guide ? guide.activity : species === 'danio'
               ? 'Gliding beneath the sunlit surface'
               : species === 'corydoras'
                 ? 'Sifting sunlit sand with wiggling barbels'
@@ -2264,20 +2288,13 @@ export function createCreatures(
         ...built,
         pos: startPos,
         vel: new THREE.Vector3(Math.cos(idx * 2.1) * 0.18, 0, Math.sin(idx * 2.1) * 0.18),
-        radius: (species === 'gourami' ? 0.13 : 0.11) * baseScale,
+        radius: (species === 'angel' ? .18 : species === 'discus' ? .145 : species === 'gourami' ? .13 : .11) * baseScale,
         phase: idx * 1.43,
         swimPhase: idx * 1.9,
         speedScale:
-          (species === 'gourami' ? 0.56 : species === 'corydoras' ? 0.78 : species === 'danio' ? 0.96 : 0.84) +
+          (guide?.speed ?? (species === 'gourami' ? 0.56 : species === 'corydoras' ? 0.78 : species === 'danio' ? 0.96 : 0.84)) +
           (idx % 4) * 0.05,
-        preferredY:
-          species === 'danio'
-            ? WATER_Y - 0.36
-            : species === 'gourami'
-              ? WATER_Y - 0.48
-              : species === 'corydoras'
-                ? 0.54
-                : Math.max(0.95, WATER_Y * 0.58 + ((idx % 3) - 1) * 0.22),
+        preferredY: defaultY,
         nearbyFriends: fishes.length,
       });
       spawnBubbleBurst(startPos.x, startPos.y, startPos.z, 4);
@@ -2599,13 +2616,18 @@ export function createCreatures(
   }
 
   function evaluateFishTargetHappiness(fish: FishAgent, eco: EcosystemState): number {
-    const sameSpeciesCount = fishes.filter((x) => x.speciesId === fish.speciesId).length;
+    const sameSpeciesCount = shoals.get(fish.speciesId)?.count ?? 1;
     const hasHide = eco.counts.terracottaHide > 0 || eco.counts.amphora > 0;
     const hasSurfaceCover = eco.counts.frogbit > 0;
     const hasSpace = eco.bioload <= eco.capacity;
 
     let score = 52;
-    if (fish.speciesId === 'rasbora') {
+    if (isGuideFish(fish.speciesId)) {
+      const f = FIELD_GUIDE[fish.speciesId];
+      score += sameSpeciesCount >= f.company ? 15 : 3;
+      score += eco.counts[f.favorite] ? 14 : 2;
+      score += eco.oxygen >= 70 ? 7 : 1;
+    } else if (fish.speciesId === 'rasbora') {
       score += sameSpeciesCount >= 5 ? 16 : 7;
       score += hasHide ? 10 : 3;
       score += eco.counts.vallisneria + eco.counts.javaFern > 0 ? 8 : 3;
@@ -2615,7 +2637,7 @@ export function createCreatures(
       score += eco.counts.quartzPebbles + eco.counts.riverStone > 0 ? 11 : 4;
       score += eco.clarity >= 72 ? 9 : 4;
     } else if (fish.speciesId === 'gourami') {
-      // Honey Gourami loves Amazon Frogbit overhead shade, Red Ludwigia/lush plants, and 30L+ calm space!
+      // Honey Gourami loves Amazon Frogbit overhead shade, Red Ludwigia/lush plants, and calm space!
       score += hasSurfaceCover ? 14 : 4;
       score += eco.counts.ludwigia + eco.counts.vallisneria + eco.counts.anubias >= 3 ? 12 : 4;
       score += eco.tankTier >= 2 ? 10 : 3;
@@ -2661,8 +2683,18 @@ export function createCreatures(
       const prof = SPECIES_PROFILES[fish.speciesId];
       const sameCount = fishes.filter((x) => x.speciesId === fish.speciesId).length;
       const hasHide = eco.counts.terracottaHide > 0 || eco.counts.amphora > 0;
-      const prefs: PreferenceCheck[] =
-        fish.speciesId === 'rasbora'
+      const guide = isGuideFish(fish.speciesId) ? FIELD_GUIDE[fish.speciesId] : null;
+      const prefs: PreferenceCheck[] = guide ? [
+        {
+          label: guide.company === 1 ? 'Solitary territory' : 'Shoal · ' + sameCount + '/' + guide.company,
+          status: sameCount >= guide.company ? 'thriving' : 'wants',
+          detail: guide.company === 1 ? 'One per aquarium' : sameCount >= guide.company ? 'In good company' : 'Welcome more of the same species',
+        },
+        { label: getCatalogItem(guide.favorite)!.name, status: eco.counts[guide.favorite] ? 'thriving' : 'wants',
+          detail: eco.counts[guide.favorite] ? 'Favourite habitat present' : 'Add a favourite place to explore' },
+        { label: 'Oxygen · ' + Math.round(eco.oxygen) + '%', status: eco.oxygen >= 70 ? 'thriving' : 'wants',
+          detail: 'Keep oxygen above 70% with plants or ripples' },
+      ] : fish.speciesId === 'rasbora'
           ? [
               {
                 label: `Schooling (${sameCount}/5+ Ember Tetras)`,
@@ -2679,7 +2711,7 @@ export function createCreatures(
                 status: eco.bioload <= eco.capacity ? 'thriving' : 'wants',
                 detail:
                   eco.bioload <= eco.capacity
-                    ? `${eco.tankTier === 2 ? '30L Studio' : '18L Cube'} — comfortable glide room`
+                    ? `${tankSpec(eco.tankTier).shortName} — comfortable glide room`
                     : 'Crowded! Add Lava Rock or upgrade tank',
               },
               {
@@ -2734,7 +2766,7 @@ export function createCreatures(
                   {
                     label: 'Spacious Studio Vessel',
                     status: eco.tankTier >= 2 ? 'thriving' : 'neutral',
-                    detail: eco.tankTier >= 3 ? '55L Gallery — royal calm headroom' : eco.tankTier === 2 ? '30L Studio — serene centerpiece territory' : 'Prefers 30L+ Studio Vessel',
+                    detail: eco.tankTier >= 2 ? tankSpec(eco.tankTier).shortName + ' — serene centerpiece territory' : 'Prefers a Studio or larger aquarium',
                   },
                   {
                     label: 'Well-Fed',
@@ -2892,6 +2924,7 @@ export function createCreatures(
   const glassFwd = new THREE.Vector3();
   const glassRight = new THREE.Vector3();
   const basisMat = new THREE.Matrix4();
+  const heading = new THREE.Quaternion();
   const selPos = new THREE.Vector3();
 
   function exportCreatures(): SavedCreatureRecord[] {
@@ -2912,15 +2945,7 @@ export function createCreatures(
   }
 
   function getFaunaCounts(): Record<FaunaItemId, number> {
-    const counts: Record<FaunaItemId, number> = {
-      rasbora: 0,
-      danio: 0,
-      corydoras: 0,
-      gourami: 0,
-      shrimp: 0,
-      blueShrimp: 0,
-      snail: 0,
-    };
+    const counts = emptyFaunaCounts();
     for (const f of fishes) counts[f.speciesId] += 1;
     for (const sh of shrimps) counts[sh.speciesId] += 1;
     for (const sn of snails) counts[sn.speciesId] += 1;
@@ -2945,6 +2970,9 @@ export function createCreatures(
         list.length = 0;
       }
       pickables.length = 0;
+      selectedId = null;
+      selectionRing.visible = false;
+      for (const fp of foods) { fp.active = false; fp.mesh.visible = false; }
       for (const id of Object.keys(nameIndex) as SpeciesId[]) nameIndex[id] = 0;
       bubbles.forEach((b, i) => {
         b.active = false;
@@ -3028,6 +3056,8 @@ export function createCreatures(
           f.vel.x *= 0.96;
           f.vel.z *= 0.96;
 
+          if (activeHabitat) f.pos.x = THREE.MathUtils.clamp(f.pos.x + (activeHabitat.flow - .65)*clampedDt*.055,
+            -INNER_HALF_W+.08,INNER_HALF_W-.08);
           const hitSolid = resolveHardscapeCollision(f.pos, f.vel, 0.022, colliders, false);
           if (hitSolid && Math.abs(f.vel.y) < 0.06) {
             f.settled = true;
@@ -3045,11 +3075,15 @@ export function createCreatures(
       }
 
       // 2. Update Fish (Solid Collisions + Silky Smooth Accumulated Fins!)
-      const schoolCenter = new THREE.Vector3();
-      if (fishes.length > 0) {
-        for (const f of fishes) schoolCenter.add(f.pos);
-        schoolCenter.divideScalar(fishes.length);
+      // Each species follows its own centre of mass through the water column.
+      for (const school of shoals.values()) { school.count = 0; school.sum.setScalar(0); }
+      for (const f of fishes) {
+        let school = shoals.get(f.speciesId);
+        if (!school) shoals.set(f.speciesId, school = { sum: new THREE.Vector3(), count: 0 });
+        school.sum.add(f.pos);
+        school.count++;
       }
+      for (const school of shoals.values()) if (school.count) school.sum.divideScalar(school.count);
 
       for (let i = 0; i < fishes.length; i++) {
         const fish = fishes[i];
@@ -3080,10 +3114,15 @@ export function createCreatures(
             spawnBubbleBurst(fish.pos.x, fish.pos.y, fish.pos.z, 2);
           }
         } else {
-          const isCory = fish.speciesId === 'corydoras';
-          const isGourami = fish.speciesId === 'gourami';
+          const guide = isGuideFish(fish.speciesId) ? FIELD_GUIDE[fish.speciesId] : null;
+          const isCory = fish.speciesId === 'corydoras' || guide?.zone === 'Sand';
+          const isGourami = fish.speciesId === 'gourami' || guide?.company === 1;
+          const school = shoals.get(fish.speciesId)!;
+          const lane = INNER_HALF_W * (isCory ? .69 : .59);
+          const sweep = time * (.42 / Math.sqrt(INNER_HALF_W)) * (guide?.speed ?? .89)
+            * (.69 + .31 * (activeHabitat?.flow ?? 1));
           const orbitGoal = tmpVec.set(
-            Math.sin(time * (isGourami ? 0.18 : 0.28) + fish.phase * 0.55) * (isCory ? 0.78 : 0.68) + 0.08,
+            Math.sin(sweep + (guide ? guide.scale * 17 : 0) + fish.phase * .13) * lane,
             isCory
               ? sandHeightAt(fish.pos.x, fish.pos.z) + 0.16 + Math.abs(Math.sin(time * 0.34 + fish.phase)) * 0.32
               : fish.preferredY + Math.sin(time * (isGourami ? 0.24 : 0.36) + fish.phase) * (isGourami ? 0.14 : 0.2),
@@ -3092,7 +3131,7 @@ export function createCreatures(
           steer.addScaledVector(orbitGoal.sub(fish.pos), 0.34);
 
           if (!isGourami) {
-            tmpVec.subVectors(schoolCenter, fish.pos);
+            tmpVec.subVectors(school.sum, fish.pos);
             steer.addScaledVector(tmpVec, isCory ? 0.12 : 0.2);
           }
 
@@ -3101,7 +3140,7 @@ export function createCreatures(
             if (i === j) continue;
             const other = fishes[j];
             const dist = fish.pos.distanceTo(other.pos);
-            if (dist < 1.15) friends++;
+            if (dist < 1.15 && fish.speciesId === other.speciesId) friends++;
             if (dist < 0.34 && dist > 0.001) {
               tmpVec.subVectors(fish.pos, other.pos).normalize();
               steer.addScaledVector(tmpVec, (0.34 - dist) * 2.4);
@@ -3113,7 +3152,7 @@ export function createCreatures(
           fish.nearbyFriends = friends;
 
           const slowGlide = Math.sin(time * 0.6 + fish.phase * 1.9);
-          fish.activity = isCory
+          fish.activity = guide ? guide.activity : isCory
             ? slowGlide < -0.25
               ? 'Sifting sunlit sand with wiggling barbels'
               : 'Hovering playfully over the sandbed'
@@ -3161,7 +3200,7 @@ export function createCreatures(
         if (fish.pos.x < -INNER_HALF_W + wallMargin) steer.x += 1.8;
         if (fish.pos.z > INNER_HALF_D - wallMargin) steer.z -= 1.8;
         if (fish.pos.z < -INNER_HALF_D + wallMargin) steer.z += 1.8;
-        const minY = sandHeightAt(fish.pos.x, fish.pos.z) + (fish.speciesId === 'corydoras' ? 0.14 : 0.30);
+        const minY = sandHeightAt(fish.pos.x, fish.pos.z) + (fish.speciesId === 'corydoras' || fish.speciesId === 'panda' ? 0.14 : 0.30);
         const maxY = WATER_Y - 0.24;
         if (fish.pos.y < minY) steer.y += 2.1;
         if (fish.pos.y > maxY) steer.y -= 2.1;
@@ -3188,7 +3227,9 @@ export function createCreatures(
           _fwd,
           0.145 * fSc,
           0.215 * fSc,
-          (fish.speciesId==='gourami' ? .078 : .068) * fSc,
+          (fish.speciesId === 'angel' || fish.speciesId === 'discus' ? .131 :
+            fish.speciesId === 'betta' || fish.speciesId === 'skirt' || fish.speciesId === 'threadfin' ? .10 :
+            fish.speciesId === 'gourami' ? .078 : .068) * fSc,
           0,
           colliders,
           true,
@@ -3258,7 +3299,7 @@ export function createCreatures(
           if (tmpVec.lengthSq()<1e-7) tmpVec.set(0,0,1).applyQuaternion(fish.root.quaternion);
           lookTarget.copy(fish.pos).add(tmpVec);
           basisMat.lookAt(lookTarget, fish.pos, THREE.Object3D.DEFAULT_UP);
-          const targetQuat = new THREE.Quaternion().setFromRotationMatrix(basisMat);
+          const targetQuat = heading.setFromRotationMatrix(basisMat);
           fish.root.quaternion.slerp(targetQuat, Math.min(1, clampedDt * 5.2));
         }
 
@@ -3270,7 +3311,9 @@ export function createCreatures(
           _fwd,
           0.145 * fSc,
           0.215 * fSc,
-          (fish.speciesId==='gourami' ? .078 : .068) * fSc,
+          (fish.speciesId === 'angel' || fish.speciesId === 'discus' ? .131 :
+            fish.speciesId === 'betta' || fish.speciesId === 'skirt' || fish.speciesId === 'threadfin' ? .10 :
+            fish.speciesId === 'gourami' ? .078 : .068) * fSc,
           0,
           colliders,
           true,
@@ -3279,14 +3322,20 @@ export function createCreatures(
         );
         // Long pelvic feelers trail below a gourami's belly, beyond the
         // three axial collision samples. Keep their tips off the substrate.
-        if (fish.speciesId==='gourami') {
+        if (fish.speciesId === 'angel') {
+          for (const sign of [-1,1]) {
+            _sample.set(0,.175*sign,-.038).multiplyScalar(fSc).applyQuaternion(fish.root.quaternion).add(fish.pos);
+            pushSampleOutOfColliders(_sample,fish.pos,fish.vel,.052*fSc,colliders,true,true,.015);
+          }
+        }
+        if (fish.speciesId==='gourami' || fish.speciesId==='angel') {
           _sample.set(0,-.163,.006).multiplyScalar(fSc).applyQuaternion(fish.root.quaternion).add(fish.pos);
           pushSampleOutOfColliders(_sample,fish.pos,fish.vel,.037*fSc,colliders,true,true,.01);
         }
         fish.root.position.copy(fish.pos);
 
         const speed = fish.vel.length();
-        fish.swimPhase += clampedDt * (4.2 + speed * 7.2);
+        fish.swimPhase += clampedDt * (2.1 + 2.6 * fish.speedScale + speed * 7.2);
         const wig = Math.sin(fish.swimPhase);
 
         fish.tailPivot.rotation.y = wig * (0.19 + speed * 0.34);
@@ -3297,7 +3346,7 @@ export function createCreatures(
         fish.leftFin.rotation.z = Math.sin(fish.swimPhase * 0.68) * 0.18;
         fish.rightFin.rotation.z = -Math.sin(fish.swimPhase * 0.68) * 0.18;
         if (fish.feelers) {
-          const isCory = fish.speciesId === 'corydoras';
+          const isCory = fish.speciesId === 'corydoras' || fish.speciesId === 'panda';
           for (let fi = 0; fi < fish.feelers.length; fi++) {
             const fl = fish.feelers[fi];
             if (isCory) {
@@ -3519,6 +3568,10 @@ export function createCreatures(
       const severeStress =
         eco.clarity < 42 || eco.oxygen < 40 || eco.bioload > eco.capacity + 1.8;
 
+      let reservedLoad = eco.bioload;
+      // In the planted aquariums leave a reserve of food for the existing
+      // grazing colony. Account for siblings queued in the same frame.
+      let grazingRoom = activeHabitat ? eco.grazingRoom : Infinity;
       const stepLifecycle = <T extends IndividualMeta & { root: THREE.Group; pos: THREE.Vector3 }>(
         list: T[],
         speciesMaxCount: (sp: SpeciesId) => number
@@ -3587,16 +3640,9 @@ export function createCreatures(
           const sameSpeciesCount = spTotal[c.speciesId] ?? 0;
           const adultPeers = spAdults[c.speciesId] ?? 0;
           const hasPartner = c.speciesId === 'snail' ? adultPeers >= 1 : adultPeers >= 2;
-          const hasCapacity =
-            eco.bioload +
-              (c.speciesId === 'gourami'
-                ? 1.8
-                : c.speciesId === 'rasbora' || c.speciesId === 'danio'
-                  ? 1.2
-                  : c.speciesId === 'corydoras'
-                    ? 0.9
-                    : 0.45) <=
-              eco.capacity && sameSpeciesCount < speciesMaxCount(c.speciesId);
+          const demand = grazerDemand(c.speciesId);
+          const hasCapacity = demand <= grazingRoom && reservedLoad + faunaLoad(c.speciesId) <= eco.capacity + .0001 &&
+            sameSpeciesCount < speciesMaxCount(c.speciesId);
 
           if (
             stage === 'adult' &&
@@ -3609,6 +3655,9 @@ export function createCreatures(
             c.breedReadiness = Math.min(100, c.breedReadiness + clampedDt * 1.45);
             if (c.breedReadiness >= 100) {
               c.breedReadiness = 0;
+              reservedLoad += faunaLoad(c.speciesId);
+              grazingRoom -= demand;
+              spTotal[c.speciesId] = sameSpeciesCount + 1;
               newbornQueue.push({
                 species: c.speciesId,
                 parentName: c.name,
@@ -3641,12 +3690,7 @@ export function createCreatures(
         }
       };
 
-      const tierMult = eco.tankTier === 3 ? 3 : eco.tankTier === 2 ? 1.75 : 1;
-      const maxCapForSpecies = (sp: SpeciesId) =>
-        Math.round(
-          (sp === 'gourami' ? 4 : sp === 'snail' ? 6 : sp === 'danio' || sp === 'blueShrimp' || sp === 'corydoras' ? 8 : 10) *
-            tierMult
-        );
+      const maxCapForSpecies = (sp: SpeciesId) => getEffectiveMaxCount(getCatalogItem(sp)!, eco.tankTier);
       if (eco.hasStarted) {
         stepLifecycle(fishes, maxCapForSpecies);
         stepLifecycle(shrimps, maxCapForSpecies);
@@ -3777,14 +3821,7 @@ export function createCreatures(
       // Scale fish preferred cruising heights so they explore the full height of the 90L & 450L tanks!
       for (let i = 0; i < fishes.length; i++) {
         const f = fishes[i];
-        f.preferredY =
-          f.speciesId === 'danio'
-            ? WATER_Y - 0.36
-            : f.speciesId === 'gourami'
-              ? WATER_Y - 0.48
-              : f.speciesId === 'corydoras'
-                ? 0.54
-                : Math.max(0.95, WATER_Y * (tier === 3 ? 0.55 : 0.62) + ((i % 3) - 1) * (tier === 3 ? 0.42 : 0.22));
+        f.preferredY = swimHeight(f.speciesId, i);
       }
 
       // Keep glass-polishing snails seated flush on the newly expanded front glass pane!

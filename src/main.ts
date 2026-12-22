@@ -29,7 +29,8 @@ import { createTankGlass } from './scene/tank';
 import { createWaterSystem } from './scene/water';
 import { createHud } from './ui/hud';
 
-const SAVE_KEY = 'stillwater_save_v1';
+import { activeHabitat, chooseHabitat, saveKey, Habitat } from './game/habitats';
+import { setupCollection } from './ui/collection';
 
 interface StillwaterSave {
   eco: Partial<EcosystemState>;
@@ -191,7 +192,7 @@ function boxesOverlapXZ(a: THREE.Box3, b: THREE.Box3): boolean {
   return a.min.x < b.max.x && a.max.x > b.min.x && a.min.z < b.max.z && a.max.z > b.min.z;
 }
 
-function checkOverlapWithExisting(ghostBox: THREE.Box3, surfaceOnly: boolean): boolean {
+function checkOverlapWithExisting(ghostBox: THREE.Box3, surfaceOnly: boolean, previous = aquascapeRig.placedBoxes.length): boolean {
   _paddedGhostBox.copy(ghostBox);
   // Small clean margin so neighboring silhouettes never kiss or clip during sway/bobbing
   const pad = surfaceOnly ? 0.03 : 0.015;
@@ -200,7 +201,8 @@ function checkOverlapWithExisting(ghostBox: THREE.Box3, surfaceOnly: boolean): b
   _paddedGhostBox.min.z -= pad;
   _paddedGhostBox.max.z += pad;
 
-  for (const placed of aquascapeRig.placedBoxes) {
+  for (let i=0; i<previous; i++) {
+    const placed = aquascapeRig.placedBoxes[i];
     if (surfaceOnly === placed.surfaceOnly) {
       if (boxesOverlapXZ(_paddedGhostBox, placed.box)) return true;
     } else {
@@ -284,8 +286,11 @@ function beginPlacement(
   };
   syncGhostTransform();
   controls.enableZoom = false; // Scroll wheel rotates the placement ghost while placing!
+  controls.enableRotate = !matchMedia('(pointer: coarse)').matches;
   hud.setPlacementMode(true, movingOriginal ? `Moving ${item.name}` : item.name);
-  hud.showToast(`Move over the tank to position · Q/E or Scroll to rotate · Click to place`);
+  hud.showToast(matchMedia('(pointer: coarse)').matches
+    ? 'Drag over the tank to position · Tap the arrows to rotate · Tap Place to confirm'
+    : 'Move over the tank to position · Q/E or Scroll to rotate · Click to place');
 }
 
 function releaseGhost(ghost: THREE.Group) {
@@ -311,6 +316,7 @@ function cancelPlacement(silent = false) {
   const wasMoving = Boolean(activePlacement.movingOriginal);
   activePlacement = null;
   controls.enableZoom = true;
+  controls.enableRotate = true;
   hud.setPlacementMode(false);
   if (wasStarter && !eco.state.hasStarted) {
     setExhibit(true);
@@ -331,6 +337,7 @@ function confirmPlacement() {
   releaseGhost(activePlacement.ghost);
   activePlacement = null;
   controls.enableZoom = true;
+  controls.enableRotate = true;
 
   const newIndex = eco.state.placedItems.length;
   const pos = decorRig.placeItemAt(item.id as PlaceableItemId, x, z, rotY, true, newIndex);
@@ -362,8 +369,10 @@ function confirmPlacement() {
 // ---------------------------------------------------------------------------
 // Save & Restore Persistence
 // ---------------------------------------------------------------------------
+// Do not commit a temporary debit or a lifted piece during a move.
+let resetting = false;
 function saveGameNow() {
-  if (!eco.state.hasStarted) return;
+  if (resetting || activePlacement || !eco.state.hasStarted) return true;
   try {
     const payload: StillwaterSave = {
       eco: eco.toSaveData(),
@@ -371,13 +380,14 @@ function saveGameNow() {
       mood: currentMood,
       windowScene: currentWindowScene,
     };
-    window.localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
+    window.localStorage.setItem(saveKey(activeHabitat), JSON.stringify(payload));
+    return true;
   } catch {
-    // Ignore storage quota / private-mode issues
+    return false;
   }
 }
 
-function applyTankTier(tier: TankTier, animateCamera: boolean) {
+function applyTankTier(tier: TankTier, animateCamera: boolean, layoutRestored = false) {
   const spec = setTankDimensionsForTier(tier);
 
   // 1. Physically rebuild sandbed, water volume/sunbeams, glass vessel & architectural gallery surround!
@@ -389,7 +399,7 @@ function applyTankTier(tier: TankTier, animateCamera: boolean) {
   catRig.setTier(tier);
 
   // 3. Re-seat all placed plants & ornaments on the expanded terrain/water surface & expand creature bounds!
-  decorRig.clearAndRebuild(eco.state.placedItems);
+  if (!layoutRestored) decorRig.clearAndRebuild(eco.state.placedItems);
   creaturesRig.onTankTierChanged(tier);
 
   // 4. Expand OrbitControls & Sun Shadow Camera frustum to cover the full 8.4m wall tank crisply!
@@ -420,20 +430,32 @@ function applyTankTier(tier: TankTier, animateCamera: boolean) {
 
 function tryLoadSavedGame(): boolean {
   try {
-    const raw = window.localStorage.getItem(SAVE_KEY);
+    const raw = window.localStorage.getItem(saveKey(activeHabitat));
     if (!raw) return false;
     const parsed = JSON.parse(raw) as StillwaterSave;
     if (!parsed || !parsed.eco || !parsed.eco.hasStarted) return false;
 
+    if (activeHabitat) parsed.eco.tankTier = activeHabitat.tier;
     eco.loadSaveData(parsed.eco);
     // Apply saved tank tier dimensions BEFORE placing saved items so wider Tier 2/3 placements stay in bounds!
     setTankDimensionsForTier(eco.state.tankTier);
-    aquascapeRig.rebuildForTier();
-    waterRig.rebuildForTier();
-    tankRig.setTier(eco.state.tankTier);
-    envRig.setTankTier(eco.state.tankTier);
-    if (Array.isArray(parsed.eco.placedItems)) {
-      for (const rec of parsed.eco.placedItems) {
+    const items = Array.isArray(parsed.eco.placedItems) ? parsed.eco.placedItems : [];
+    // The real builds already recorded exact bounds before batching. Reuse
+    // them to validate the save in placement order, without a second model
+    // and a third build of every fern, stone and piece of driftwood.
+    decorRig.clearAndRebuild(items);
+    const fits = aquascapeRig.placedBoxes.length === items.length &&
+      aquascapeRig.placedBoxes.every(({ bounds, surfaceOnly }, i) => {
+        const margin = surfaceOnly || getCatalogItem(items[i].id)?.category === 'plants' ? .085 : .055;
+        return bounds.min.x >= -INNER_HALF_W + margin && bounds.max.x <= INNER_HALF_W - margin &&
+          bounds.min.z >= -INNER_HALF_D + margin && bounds.max.z <= INNER_HALF_D - margin &&
+          !checkOverlapWithExisting(bounds, surfaceOnly, i);
+      });
+    if (fits) {
+      for (const rec of items) eco.recordPlacedItem(rec);
+    } else {
+      decorRig.clearAndRebuild([]);
+      for (const rec of items) {
         // Re-clamp saved placements strictly inside glass walls AND resolve any legacy overlap!
         const tmpGhost = decorRig.createGhostPreview(rec.id);
         const surf = rec.id === 'frogbit';
@@ -476,7 +498,15 @@ function tryLoadSavedGame(): boolean {
           }
         }
 
+        const fits = !checkOverlapWithExisting(_ghostBox, surf);
         releaseGhost(tmpGhost);
+        if (!fits) {
+          if (meta) {
+            eco.refundPlacement(meta);
+            eco.addJournalEntry('milestone', meta.name + ' no longer fits. Its full cost was returned.');
+          }
+          continue;
+        }
         const cleanRec: PlacedItemRecord = { id: rec.id, x: chosen.x, z: chosen.z, rotY: rec.rotY };
         const idx = eco.state.placedItems.length;
         decorRig.placeItemAt(cleanRec.id, cleanRec.x, cleanRec.z, cleanRec.rotY, false, idx);
@@ -485,7 +515,7 @@ function tryLoadSavedGame(): boolean {
     }
     if (Array.isArray(parsed.creatures)) {
       for (const cr of parsed.creatures) {
-        creaturesRig.addCreature(cr.speciesId, cr);
+        if (getCatalogItem(cr.speciesId)?.category === 'fauna') creaturesRig.addCreature(cr.speciesId, cr);
       }
       eco.syncFaunaCounts(creaturesRig.getFaunaCounts());
     }
@@ -536,6 +566,8 @@ function applyWindowScene(ws: WindowSceneId, silent = false) {
 
 function applyMood(moodId: MoodId) {
   currentMood = moodId;
+  document.body.classList.toggle('mood-lamp', moodId === 'lamp');
+  document.querySelectorAll<HTMLButtonElement>('.mood-btn').forEach(b => b.classList.toggle('active', b.dataset.mood === moodId));
   const m = MOODS[moodId];
   scene.background = new THREE.Color(m.bgColor);
   scene.fog = new THREE.Fog(m.fogColor, 16.0, 54.0);
@@ -623,6 +655,8 @@ const hud = createHud(eco, {
       selectedCreatureId = welcomed.id;
       followSelected = false;
       creaturesRig.setSelectedCreature(welcomed.id);
+      // Keep the adoption list open for building a shoal. On narrow screens
+      // the selected resident's field card appears when the drawer closes.
       hud.renderCreatureCard(creaturesRig.getCreatureSnapshot(welcomed.id, eco.state), false);
       hud.showToast(`Welcomed ${welcomed.name} (${item.name})!`);
       hud.refreshEcosystem(eco);
@@ -695,7 +729,8 @@ const hud = createHud(eco, {
     saveGameNow();
   },
   onNewTank() {
-    window.localStorage.removeItem(SAVE_KEY);
+    window.localStorage.removeItem(saveKey(activeHabitat));
+    resetting = true;
     window.location.reload();
   },
   onInkStrength(val) {
@@ -861,7 +896,7 @@ canvas.addEventListener('pointerup', (e) => {
   // If currently placing a plant or ornament, clicking on the tank places it right there!
   if (activePlacement) {
     updatePlacementFromPointer(e.clientX, e.clientY);
-    confirmPlacement();
+    if (e.pointerType !== 'touch') confirmPlacement();
     return;
   }
 
@@ -982,6 +1017,7 @@ canvas.addEventListener('dblclick', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (document.querySelector('dialog[open]')) return;
   const k = e.key.toLowerCase();
   keysDown.add(k);
   if (activePlacement) {
@@ -1047,21 +1083,69 @@ window.addEventListener('resize', () => {
   inkPipeline.resize(w, h, dpr);
 });
 
-// Initialize Mood & Load Save or Fresh Empty Tank!
-applyMood('afternoon');
-const loaded = tryLoadSavedGame();
-applyTankTier(eco.state.tankTier, false);
-hud.setSoundEnabled(soundscape.isEnabled());
-if (!loaded) setExhibit(true);
-else hud.setStarterVisible(false);
-hud.refreshEcosystem(eco);
-
-setTimeout(() => {
-  waterRig.triggerRipple(0.12, -0.05, 0.85);
-  if (loaded) {
-    hud.showToast(`Welcome back · Day ${Math.floor(eco.state.dayCount)} of your Stillwater tank`);
+// Switching homes leaves the original save key and room upgrade path intact.
+// Only the open tank advances. Models and the WebGL context stay resident.
+function openAquarium(h?: Habitat) {
+  chooseHabitat(h?.id ?? null);
+  selectedCreatureId = selectedPlantId = selectedPlacedIndex = selectedDecorItem = null;
+  followSelected = cameraLerpActive = false;
+  camCycleIndex = 0;
+  hud.setCameraLabel('Diorama');
+  hud.closeGrowDrawer();
+  for (const id of ['style-panel','journal-panel','eco-popover']) document.getElementById(id)?.classList.add('hidden');
+  document.getElementById('btn-toggle-style')?.setAttribute('aria-expanded','false');
+  hud.renderCreatureCard(null, false);
+  creaturesRig.clearPreview();
+  decorRig.clearAndRebuild([]);
+  Object.assign(eco.state, createEcosystemEngine().state);
+  setTankDimensionsForTier(h?.tier ?? 1);
+  applyMood(h?.mood ?? 'afternoon');
+  applyWindowScene(h?.window ?? 'garden', true);
+  const loaded = tryLoadSavedGame();
+  if (!loaded && h) {
+    eco.loadSaveData({ hasStarted:true, tankTier:h.tier, oxygen:88, algae:23, clarity:92,
+      bioMaturity:75, vitality:85, harmony:82, plantHealth:96 });
+    for (const item of h.planting) eco.recordPlacedItem({...item});
+    eco.addJournalEntry('milestone',h.name + ' · ' + h.description);
   }
-}, 380);
+  exhibiting = !loaded && !h;
+  document.body.classList.toggle('exhibiting',exhibiting);
+  applyTankTier(eco.state.tankTier, false, loaded);
+  if (!loaded && h) {
+    for (const [id, count] of Object.entries(h.residents)) {
+      for (let n=0; n<count; n++) creaturesRig.addCreature(id as FaunaItemId);
+    }
+    eco.syncFaunaCounts(creaturesRig.getFaunaCounts());
+    saveGameNow();
+  }
+  if (exhibiting) showExhibit(decorRig, creaturesRig);
+  hud.setStarterVisible(exhibiting);
+  hud.refreshEcosystem(eco);
+  const label = h ? h.name + ' · ' + h.liters + 'L' : 'Stillwater';
+  document.title = label + ' — Living Aquarium';
+  document.getElementById('btn-new-tank')!.textContent = h ? 'Reset this habitat' : 'New Empty Tank';
+  document.getElementById('tank-label')!.textContent = h?.name ?? 'Tanks';
+  waterRig.triggerRipple(.12,-.05,.85);
+  if (loaded || h) hud.showToast(label + ' · Day ' + Math.floor(eco.state.dayCount));
+}
+
+const requested = chooseHabitat(new URLSearchParams(location.search).get('tank'));
+openAquarium(requested);
+hud.setSoundEnabled(soundscape.isEnabled());
+setupCollection(eco, h => {
+  if (activePlacement) cancelPlacement(true);
+  if (!saveGameNow()) {
+    hud.showToast('Storage is full or disabled. Your current aquarium is still open.');
+    return;
+  }
+  const url = new URL(location.href);
+  if (h) url.searchParams.set('tank',h.id);
+  else url.searchParams.delete('tank');
+  history.replaceState(null, '', url);
+  openAquarium(h);
+  soundscape.playChime();
+});
+window.addEventListener('pagehide',saveGameNow);
 
 // Animation & Ecosystem Loop
 const clock = new THREE.Clock();
@@ -1115,6 +1199,18 @@ function animate() {
   if (eco.state.hasStarted) {
     eco.setAvgHappiness(creaturesRig.getAverageHappiness());
     eco.update(dt);
+    if (activeHabitat && !eco.state.habitatComplete && !activePlacement && eco.state.harmony >= 80) {
+      const [id,count] = activeHabitat.goal;
+      if (eco.state.counts[id] >= count) {
+        eco.state.habitatComplete = true;
+        eco.state.vitality += 100;
+        const msg = activeHabitat.name + ' · Habitat goal complete! +100 Vitality';
+        eco.addJournalEntry('milestone',msg);
+        hud.showToast(msg);
+        soundscape.playChime();
+        saveGameNow();
+      }
+    }
   }
 
   if (followSelected && selectedCreatureId && creaturesRig.getCreaturePosition(selectedCreatureId, followPos)) {
@@ -1138,7 +1234,7 @@ function animate() {
   outsideWorld.update(elapsed, dt);
   // Subtle green algae tint & warm golden-amber botanical tea tannin tint from Almond Leaves
   waterRig.setAlgaeTint(Math.max(0, (eco.state.algae - 46) / 50));
-  waterRig.setTanninTint(Math.min(0.34, eco.state.counts.almondLeaf * 0.085));
+  waterRig.setTanninTint(Math.min(0.34, (activeHabitat?.tannin ?? 0) + eco.state.counts.almondLeaf * 0.085));
   waterRig.update(elapsed, dt);
   tankRig.setBiofilmHaze(Math.max(0, (eco.state.algae - 38) / 48));
   tankRig.update(dt);
@@ -1194,8 +1290,7 @@ function animate() {
   perfStats.geometries = renderer.info.memory.geometries;
   perfStats.textures = renderer.info.memory.textures;
   perfStats.placedItems = eco.state.placedItems.length;
-  const fc = creaturesRig.getFaunaCounts();
-  perfStats.creatures = fc.rasbora + fc.danio + fc.corydoras + fc.gourami + fc.shrimp + fc.blueShrimp + fc.snail;
+  perfStats.creatures = creaturesRig.getPickables().length;
   perfStats.framesMeasured += 1;
 }
 

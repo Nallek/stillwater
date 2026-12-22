@@ -1,3 +1,4 @@
+import { activeHabitat } from '../game/habitats';
 import * as THREE from 'three';
 
 export type TankTier = 1 | 2 | 3;
@@ -67,8 +68,16 @@ export let INNER_HALF_W = TANK_W * 0.5 - GLASS_THICK - 0.006;
 export let INNER_HALF_D = TANK_D * 0.5 - GLASS_THICK - 0.006;
 export let WATER_Y = TANK_TIERS[1].waterY;
 
+export function tankSpec(tier: TankTier): TankTierSpec {
+  const h = activeHabitat;
+  const base = TANK_TIERS[tier];
+  if (!h) return base;
+  return { ...base, width:h.width, height:h.height, depth:h.depth, waterY:h.height-.285, liters:h.liters,
+    name:h.name, shortName:h.liters+'L '+h.name, baseCap:h.baseCap };
+}
+
 export function setTankDimensionsForTier(tier: TankTier): TankTierSpec {
-  const spec = TANK_TIERS[tier];
+  const spec = tankSpec(tier);
   CURRENT_TANK_TIER = tier;
   TANK_W = spec.width;
   TANK_H = spec.height;
@@ -112,6 +121,18 @@ export function setTankDimensionsForTier(tier: TankTier): TankTierSpec {
     CAMERA_PRESETS.top.position.set(0.8, 6.85, 6.15);
     CAMERA_PRESETS.top.target.set(0.0, 2.0, 0.0);
   }
+  if (activeHabitat) {
+    const view = CAMERA_PRESETS.diorama;
+    const delta = (spec.height - TANK_TIERS[tier].height) * .5;
+    const tall = activeHabitat.id === 'lantern' || activeHabitat.id === 'lotus';
+    view.target.y += delta + (tall ? .13 : 0);
+    view.position.y += delta;
+    const clearance = {lantern:1.2, lotus:1.4, tea:.55, moon:.45}[activeHabitat.id] ?? 0;
+    view.position.z += Math.max(0,delta*2.9) + clearance;
+    CAMERA_PRESETS.top.position.y += Math.max(0,delta*2);
+    CAMERA_PRESETS.room.position.z += Math.max(0,delta*2);
+    CAMERA_PRESETS.fish.target.y += delta;
+  }
   return spec;
 }
 
@@ -138,7 +159,10 @@ export function sandHeightAt(x: number, z: number): number {
   const bank = THREE.MathUtils.smoothstep(channelDistance(x, z), .58, 1.76);
   const relief = bank * (.025 + .013 * Math.sin(x * 7.5 - z * 4.1))
     + .005 * Math.cos(z * 17.8 + Math.sin(x * 6.6) * 1.4 + x * 2.3);
-  return 0.202 + backSlope + sideMound + ripples + relief;
+  const h = activeHabitat;
+  const bankLift = h?.id === 'rapids' ? .115 * Math.abs(nz) + .045 * Math.sin(3*x+z) :
+    h?.id === 'moon' ? .24 * nx * nx : h?.id === 'tea' ? .09 * (1 - nx) : 0;
+  return 0.202 + backSlope + sideMound + ripples + relief + bankLift;
 }
 
 export type MoodId = 'morning' | 'afternoon' | 'golden' | 'lamp';

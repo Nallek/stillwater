@@ -1,3 +1,8 @@
+import { activeHabitat } from '../game/habitats';
+import { tankSpec } from '../scene/constants';
+import { faunaLoad, getCatalogItem as itemInfo, FaunaItemId } from '../game/catalog';
+import { isGuideFish } from '../game/fieldGuide';
+import { specimenPlate } from '../scene/freshwater';
 import { CatalogItemId, CATALOG, CatalogCategory, CatalogItem, PlaceableItemId, STARTER_CHOICES, getEffectiveMaxCount } from '../game/catalog';
 import { EcosystemEngine } from '../game/ecosystem';
 import { PlantSnapshot } from '../game/plants';
@@ -52,7 +57,7 @@ export interface HudController {
 }
 
 // Single illustrated plate shared by the starter, index, shop and field cards.
-const plate: Record<CatalogItemId, number> = {
+const plate: Partial<Record<CatalogItemId, number>> = {
   driftwood: 0, vallisneria: 1, lavaRock: 2, mossCushion: 3, javaFern: 4,
   anubias: 5, frogbit: 6, ludwigia: 7, riverStone: 8, almondLeaf: 9,
   quartzPebbles: 10, terracottaHide: 11, amphora: 12, snail: 13, shrimp: 14,
@@ -61,8 +66,13 @@ const plate: Record<CatalogItemId, number> = {
 
 function illustrate(el: HTMLElement, id: CatalogItemId) {
   if (el.dataset.specimen === id) return;
-  const index = plate[id];
   el.dataset.specimen = id;
+  if (isGuideFish(id)) {
+    el.style.background = 'center / contain no-repeat url(' + specimenPlate(id) + ')';
+    return;
+  }
+  el.style.removeProperty('background');
+  const index = plate[id]!;
   // Rows on the painted plate have slightly different baselines.
   const row = Math.floor(index / 5);
   el.style.backgroundPosition = `${(index % 5)*25}% ${[0.7, 34.5, 68.5, 99.5][row]}%`;
@@ -178,7 +188,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
   toggleHealthDeath.addEventListener('change', () => cb.onToggleHealthDeath(toggleHealthDeath.checked));
 
   document.getElementById('btn-new-tank')?.addEventListener('click', () => {
-    if (window.confirm('Start a fresh empty Stillwater tank? Your current tank will be cleared.')) {
+    if (window.confirm(activeHabitat ? 'Restore ' + activeHabitat.name + ' to its original layout? Only this habitat will be reset.' : 'Start a fresh empty Stillwater tank? Your current tank will be cleared.')) {
       cb.onNewTank();
     }
   });
@@ -190,6 +200,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       const cat = tab.dataset.cat as CatalogCategory | undefined;
       if (!cat) return;
       activeCategory = cat;
+      growList.scrollTop = 0;
       tabs.forEach((t) => t.classList.toggle('active', t === tab));
       renderGrowList();
     });
@@ -290,9 +301,50 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
   bindSlider('slider-grain', 'val-grain', cb.onPaperGrain);
   bindSlider('slider-sun', 'val-sun', cb.onSunStrength);
 
+  const filters = document.getElementById('fauna-filters')!;
+  const goal = document.getElementById('grow-goal')!;
+  let filter = 'all';
+  let lastRows = '';
+  const buttons = Array.from(filters.querySelectorAll('button'));
+  for (const button of buttons) button.addEventListener('click', () => {
+    filter = button.dataset.filter!;
+    buttons.forEach(b => b.setAttribute('aria-pressed',String(b === button)));
+    growList.scrollTop = 0;
+    renderGrowList();
+  });
+
   function renderGrowList() {
-    const items = CATALOG.filter((it) => it.category === activeCategory);
-    growList.innerHTML = '';
+    const s = eco.state;
+    goal.hidden = !activeHabitat;
+    if (activeHabitat) {
+      const [id, target] = activeHabitat.goal;
+      goal.textContent = s.habitatComplete ? '★ ' + activeHabitat.name + ' goal complete' :
+        '☆ ' + itemInfo(id)!.name + ' ' + s.counts[id] + '/' + target + ' · 80% Harmony · ✦ 100';
+    }
+    filters.hidden = activeCategory !== 'fauna';
+    const items = CATALOG.filter(it => {
+      if (it.category !== activeCategory) return false;
+      if (it.category !== 'fauna') return true;
+      if (filter === 'available') return eco.canAfford(it);
+      if (filter === 'new') return isGuideFish(it.id);
+      if (filter === 'residents') return s.counts[it.id] > 0;
+      return true;
+    });
+    // Leave the actual buttons in place between purchases. Rebuilding on every
+    // HUD tick would interrupt keyboard focus, taps and scrolling on phones.
+    const key = [activeCategory,filter,s.tankTier,s.capacity,s.bioload,
+      ...items.map(it => [it.id,s.counts[it.id],eco.isUnlocked(it),eco.canAfford(it)].join('/'))].join('|');
+    if (lastRows === key) return;
+    lastRows = key;
+    const scroll = growList.scrollTop;
+    growList.replaceChildren();
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'grow-empty';
+      empty.textContent = filter === 'residents' ? 'Your first resident is waiting in All.' :
+        'No adoptions available yet. Check All for care requirements.';
+      growList.append(empty);
+    }
 
     for (const item of items) {
       const count = eco.state.counts[item.id];
@@ -332,6 +384,9 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       } else if (!unlocked) {
         btn.textContent = 'Locked';
         btn.disabled = true;
+      } else if (item.category === 'fauna' && eco.state.bioload + faunaLoad(item.id as FaunaItemId) > eco.state.capacity + .0001) {
+        btn.textContent = 'At capacity';
+        btn.disabled = true;
       } else {
         btn.textContent = item.category === 'fauna' ? `✦ ${item.cost}` : `Place · ✦ ${item.cost}`;
         btn.disabled = !affordable;
@@ -344,6 +399,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       row.append(left, btn);
       growList.append(row);
     }
+    growList.scrollTop = scroll;
   }
 
   function showToast(msg: string) {
@@ -395,6 +451,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
   }
 
   let lastGrowRefresh = 0;
+  let lastJournalRefresh = 0;
 
   return {
     showToast,
@@ -426,7 +483,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
       (document.getElementById('hud-harmony')!).textContent = `${Math.round(s.harmony)}%`;
       (document.getElementById('hud-day')!).textContent = `Day ${Math.floor(s.dayCount)}`;
       (document.getElementById('eco-bioload')!).textContent = `${s.bioload.toFixed(1)} / ${s.capacity.toFixed(1)} cap`;
-      const tierLabel = s.tankTier === 3 ? '450L Living Wall' : s.tankTier === 2 ? '90L Panoramic' : '18L Cube';
+      const tierLabel = tankSpec(s.tankTier).shortName;
       (document.getElementById('eco-generations')!).textContent = `${tierLabel} · ${s.birthsTotal} born · ${s.passingsTotal} passed`;
 
       toggleAging.checked = s.settings.agingEnabled;
@@ -568,11 +625,20 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
         nextGoalEl.textContent = 'Colossal 450L Living Wall Gallery! Sculpt a lush wall-spanning paradise & raise thriving schools.';
       }
 
+      if (activeHabitat) {
+        const [id,needed] = activeHabitat.goal;
+        nextGoalEl.textContent = s.habitatComplete ? activeHabitat.name + ' · Habitat goal complete' :
+          'Goal · ' + itemInfo(id)!.name + ' (' + s.counts[id] + '/' + needed + ') and 80% Harmony for ✦ 100';
+      }
       const upTitle = document.getElementById('upgrade-title');
       const upDesc = document.getElementById('upgrade-desc');
       const upBtn = document.getElementById('btn-upgrade-vessel') as HTMLButtonElement | null;
       const nextUpgrade = engine.getNextUpgradeInfo();
-      if (!nextUpgrade) {
+      if (activeHabitat) {
+        if (upTitle) upTitle.textContent = activeHabitat.name + ' · ' + activeHabitat.type;
+        if (upDesc) upDesc.textContent = activeHabitat.description;
+        if (upBtn) upBtn.style.display = 'none';
+      } else if (!nextUpgrade) {
         if (upTitle) upTitle.textContent = '450L Living Wall Gallery Active';
         if (upDesc) upDesc.textContent = 'Full-wall 8.4m walnut & brass gallery aquarium with 3× capacity & twin lily pipes!';
         if (upBtn) {
@@ -593,7 +659,8 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
         lastGrowRefresh = now;
         renderGrowList();
       }
-      if (!journalPanel.classList.contains('hidden') && now - lastGrowRefresh > 450) {
+      if (!journalPanel.classList.contains('hidden') && now - lastJournalRefresh > 450) {
+        lastJournalRefresh = now;
         renderJournal(engine);
       }
     },

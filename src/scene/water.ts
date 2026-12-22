@@ -1,3 +1,4 @@
+import { activeHabitat } from '../game/habitats';
 import * as THREE from 'three';
 import { createLightAtlas, incidentGLSL } from './lightAtlas';
 import { CURRENT_TANK_TIER, GLASS_THICK, INNER_HALF_D, INNER_HALF_W, TANK_H, WATER_Y } from './constants';
@@ -370,6 +371,11 @@ export function createWaterSystem(): WaterRig {
         causticUniforms.uSunSlope.value.set(x / vertical, z / vertical);
       }
       baseDeep.set(deep);
+      if (activeHabitat) {
+        const dye = new THREE.Color(activeHabitat.tint);
+        baseTint.lerp(dye, .59);
+        baseDeep.lerp(dye.multiplyScalar(.34), .72);
+      }
       applyWaterColors();
       causticUniforms.uBeam.value.set(beam);
       causticUniforms.uCausticColor.value.set(caustic);

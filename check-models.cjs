@@ -111,6 +111,9 @@ for (let t of [1, 2, 3]) {
    const box=new T.Box3().setFromObject(ghost.userData.bodyObj)
    decor.placeItemAt(id,0,0,a,false,0)
    const real=sand.placedBoxes[0].box
+   const restored=sand.placedBoxes[0].bounds
+   close(restored.min.distanceTo(box.min),0)
+   close(restored.max.distanceTo(box.max),0)
    const diffs=[box.min.x-real.min.x,box.min.z-real.min.z,real.max.x-box.max.x,real.max.z-box.max.z]
    if(Math.max(...diffs)-Math.min(...diffs)>0.0001||Math.min(...diffs)<0||Math.abs(real.max.y-box.max.y)>.0001||Math.abs(real.min.y-box.min.y)>.0001)
       throw Error(`Tier ${t} placement preview differs for ${id}`)
@@ -121,7 +124,8 @@ for (let t of [1, 2, 3]) {
 }
 console.log('checked',checks,'rotated placements')
 const animals=from('creatures').createCreatures(sand,water)
-for (let id of ['shrimp','blueShrimp','snail','danio','gourami','corydoras','rasbora']){
+const { FAUNA_IDS } = require('./src/game/catalog.ts')
+for (const id of FAUNA_IDS){
  animals.addCreature(id)
  const obj=animals.group.children.at(-1)
  obj.position.set(0,0,0);obj.rotation.set(0,0,0);obj.scale.setScalar(1)
@@ -135,5 +139,116 @@ animals.clearPreview()
 if (animals.exportCreatures().length)throw Error('failed to clear preview')
 for (const rec of records) animals.addCreature(rec.speciesId,rec)
 assert.deepEqual(animals.exportCreatures().map(a=>a.speciesId),records.map(a=>a.speciesId))
-assert.equal(records.length,7)
+assert.equal(records.length,FAUNA_IDS.length)
 console.log('restored',records.length,'animals')
+
+const { HABITATS, chooseHabitat, saveKey } = require('./src/game/habitats.ts')
+const { getCatalogItem, getEffectiveMaxCount } = require('./src/game/catalog.ts')
+const { FIELD_GUIDE } = require('./src/game/fieldGuide.ts')
+const { createEcosystemEngine } = require('./src/game/ecosystem.ts')
+assert.equal(saveKey(), 'stillwater_save_v1')
+assert.equal(new Set([saveKey(),...HABITATS.map(saveKey)]).size,HABITATS.length+1)
+assert.equal(new Set(FAUNA_IDS).size,FAUNA_IDS.length)
+
+// Find enough free spots using the actual ghost size with a clearance margin.
+// A fresh aquarium should never require removing a starter piece to earn a star.
+function checkGoalRoom(h) {
+  const [id, target] = h.goal
+  const surfaceOnly = id === 'frogbit'
+  const pad = getCatalogItem(id).category === 'plants' ? .085 : .055
+  const ghost = decor.createGhostPreview(id)
+  const box = new T.Box3().setFromObject(ghost.userData.bodyObj)
+  const occupied = sand.placedBoxes.slice()
+  let need = target - occupied.filter(b=>b.id===id).length
+  assert.ok(need > 0, h.name + ' goal already finished')
+  for(let z=.92; need && z>-.95; z-=.04) {
+    for(let x=-c.INNER_HALF_W; need && x<c.INNER_HALF_W; x+=.04) {
+      const y = surfaceOnly ? c.WATER_Y+.008 : c.sandHeightAt(x,z)
+      const b = box.clone().translate(new T.Vector3(x,y,z))
+      if(b.min.x < -c.INNER_HALF_W+pad || b.max.x > c.INNER_HALF_W-pad ||
+         b.min.z < -c.INNER_HALF_D+pad || b.max.z > c.INNER_HALF_D-pad) continue
+      b.expandByVector(new T.Vector3(.03,0,.03))
+      if (occupied.some(({box:q,surfaceOnly:s})=>s===surfaceOnly
+        ? b.min.x<q.max.x && b.max.x>q.min.x && b.min.z<q.max.z && b.max.z>q.min.z
+        : b.intersectsBox(q))) continue
+      occupied.push({box:b,surfaceOnly})
+      need--
+    }
+  }
+  from('mergeUtils').disposeSubtreeGeometries(ghost)
+  assert.equal(need,0,h.name + ' needs more planting room for ' + id)
+}
+
+const featured = new Set()
+for(const h of HABITATS) {
+  chooseHabitat(h.id)
+  animals.clearPreview()
+  decor.clearAndRebuild([])
+  checkTier(h.tier)
+  decor.clearAndRebuild(h.planting)
+  assert.equal(sand.placedBoxes.length,h.planting.length)
+  assert.ok(validate(decor.group)>0)
+  for(const [i,{id,box:b,surfaceOnly}] of sand.placedBoxes.entries()) {
+    const pad = getCatalogItem(id).category === 'plants' ? .085 : .055
+    const label = h.name + ' ' + id
+    assert.ok(b.min.x>=-c.INNER_HALF_W+pad && b.max.x<=c.INNER_HALF_W-pad &&
+              b.min.z>=-c.INNER_HALF_D+pad && b.max.z<=c.INNER_HALF_D-pad, label + ' touches glass')
+    if(!surfaceOnly) assert.ok(b.max.y<c.WATER_Y-.015,label + ' above water')
+    const padded = b.clone().expandByVector(new T.Vector3(.015,0,.015))
+    for (const other of sand.placedBoxes.slice(0,i)) {
+      const q = other.box
+      const overlap = surfaceOnly === other.surfaceOnly
+        ? padded.min.x<q.max.x && padded.max.x>q.min.x && padded.min.z<q.max.z && padded.max.z>q.min.z
+        : padded.intersectsBox(q)
+      assert.ok(!overlap,label + ' intersects ' + other.id)
+    }
+  }
+  checkGoalRoom(h)
+  const sim = createEcosystemEngine()
+  sim.setMoodLight(h.mood)
+  sim.loadSaveData({hasStarted:true,tankTier:h.tier,oxygen:88,algae:23,clarity:92,bioMaturity:75,vitality:85,harmony:82,plantHealth:96})
+  for(const p of h.planting) sim.recordPlacedItem({...p})
+  const ids = []
+  for(const [id,n] of Object.entries(h.residents)) {
+    assert.ok(FAUNA_IDS.includes(id))
+    assert.ok(n <= getEffectiveMaxCount(getCatalogItem(id),h.tier))
+    for(let i=0;i<n;i++) ids.push(animals.addCreature(id).id)
+    featured.add(id)
+  }
+  animals.onTankTierChanged(h.tier)
+  sim.syncFaunaCounts(animals.getFaunaCounts())
+  assert.ok(sim.state.bioload <= sim.state.capacity)
+  assert.equal(sim.getNextUpgradeInfo(),null)
+  assert.ok(sim.canAfford(getCatalogItem(h.goal[0])))
+  animals.dropFood(0,0,3)
+  for(let i=0;i<90;i++) animals.update(i/30,1/30,sim.state)
+  for(const id of ids) {
+    const p = new T.Vector3()
+    assert.ok(animals.getCreaturePosition(id,p) && p.toArray().every(Number.isFinite))
+    const card = animals.getCreatureSnapshot(id,sim.state)
+    const guide = FIELD_GUIDE[card.speciesId]
+    if(guide) {
+      assert.equal(card.speciesName,guide.name)
+      assert.equal(card.preferences[0].status,'thriving')
+    }
+  }
+  sim.setAvgHappiness(82)
+  for(let i=0;i<2000;i++) sim.update(.1)
+  assert.equal(sim.state.imbalance,null,h.name+' '+sim.state.imbalance?.kind)
+  assert.ok(sim.state.harmony>=80,h.name+' harmony')
+  sim.state.habitatComplete = true
+  const saved = JSON.parse(JSON.stringify(sim.toSaveData()))
+  const reopened = createEcosystemEngine()
+  reopened.loadSaveData(saved)
+  for (const p of saved.placedItems) reopened.recordPlacedItem(p)
+  reopened.syncFaunaCounts(animals.getFaunaCounts())
+  assert.deepEqual(reopened.state.counts,sim.state.counts)
+  assert.equal(reopened.state.habitatComplete,true)
+  console.log(h.name, ids.length,'residents',h.planting.length,'placements', Math.round(sim.state.harmony)+'% harmony')
+}
+for(const id of Object.keys(FIELD_GUIDE)) assert.ok(featured.has(id),id+' missing from habitats')
+chooseHabitat(null)
+animals.clearPreview()
+decor.clearAndRebuild([])
+checkTier(1)
+assert.ok(createEcosystemEngine().getNextUpgradeInfo())

@@ -1,3 +1,4 @@
+import { activeHabitat } from '../game/habitats';
 import * as THREE from 'three';
 import { GLASS_THICK, INNER_HALF_D, INNER_HALF_W, TANK_D, TANK_H, TANK_W, TankTier, WATER_Y, sandHeightAt } from './constants';
 import { createWalnutTexture, seededRand } from './textures';
@@ -412,7 +413,44 @@ export function createTankGlass(): TankGlassRig {
     parent.add(lilyBell);
   }
 
+  // Spun-metal reading lamps over the open tanks. The uprights sit
+  // behind the rear pane so they never claim any planting space.
+  function readingLamp(frame: THREE.Group, x: number, radius: number) {
+    const h = TANK_H, rear = -TANK_D * .5 - .056;
+    const spine = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(x,h-.1,rear), new THREE.Vector3(x,h+.44,rear),
+      new THREE.Vector3(x,h+.66,rear+.17),new THREE.Vector3(x,h+.68,-.20),
+      new THREE.Vector3(x,h+.64,0), new THREE.Vector3(x,h+.53,0),
+    ]);
+    frame.add(new THREE.Mesh(new THREE.TubeGeometry(spine,28,.019,8),brassMat));
+    piece(frame,walnutDeepMat,x,h-.06,rear+.035,.18,.14,.165);
+    piece(frame,brassMat,x,h+.012,rear+.035,.19,.02,.17);
+    const lathe = (mat: THREE.Material, points:number[][]) => {
+      const g = new THREE.LatheGeometry(points.map(([r,y])=>new THREE.Vector2(r*radius,y)),40);
+      const m = new THREE.Mesh(g,mat);
+      m.position.set(x,h,0);
+      m.userData.skipOutline = mat !== walnutMat;
+      frame.add(m);
+    };
+    lathe(walnutMat,[[.96,.29],[1,.32],[.93,.36],[.7,.41],[.53,.49],[.32,.52],[.26,.56],[.02,.56]]);
+    lathe(brassMat,[[.93,.284],[1.015,.29],[1.015,.317],[.99,.32]]);
+    lathe(brassMat,[[.26,.531],[.3,.54],[.295,.574],[.025,.577]]);
+    lathe(ledStripMat,[[0,.26],[.53,.268],[.95,.298]]);
+    const gl = new THREE.PointLight('#fff3d4',1,6.4,1.5);
+    gl.position.set(x,h+.21,0);
+    growLights.push(gl);
+    vesselGroup.add(gl);
+  }
+
   function rebuildVessel(tier: TankTier) {
+    const h = activeHabitat;
+    walnutMat.color.set(h?.wood ?? '#fce3ca');
+    walnutMat.emissive.set(h?.wood ?? '#ffcfb2');
+    oakAccentMat.color.set(h?.wood ?? '#ffe8ba');
+    walnutDeepMat.color.set(h?.wood ?? '#ae8269').multiplyScalar(h ? .53 : 1);
+    walnutDeepMat.emissive.set(h?.wood ?? '#ba7255');
+    brassMat.color.set(h?.metal ?? '#e4aa5c');
+    ledStripMat.emissive.set(h?.light ?? '#ffebb8');
     tankSize.value.set(TANK_W, TANK_H, TANK_D);
     growLights.length = 0;
     bubbles.visible = tier > 1;
@@ -577,6 +615,65 @@ export function createTankGlass(): TankGlassRig {
     edgeLines.position.set(0, TANK_H * 0.5, 0);
 
     // A floating veneer foot with a slim brass reveal, clear of the sand cap.
+    if (h && h.id !== 'moon') {
+      const frame = new THREE.Group();
+      const front = TANK_D*.5 + .06;
+      const river = h.id === 'rapids', canopy = h.id === 'tea';
+      piece(frame,walnutMat,0,.069,0,TANK_W+.122,.117,TANK_D+.117);
+      for (const y of [.026,.118]) piece(frame,brassMat,0,y,0,TANK_W+.128,.009,TANK_D+.123);
+      for (const side of [-1,1]) {
+        const x = side*(TANK_W*.5-.085);
+        piece(frame,brassMat,x,.071,front,.053,.053,.009).rotation.z=Math.PI/4;
+        if (canopy || h.id === 'lotus') {
+          piece(frame,walnutMat,x+side*.096,TANK_H*.5,front-.032,.082,TANK_H,.082);
+          piece(frame,brassMat,x+side*.096,TANK_H*.5,front+.011,.01,TANK_H,.007);
+        }
+      }
+      lily(frame,0,.035,front+.003,.076);
+      if (canopy) {
+        // Cedar valance with stepped moulding and gold fan inlay.
+        for (const [y,band,reach,mat] of [
+          [-.034,.16,.159,walnutMat],[.055,.023,.178,brassMat],[.099,.066,.232,walnutDeepMat],
+          [-.109,.012,.17,brassMat],
+        ] as const) piece(frame,mat,0,TANK_H+y,0,TANK_W+reach,band,TANK_D+reach);
+        for (let i=-3;i<=3;i++) lily(frame,i*.59,TANK_H-.085,front+.024,.105);
+        piece(frame,ledStripMat,0,TANK_H-.119,0,TANK_W-.12,.015,.29);
+        for (const x of [-1,1]) {
+          const gl = new THREE.PointLight(h.light,1,6.4,1.5);
+          gl.position.set(x,TANK_H-.145,0);
+          growLights.push(gl);
+          vesselGroup.add(gl);
+        }
+      } else if (h.id==='sunset') {
+        // A low, open centre with two copper rails bridging the ends.
+        for (const side of [-1,1]) {
+          const x=side*(TANK_W*.5-.28);
+          for(const sign of [-1,1]) piece(frame,brassMat,x,TANK_H+.064,sign*(TANK_D*.5-.023),.122,.133,.057);
+          piece(frame,brassMat,x,TANK_H+.137,0,.137,.039,TANK_D+.034);
+          piece(frame,ledStripMat,x,TANK_H+.109,0,.105,.022,TANK_D-.087);
+          const gl = new THREE.PointLight(h.light,1,6.4,1.5);
+          gl.position.set(x,TANK_H+.07,0);
+          growLights.push(gl);
+          vesselGroup.add(gl);
+        }
+      } else {
+        const positions = river ? [-2.71,0,2.71] : h.id==='lotus' ? [-.84,.84] : [0];
+        for(const x of positions) readingLamp(frame,x,river ? .56 : .37);
+      }
+      if (tier>1) {
+        addDiffuser(frame,-1);
+        addLilyPipe(frame, INNER_HALF_W-.26,-1);
+      }
+      if (tier===3) {
+        addDiffuser(frame,1);
+        addLilyPipe(frame,-INNER_HALF_W+.46,1);
+      }
+      mergeGroupByMaterial(frame,{disposeSources:true});
+      vesselGroup.add(frame);
+      updateLights();
+      return;
+    }
+
     if (tier === 1) {
       const base = new THREE.Group();
       piece(base, walnutMat, 0, .034, 0, TANK_W + .076, .043, TANK_D + .076);
@@ -813,7 +910,7 @@ export function createTankGlass(): TankGlassRig {
     for (const light of growLights) {
       const gallery = growLights.length === 3;
       light.intensity = (gallery ? 2.65 : 1.65) * (1 + .83 * lampLevel);
-      light.color.set('#fff4d8').lerp(new THREE.Color('#c8faff'), lampLevel);
+      light.color.set(activeHabitat?.light ?? '#fff4d8').lerp(new THREE.Color('#c8faff'), lampLevel * (activeHabitat ? .22 : 1));
     }
     ledStripMat.emissiveIntensity = 1.45 + lampLevel * 1.1;
   }
