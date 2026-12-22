@@ -1,7 +1,7 @@
 import type { CatalogItem } from './catalog';
 import type { Colony, Formation } from './reef';
 
-export type Gait = 'drift' | 'hitch' | 'scuttle' | 'creep' | 'hover';
+export type Gait = 'drift' | 'hitch' | 'scuttle' | 'creep' | 'hover' | 'octopus' | 'moray' | 'ray' | 'shark';
 function animal(name:string, latin:string, color:string, gait:Gait, role:string,
   favorite:Colony|Formation, cost:number, load:number, scale:number, flow:number,
   names:string, activity:string, note:string) {
@@ -9,7 +9,48 @@ function animal(name:string, latin:string, color:string, gait:Gait, role:string,
 }
 
 // Dimensions, behaviour and stocking are tuned to the scale of the game.
+export const oceanStock = {
+  whale:[24000000,1], hammerhead:[2800000,2], blacktip:[2800000,3],
+  eagle:[320000,2], southern:[320000,2], ribbonRay:[320000,3],
+  giantPacific:[12000,1], blueRing:[12000,2], greenMoray:[48000,1], zebraMoray:[48000,2],
+} as const;
+export type OceanId=keyof typeof oceanStock;
+export function isOcean(id:string):id is OceanId {return Object.hasOwn(oceanStock,id);}
+export function volume(liters:number){
+  return liters.toLocaleString('en-US')+' L';
+}
+
 export const critters = {
+  whale: animal('Whale Shark','Rhincodon typus','#385f76','shark','Filter feeder','plate',215,24,3.12,1.25,
+    'Atlas','Sifting plankton on a long circuit',
+    'A broad mouth spans the front of the head. Study the constellation of white spots between the pale vertical bars and the long ridges along the flanks.'),
+  hammerhead: animal('Scalloped Hammerhead','Sphyrna lewini','#527274','shark','Open water','fan',128,11,1.81,1.25,
+    'Compass North','Banking around the reef',
+    'The leading edge of the wide head undulates between the eyes. Watch the long upper tail lobe as the shark turns.'),
+  blacktip: animal('Blacktip Reef Shark','Carcharhinus melanopterus','#977c61','shark','Reef cruiser','staghorn',96,7,1.23,1.25,
+    'Flint Kite Arrow','Patrolling the reef margin',
+    'A pale band separates the dark tip of the first dorsal fin from the warm grey back. Count five gill openings ahead of the pectoral fin.'),
+  eagle: animal('Spotted Eagle Ray','Aetobatus narinari','#355069','ray','Open water','arch',110,7,1.45,1.25,
+    'Skye Alto','Soaring on broad wingbeats',
+    'The spotted wings sweep past a long thread of a tail. The head projects beyond the wing roots and ends in a duckbill snout.'),
+  southern: animal('Southern Stingray','Hypanus americanus','#776855','ray','Sand flats','conch',82,5,1.32,1.25,
+    'Dune Silt','Gliding over pale sand',
+    'Scan the midline of the diamond-shaped disc for a row of small thorns. The paired openings immediately behind the eyes are spiracles.'),
+  ribbonRay: animal('Bluespotted Ribbontail Ray','Taeniura lymma','#cb9953','ray','Lagoon floor','clam',71,3,.98,1.25,
+    'Cobalt Dot Iris','Rippling the edges of its disc',
+    'Cobalt spots cover the oval disc and two blue stripes continue down the tail. Turn the model over to find five pairs of gill slits.'),
+  giantPacific: animal('Giant Pacific Octopus','Enteroctopus dofleini','#b04f2b','octopus','Rocky den','arch',94,6,1.44,.85,
+    'Ember','Feeling along the sand with eight arms',
+    'The skin rises in tiny peaks called papillae. Follow the paired rows of suckers into a curling tip or watch the mantle expand above the collar.'),
+  blueRing: animal('Greater Blue-ringed Octopus','Hapalochlaena lunulata','#e39b36','octopus','Reef crevices','rock',65,2,.57,.85,
+    'Indigo Cirrus','Probing a crevice',
+    'Look closely at the dark borders of the little blue rings. The eye has a narrow horizontal pupil and a raised rim of skin.'),
+  greenMoray: animal('Green Moray','Gymnothorax funebris','#88933b','moray','Reef crevices','arch',84,5,1.38,.85,
+    'Olive','Pumping water across its gills',
+    'The rhythmic gape moves water across the gills. A continuous dorsal fin follows the body as a bending wave travels back from the head.'),
+  zebraMoray: animal('Zebra Moray','Gymnomuraena zebra','#613625','moray','Rocky den','rock',79,4,1.04,.85,
+    'Clove Anise','Threading between outcrops',
+    'Look for small tubular nostrils at the blunt snout. Thin ivory bands wrap all the way around the dark body.'),
   pacific: animal('Pacific Seahorse','Hippocampus ingens','#ee9834','hitch','Seahorse','fan',46,1.5,1,.85,
     'Ginger Wisp Miel Chai','Sculling beside a sea fan',
     'A rippling fin on the back keeps this horse upright. Follow the broken gold ridges down the belly to the tightly wound tip of its tail.'),
@@ -53,10 +94,12 @@ export function isCritter(id:string):id is CritterId { return Object.hasOwn(crit
 
 export const critterItems: CatalogItem[] = critterIds.map(id=>{
   const c=critters[id];
-  const single=id==='mantis'||id==='cuttle';
+  const ocean=isOcean(id)?oceanStock[id]:undefined;
+  const single=ocean?ocean[1]===1:id==='mantis'||id==='cuttle';
   const flow=c.flow>1.5?'Surge':c.flow<1?'Gentle':'Rolling';
   return {id, category:'fauna', name:c.name, tagline:c.latin+' · '+c.role,
     effectText:c.role+' · '+flow+' flow'+(single?' · Solitary':''),
-    accentColor:c.color, cost:c.cost, maxCount:single?1:4,
-    requires:{minTankTier:2, minHarmony:60}, unlockHint:'Saltwater · 60% Harmony'};
+    accentColor:c.color, cost:c.cost, maxCount:ocean?ocean[1]:single?1:4,
+    requires:{minTankTier:ocean?3:2, minHarmony:60},
+    unlockHint:ocean?volume(ocean[0])+' ocean · 60% Harmony':'Saltwater · 60% Harmony'};
 });

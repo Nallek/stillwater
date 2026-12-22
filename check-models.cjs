@@ -184,7 +184,51 @@ function checkGoalRoom(h) {
   assert.equal(need,0,h.name + ' needs more planting room for ' + id)
 }
 
-const { critterIds } = require('./src/game/critters.ts')
+// Exercise the animated geometry itself, not just the hit spheres. Every
+// sucker must stay bound to its arm while the gallery model crawls and turns.
+const { critterIds, isOcean, oceanStock } = require('./src/game/critters.ts')
+const { makeCritter }=from('tideLife')
+for(const id of ['blueRing','giantPacific']){
+  const a=makeCritter(id,0),b=makeCritter(id,2)
+  const arms=a.root.getObjectByName('arms'),cups=a.root.getObjectByName('suckers')
+  assert.ok(arms.isSkinnedMesh && cups.skeleton===arms.skeleton)
+  assert.equal(arms.skeleton.bones.length,8*29)
+  assert.notEqual(arms.skeleton,b.root.getObjectByName('arms').skeleton)
+  assert.equal(arms.geometry,b.root.getObjectByName('arms').geometry)
+  for(const mesh of [arms,cups]) {
+    const {skinWeight:w,skinIndex:key,position:p}=mesh.geometry.attributes
+    assert.equal(w.count,p.count)
+    for(let i=0;i<w.count;i++){
+      close(w.getX(i)+w.getY(i)+w.getZ(i)+w.getW(i),1)
+      assert.equal(Math.floor(key.getX(i)/29),Math.floor(key.getY(i)/29))
+    }
+  }
+  const tips=Array.from({length:8},()=>new T.Box3())
+  const previous=Array.from({length:8},()=>new T.Vector3())
+  let maxJump=0,low=1,high=0
+  const p=new T.Vector3()
+  for(let frame=0;frame<450;frame++){
+    const t=frame/30
+    a.animate(t)
+    a.root.updateMatrixWorld(true)
+    for(let j=0;j<8;j++){
+      arms.getVertexPosition((j*73+72)*18,p)
+      tips[j].expandByPoint(p)
+      if(frame>0) maxJump=Math.max(maxJump,p.distanceTo(previous[j]))
+      previous[j].copy(p)
+      for(let k=0;k<72;k+=3){
+        arms.getVertexPosition((j*73+k)*18,p)
+        low=Math.min(low,p.y);high=Math.max(high,p.y)
+        assert.ok(p.toArray().every(Number.isFinite))
+        assert.ok(Math.hypot(p.x,p.z)<a.radius)
+      }
+    }
+  }
+  const excursion=Math.min(...tips.map(b=>b.getSize(p).length()))
+  console.log(id,'minimum arm excursion',excursion.toFixed(3),'maximum jump',maxJump.toFixed(3),'range',low.toFixed(3),high.toFixed(3))
+  assert.ok(excursion>.27 && maxJump<.13 && high>.15 && low>-.024)
+  a.dispose();b.dispose()
+}
 const { isMarine, colonyIds } = require('./src/game/reef.ts')
 const allItems = require('./src/game/catalog.ts').CATALOG
 const reefSeen = new Set()
@@ -225,11 +269,14 @@ for(const h of HABITATS) {
     assert.equal(sim.isUnlocked(item),false,item.name+' wrong habitat')
     assert.equal(sim.canAfford(item),false)
   }
+  for(const item of allItems.filter(it=>isOcean(it.id))){
+    assert.equal(sim.isUnlocked(item),!!h.ocean&&h.liters>=oceanStock[item.id][0],h.name+' admission '+item.id)
+  }
   const ids = []
   for(const [id,n] of Object.entries(h.residents)) {
     assert.equal(isMarine(id),!!h.sea)
     assert.ok(FAUNA_IDS.includes(id))
-    assert.ok(n <= getEffectiveMaxCount(getCatalogItem(id),h.tier))
+    assert.ok(n <= getEffectiveMaxCount(getCatalogItem(id),h.tier),h.name+' cap for '+id)
     for(let i=0;i<n;i++) ids.push(animals.addCreature(id).id)
     featured.add(id)
   }
@@ -284,7 +331,7 @@ for(const h of HABITATS) {
   assert.ok(sim.state.harmony>=80,h.name+' harmony')
   if(h.sea){
     assert.ok(sim.state.salinity>35 && sim.state.salinity<36.5)
-    assert.ok(sim.state.oxygen>=70)
+    assert.ok(sim.state.oxygen>=70,h.name+' oxygen '+sim.state.oxygen)
     sim.state.current=.85
     sim.state.actinic=!sim.state.actinic
     sim.state.salinity=36.8

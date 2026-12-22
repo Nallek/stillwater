@@ -26,6 +26,16 @@
     </svg>
     <div id="app">
       <canvas id="scene-canvas"></canvas>
+      <button type="button" id="enter-dive" class="paper-card">
+        <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6Q7 3 12 5Q17 3 21 6L22 13Q21 18 15 16L12 12L9 16Q3 18 2 13Z M5 20Q12 23 19 20"/></svg>
+        Dive in
+      </button>
+      <div id="dive-tools" role="group" aria-label="Ocean tour">
+        <button id="prev-dive" aria-label="Previous species">‹</button>
+        <div aria-live="polite"><strong id="dive-name"></strong><small id="dive-latin"></small></div>
+        <button id="next-dive" aria-label="Next species">›</button>
+        <button id="exit-dive">Surface</button>
+      </div>
       <div id="studio-tools" class="paper-card" hidden role="toolbar" aria-label="Postcard camera">
         <button class="mini-btn" id="freeze" aria-pressed="false">Freeze</button>
         <button class="mini-btn buy" id="shutter">Take postcard</button>
@@ -231,7 +241,8 @@
           <button aria-label="Close aquariums" id="close-collection">×</button>
         </header>
         <nav class="shelf-nav" aria-label="Aquarium sets">
-          <button aria-pressed="true" data-set="sea">Saltwater</button>
+          <button aria-pressed="true" data-set="ocean">Ocean halls</button>
+          <button aria-pressed="false" data-set="sea">Saltwater</button>
           <button aria-pressed="false" data-set="wild">Wild Gardens</button>
           <button aria-pressed="false" data-set="classic">Original six</button>
           <button aria-pressed="false" data-set="all">All tanks</button>
@@ -293,11 +304,11 @@
           <button class="mood-btn" data-mood="morning">Morning</button>
           <button class="mood-btn active" data-mood="afternoon">Afternoon</button>
           <button class="mood-btn" data-mood="golden">Golden</button>
-          <button class="mood-btn" data-mood="lamp">Desk Lamp</button>
+          <button class="mood-btn" data-mood="lamp">Lamplight</button>
         </div>
 
-        <div class="section-label" style="margin-top: 4px">Window Scene</div>
-        <div class="mood-grid">
+        <div class="section-label home-only" style="margin-top: 4px">Window Scene</div>
+        <div class="mood-grid home-only">
           <button class="window-btn mood-btn active" data-window="garden">Sunlit Garden</button>
           <button class="window-btn mood-btn" data-window="autumn">Autumn Maple</button>
           <button class="window-btn mood-btn" data-window="rain">Rainy Day</button>
@@ -363,7 +374,7 @@
           <p>You’re viewing a sample tank. Pick one free item to place in your own empty aquarium.</p>
         </div>
         <div id="starter-options" class="starter-grid"></div>
-        <button id="browse-tanks">Explore 4 saltwater reefs &amp; 10 planted tanks <span aria-hidden="true">→</span></button>
+        <button id="browse-tanks">Explore 5 ocean halls, 8 reefs &amp; 10 planted tanks <span aria-hidden="true">→</span></button>
       </section>
 
       <!-- Interactive 3D Placement & Rotation Bar -->

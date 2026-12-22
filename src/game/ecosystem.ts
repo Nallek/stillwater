@@ -1,5 +1,6 @@
 import { colonies, colonyIds, formations, formationIds, isMarine, flowScore } from './reef';
 import { gardenPlants, gardenStones, GARDEN_PLANTS, GARDEN_STONES } from './garden';
+import { isOcean, oceanStock } from './critters';
 import { activeHabitat } from './habitats';
 import { MoodId, tankSpec } from '../scene/constants';
 import {
@@ -197,6 +198,7 @@ export function createEcosystemEngine(): EcosystemEngine {
 
   function isUnlocked(item: CatalogItem): boolean {
     if (isMarine(item.id) !== !!activeHabitat?.sea) return false;
+    if (isOcean(item.id) && (activeHabitat?.liters ?? 0) < oceanStock[item.id][0]) return false;
     if (!state.hasStarted) return false;
     if (!item.requires) return true;
     const r = item.requires;
@@ -476,11 +478,13 @@ export function createEcosystemEngine(): EcosystemEngine {
       const tierO2Bonus = state.tankTier === 3 ? 11 : state.tankTier === 2 ? 6.5 : 0;
       const effectiveLight = state.tankTier >= 2 ? Math.max(lightFactor, 0.88) : lightFactor;
       const exchange = sea ? 17+state.current*6 : activeHabitat ? (activeHabitat.flow - 1) * 6 : 0;
+      // Public exhibits have larger circulation loops than the home gallery.
+      const respiration = state.bioload * 2.7 * (activeHabitat?.ocean ? 65 / activeHabitat.baseCap : 1);
       const targetO2 = Math.min(
         100,
         Math.max(
           20,
-          50 + exchange + tierO2Bonus + plantPower * 5.2 * effectiveLight + state.recentAeration * 22 - state.bioload * 2.7
+          50 + exchange + tierO2Bonus + plantPower * 5.2 * effectiveLight + state.recentAeration * 22 - respiration
         )
       );
       state.oxygen += (targetO2 - state.oxygen) * clampedDt * 0.35;

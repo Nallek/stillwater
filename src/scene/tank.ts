@@ -454,7 +454,7 @@ export function createTankGlass(): TankGlassRig {
     ledStripMat.emissive.set(h?.light ?? '#ffebb8');
     tankSize.value.set(TANK_W, TANK_H, TANK_D);
     growLights.length = 0;
-    bubbles.visible = tier > 1;
+    bubbles.visible = tier > 1 && !h?.ocean;
     bubbleGeo.setDrawRange(0, bubblesPerSide * (tier - 1));
     bubbleMat.uniforms.uLevel.value = WATER_Y - .014;
     vesselGroup.traverse(obj => { if (obj instanceof THREE.Line) obj.geometry.dispose() });
@@ -616,6 +616,27 @@ export function createTankGlass(): TankGlassRig {
     edgeLines.position.set(0, TANK_H * 0.5, 0);
 
     // A floating veneer foot with a slim brass reveal, clear of the sand cap.
+    if(h?.ocean){
+      // A recessed public aquarium window with a low slate plinth and
+      // narrow illuminated reveals. The central opening stays unobstructed.
+      const frame=new THREE.Group(),w=TANK_W,d=TANK_D,z=d*.5+.078;
+      for(const y of [-.12,TANK_H+.056]){
+        piece(frame,walnutDeepMat,0,y,0,w+.34,.422,d+.25);
+        piece(frame,walnutMat,0,y+.016,0,w+.37,.287,d+.33);
+        piece(frame,brassMat,0,y-.091,0,w+.381,.017,d+.34);
+        piece(frame,ledStripMat,0,y+.118,0,w+.372,.009,d+.344);
+      }
+      for(const s of [-1,1])for(const q of [-1,1]){
+        const x=s*(w*.5+.041);
+        piece(frame,walnutMat,x,TANK_H*.5,q*z,.22,TANK_H,.176);
+        piece(frame,brassMat,x-s*.074,TANK_H*.5,q*(z+.089),.017,TANK_H,.012);
+        for(let j=1;j<TANK_H*2;j++)piece(frame,brassMat,x,.5*j,q*(z+.09),j%2?.045:.085,.012,.01);
+      }
+      mergeGroupByMaterial(frame,{disposeSources:true});
+      vesselGroup.add(frame);
+      updateLights();
+      return;
+    }
     if (h && h.id !== 'moon') {
       const frame = new THREE.Group();
       const front = TANK_D*.5 + .06;

@@ -73,7 +73,9 @@ export function tankSpec(tier: TankTier): TankTierSpec {
   const base = TANK_TIERS[tier];
   if (!h) return base;
   return { ...base, width:h.width, height:h.height, depth:h.depth, waterY:h.height-.285, liters:h.liters,
-    name:h.name, shortName:h.liters+'L '+h.name, baseCap:h.baseCap };
+    name:h.name, shortName:h.liters.toLocaleString('en-US')+' L '+h.name, baseCap:h.baseCap,
+    maxCamDist:h.ocean?h.width*2.37:base.maxCamDist,
+    shadowHalfExtent:h.ocean?h.width*.74:base.shadowHalfExtent };
 }
 
 export function setTankDimensionsForTier(tier: TankTier): TankTierSpec {
@@ -122,6 +124,21 @@ export function setTankDimensionsForTier(tier: TankTier): TankTierSpec {
     CAMERA_PRESETS.top.target.set(0.0, 2.0, 0.0);
   }
   if (activeHabitat) {
+    if(activeHabitat.ocean){
+      const w=spec.width,z=spec.depth*.5,y=spec.height*.5;
+      const views=CAMERA_PRESETS;
+      views.diorama.position.set(0,y*1.37,z+w*.96);
+      views.diorama.target.set(0,y*.98,0);
+      views.room.position.set(w*.42,y*1.88,z+w*1.04);
+      views.room.target.set(0,y,0);
+      views.shrimp.position.set(-w*.12,1.34,z+1.6);
+      views.shrimp.target.set(-w*.14,.59,.14);
+      views.fish.position.set(w*.17,y*1.17,z+1.74);
+      views.fish.target.set(-w*.08,y*.96,.33);
+      views.top.position.set(.2,w*1.13,w*.215);
+      views.top.target.set(0,y*.48,0);
+      return spec;
+    }
     const view = CAMERA_PRESETS.diorama;
     const delta = (spec.height - TANK_TIERS[tier].height) * .5;
     const tall = activeHabitat.id === 'lantern' || activeHabitat.id === 'lotus';
@@ -166,6 +183,7 @@ export function sandHeightAt(x: number, z: number): number {
     const crest = THREE.MathUtils.smoothstep(-nz + .098 * Math.sin(2.6*x), .04, .84);
     const knoll = .5 + .5 * Math.cos(2.28*x + z + h.width);
     const lift = CURRENT_TANK_TIER === 3 ? .38 : .235;
+    if(h.ocean)return .238+backSlope+sideMound+.16*ripples+.27*relief+crest*(.12+.36*knoll);
     return .202 + backSlope + sideMound + .58*ripples + relief + crest * (.057 + lift * knoll);
   }
   const bankLift = h?.id === 'rapids' ? .115 * Math.abs(nz) + .045 * Math.sin(3*x+z) :

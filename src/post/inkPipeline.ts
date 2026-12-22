@@ -155,9 +155,13 @@ export function createInkPipeline(
           // Stronger far-field scatter on the reef keeps the room soft
           // while preserving the orange and red markings on nearby fish.
           density*=1.+uSea*((1.-submerged)*(.62+.6*uReefLight)-.41*submerged);
+          // Preserve colour over the much longer sightlines in public exhibits.
+          float ocean=smoothstep(2.14,3.,uHalfSize.y);
+          density*=mix(1.,.26+.15*submerged,ocean);
           vec3 clarity=exp(-extinction*len*density);
           vec3 scatter=mix(uDeep*vec3(.26,.37,.47),uTint*vec3(.49,.82,.85),height*height);
           scatter=mix(scatter,vec3(.009,.028,.258)*(1.+height*height*1.9),uReefLight*.78);
+          scatter=mix(scatter,mix(vec3(.001,.012,.042),uTint*.32,height*height),ocean*.89);
           vec3 waterCol=col*clarity+scatter*(1.-clarity);
           if(sun>0.){
             // Integrate a few samples along the actual path through water.
@@ -172,7 +176,7 @@ export function createInkPipeline(
               float beam=smoothstep(.49,.89,field.g)*(.18+1.17*field.b);
               rays+=beam*(.09+.91*h*h)*(.89+.76*field.r);
             }
-            waterCol+=uBeam*(.2*rays)*sun*(1.-exp(-1.12*len))*.68*(1.-.54*submerged);
+            waterCol+=uBeam*(.2*rays)*sun*(1.-exp(-1.12*len))*.68*(1.-.54*submerged)*(1.-.69*ocean);
           }
           return waterCol;
         }
@@ -267,6 +271,9 @@ export function createInkPipeline(
         // Depth-aware painterly soft-focus for the distant 3D garden outside the window
         // (keeps foreground tank, Potato & wooden window frame razor-crisp while softening background edges!)
         float bgBlurAmt = smoothstep(8.4, 15.5, centerD) * 0.52;
+        #ifdef AQUARIUM
+          bgBlurAmt*=1.-smoothstep(2.14,3.,uHalfSize.y);
+        #endif
         if (bgBlurAmt > 0.01) {
           vec3 softAcc = baseCol;
           float wSum = 1.0;

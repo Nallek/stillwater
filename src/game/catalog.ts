@@ -1,4 +1,4 @@
-import { CritterId, critterItems, critters, isCritter } from './critters';
+import { CritterId, critterItems, critters, isCritter, isOcean } from './critters';
 import { Colony, Formation, reefItems } from './reef';
 import { gardenItems, GardenPlant, GardenStone } from './garden';
 import { FIELD_GUIDE, GuideId, guideEntries, isGuideFish } from './fieldGuide';
@@ -342,6 +342,7 @@ export function getCatalogItem(id: CatalogItemId): CatalogItem | undefined {
 }
 
 export function getEffectiveMaxCount(item: CatalogItem, tankTier: 1 | 2 | 3): number {
+  if (isOcean(item.id)) return item.maxCount;
   if (isCritter(item.id) && item.maxCount === 1) return 1;
   if (isGuideFish(item.id) && FIELD_GUIDE[item.id].company === 1) return 1;
   if (tankTier === 3) return Math.round(item.maxCount * 3);

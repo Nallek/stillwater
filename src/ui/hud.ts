@@ -1,4 +1,4 @@
-import { isCritter } from '../game/critters';
+import { isCritter, isOcean, oceanStock } from '../game/critters';
 import { isMarine, isColony, isReefFish } from '../game/reef';
 import { FIELD_GUIDE } from '../game/fieldGuide';
 import { gardenPlants } from '../game/garden';
@@ -321,6 +321,7 @@ export function createHud(eco: EcosystemEngine, cb: HudCallbacks): HudController
     filters.hidden = activeCategory !== 'fauna';
     const items = CATALOG.filter(it => {
       if (isMarine(it.id)!==!!activeHabitat?.sea)return false;
+      if (isOcean(it.id) && (activeHabitat?.liters??0)<oceanStock[it.id][0])return false;
       if (it.category !== activeCategory) return false;
       if (it.category !== 'fauna') return true;
       if (filter === 'available') return eco.canAfford(it);

@@ -227,7 +227,7 @@ export function createAquascape(waterRig: WaterRig): AquascapeRig {
 
     const rand = seededRand(1528);
     let count = 0;
-    const density = Math.floor(1230 * INNER_HALF_W);
+    const density = Math.min(chips.instanceMatrix.count, Math.floor(1230 * INNER_HALF_W));
     let clusterX = 0, clusterZ = 0;
     for (let i = 0; i < density; i++) {
       if (i % 15 === 0) {

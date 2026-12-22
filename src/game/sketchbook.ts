@@ -17,7 +17,9 @@ export const grounds = [
   { name:'Sea glass', color:'#56d9db', needed:50 },
   { name:'Pearl', color:'#f4deff', needed:64 },
   { name:'Papaya', color:'#ffb882', needed:70 },
-  { name:'Moon jelly', color:'#98d9ff', needed:subjects.length },
+  { name:'Moon jelly', color:'#98d9ff', needed:76 },
+  { name:'Abalone', color:'#abd2c7', needed:81 },
+  { name:'Black pearl', color:'#47536b', needed:subjects.length },
 ];
 
 export const BOOK_KEY = 'stillwater_sketchbook_v1';

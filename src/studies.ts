@@ -1,7 +1,8 @@
 // Specimen review at /models.html. Uses the actual rigs without touching saves.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { isCritter } from './game/critters';
+import { seaTime } from './scene/pigment';
+import { isCritter, isOcean } from './game/critters';
 import { studyAngles } from './scene/tideLife';
 import { reefFish, isMarine } from './game/reef';
 import { gardenItems } from './game/garden';
@@ -45,6 +46,9 @@ const names: Record<string, string> = {
   frogbit: 'Limnobium laevigatum', ludwigia: 'Ludwigia repens'
 };
 const groups = {
+  Sharks: CATALOG.filter(x=>['blacktip','hammerhead','whale'].includes(x.id)),
+  Rays: CATALOG.filter(x=>['eagle','southern','ribbonRay'].includes(x.id)),
+  Dens: CATALOG.filter(x=>['giantPacific','blueRing','greenMoray','zebraMoray'].includes(x.id)),
   Fish: CATALOG.filter(x => ['rasbora', 'danio', 'gourami', 'corydoras'].includes(x.id)),
   Shoals: CATALOG.filter(x => GUIDE_IDS.slice(0, 7).some(id => id === x.id)),
   Showpieces: CATALOG.filter(x => GUIDE_IDS.slice(7,14).some(id => id === x.id)),
@@ -67,7 +71,7 @@ let potato: CatRig | undefined;
 let portrait = false, flowing = false;
 let closeEye:THREE.Vector3|undefined;
 let eyeRange=.47;
-const eyeSubjects = ['cuttle','mantis','pacific','cardinal','wrasse','mandarin','panda','discus','betta','shark'];
+const eyeSubjects = ['cuttle','giantPacific','greenMoray','hammerhead','ribbonRay','mantis','pacific','cardinal','wrasse','mandarin','panda','discus','betta','shark'];
 const eyeList = eyeSubjects.map(id=>CATALOG.find(item=>item.id===id)!);
 const studio = new THREE.Group();
 let shelf: THREE.Mesh;
@@ -118,7 +122,7 @@ function fit() {
   orbit.target.set(0, 0, 0);
   const single = items.length === 1;
   const flat = !!items[0].userData.wide;
-  const extent = single ? (flat ? .74 : 1.05) : rows * 1.015;
+  const extent = single ? (items[0].userData.octopus ? .694 : flat ? .74 : 1.05) : rows * 1.015;
   caption.style.top = innerWidth<=1680 ? header.offsetTop+header.offsetHeight+6+'px' : '';
   const room = Math.max(.42, 1 - (header.offsetHeight + nav.offsetHeight + 70) / innerHeight);
   camera.position.set(0, 0, Math.max(extent / room, columns * 1.11 / camera.aspect) * 1.94);
@@ -144,6 +148,8 @@ function clearDisplay() {
 function display(list: CatalogItem[], study=false) {
   clearDisplay();
   portrait = false;
+  const natural=list.some(item=>item.category==='fauna');
+  pipeline.setParams({inkStrength:natural?.09:.32,inkWobble:natural?.04:.23,paperGrain:natural?.05:.19,warmth:natural?.05:.32});
   flowing = list.some(item => isCritter(item.id) || ['magnifica','bubbletip','torch'].includes(item.id));
   lastTime = 0;
   caption.textContent = list.length === 1
@@ -171,6 +177,7 @@ function display(list: CatalogItem[], study=false) {
       animal.position.set(0, 0, 0);
       animal.rotation.set(0, -Math.PI * 0.5, 0);
       if(isCritter(item.id)){
+        if(isOcean(item.id))animal.scale.setScalar(1);
         const [tilt,yaw]=studyAngles(item.id);
         animal.rotation.y=yaw;
         pivot.rotation.x=tilt;
@@ -190,16 +197,22 @@ function display(list: CatalogItem[], study=false) {
     });
     const size = bounds.getSize(new THREE.Vector3());
     root.userData.wide = size.y < size.x * .57;
+    root.userData.octopus=item.id==='giantPacific'||item.id==='blueRing';
     pivot.position.copy(bounds.getCenter(new THREE.Vector3())).negate();
     root.add(pivot);
-    root.scale.setScalar(0.95 / Math.max(size.x, size.y, size.z, 0.01));
+    const reach=item.id==='giantPacific'||item.id==='blueRing'?1.86:0;
+    root.scale.setScalar(0.95 / Math.max(size.x, size.y, size.z, reach, .01));
     models.add(root);
     if(study){
       root.updateMatrixWorld(true);
       eyeRange=item.id==='cuttle'?.88:item.id==='mantis'?.79:item.id==='pacific'?.65:.48;
       const eye=root.getObjectByName('fishEyes') as THREE.Mesh | undefined;
       const stalk=root.getObjectByName('leftEye');
-      if(eye){
+      const subject=pivot.children[0];
+      if(subject.userData.focus){
+        closeEye=subject.localToWorld(new THREE.Vector3().fromArray(subject.userData.focus));
+        eyeRange=item.id==='giantPacific'?.51:item.id==='hammerhead'?.72:.53;
+      }else if(eye){
         const p=eye.geometry.attributes.position;
         closeEye=eye.localToWorld(new THREE.Vector3(p.getX(0),p.getY(0),p.getZ(0)));
       }else if(stalk)closeEye=stalk.getWorldPosition(new THREE.Vector3());
@@ -223,6 +236,7 @@ const poseLabels: Record<CatActivity, string> = {
 const poseButtons = new Map<CatActivity, HTMLButtonElement>();
 const catTab = button('Potato', header, showPotato);
 function showPotato() {
+  pipeline.setParams({inkStrength:.45,inkWobble:.35,paperGrain:.28,warmth:.18});
   clearDisplay();
   portrait = true;
   flowing = false;
@@ -291,6 +305,7 @@ function invalidate() {
       elapsed += dt;
       lastTime = now;
       water.update(elapsed, dt);
+      seaTime.value=elapsed;
       animals.animateStudies(elapsed);
     }
     pipeline.render(scene, camera, elapsed);

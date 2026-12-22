@@ -1,4 +1,5 @@
-import { CritterId, critters, critterIds, isCritter } from '../game/critters';
+import { CritterId, critters, critterIds, isCritter, isOcean } from '../game/critters';
+import { scales } from './pigment';
 import { makeCritter, placeCritter, updateTide } from './tideLife';
 import { activeHabitat } from '../game/habitats';
 import * as THREE from 'three';
@@ -88,6 +89,7 @@ export interface CreaturesRig {
     opts?: Partial<SavedCreatureRecord> & { spawnNear?: THREE.Vector3 }
   ) => { id: string; name: string };
   exportCreatures: () => SavedCreatureRecord[];
+  oceanSubjects: () => {speciesId:CritterId,id:string}[];
   getFaunaCounts: () => Record<FaunaItemId, number>;
   dropFood: (x?: number, z?: number, count?: number) => void;
   spawnBubbleBurst: (x: number, y: number, z: number, count?: number) => void;
@@ -1581,17 +1583,18 @@ function getFishSpeciesAssets(species: SwimmerId): FishSpeciesAssets {
   const finTex = fresh ? freshwaterMap(species, 'fin') : getFishFinTexture(species);
 
   const hueVariants = [-0.018, 0, 0.018];
+  const {nose, gill} = fresh ? forms[species] : bodies[species];
   const bodyMats = hueVariants.map((h) => {
     const tint = new THREE.Color('#ffffff').offsetHSL(h * 0.65, 0.02, h * 0.2);
-    return new THREE.MeshStandardMaterial({
+    return scales(new THREE.MeshStandardMaterial({
       map: bodyTex,
       emissiveMap: bodyTex,
       emissive: fresh ? '#d6efff' : isDanio ? '#84bfff' : isCory ? '#b5e3ce' : '#ffab48',
-      emissiveIntensity: 0.22,
+      emissiveIntensity: 0.108,
       color: tint,
       roughness: isDanio ? 0.24 : isGourami ? 0.26 : 0.30,
       metalness: isDanio ? 0.16 : isGourami ? 0.14 : 0.08,
-    });
+    }), (gill-nose)*.001, isReefFish(species)||isCory);
   });
   const finMats = hueVariants.map((h) => {
     const tint = new THREE.Color('#ffffff').offsetHSL(h * 0.65, 0.02, h * 0.2);
@@ -1616,7 +1619,6 @@ function getFishSpeciesAssets(species: SwimmerId): FishSpeciesAssets {
 
   const surface = new THREE.Mesh(bodyGeo, bodyMats[0]);
   const eyesGeo = buildEyes(species,surface);
-  const {nose, gill} = fresh ? forms[species] : bodies[species];
   const ray = new THREE.Raycaster();
   const staticFinParts: THREE.BufferGeometry[] = [];
 
@@ -2266,6 +2268,10 @@ export function createCreatures(
       const baseScale=info.scale*(.94+(tide.length%3)*.044);
       const hitMesh=makeHitSphere(rig.radius,identity.id);
       if(rig.floor) hitMesh.scale.y=rig.above*.71;
+      if(info.gait==='octopus')hitMesh.scale.set(.62,.38,.62);
+      if(info.gait==='shark')hitMesh.scale.set(.32,.24,1.05);
+      if(info.gait==='ray')hitMesh.scale.set(species==='eagle'?.8:species==='southern'?.56:.42,.18,.44);
+      if(info.gait==='moray')hitMesh.scale.set(.237,.261,1.03);
       if(info.gait==='hitch')hitMesh.scale.set(.135,.326,.163);
       hitMesh.position.y=rig.floor?rig.above*.36:0;
       rig.root.scale.setScalar(getGrowthScale(ageDays,baseScale));
@@ -3030,11 +3036,15 @@ export function createCreatures(
   return {
     group,
     addCreature,
+    oceanSubjects(){
+      return tide.filter((a,i)=>isOcean(a.speciesId)&&i===tide.findIndex(b=>a.speciesId===b.speciesId));
+    },
     animateStudies(time) {
       for(const animal of tide)animal.animate(time);
     },
     clearPreview() {
       // The meshes reuse the species caches. Remove only their scene instances.
+      for (const animal of tide) animal.dispose?.();
       for (const list of [fishes, shrimps, snails, tide]) {
         for (const animal of list) group.remove(animal.root);
         list.length = 0;
@@ -3256,6 +3266,23 @@ export function createCreatures(
                 : friends >= 3
                   ? 'Schooling calmly with companions'
                   : 'Exploring near the tall plants';
+        }
+
+        // Move small reef fish clear of the oncoming head and sweeping
+        // tail, without treating the empty water above a ray as a solid.
+        if(activeHabitat?.ocean)for(const other of tide){
+          const kind=critters[other.speciesId].gait;
+          if(kind!=='shark'&&kind!=='ray'&&kind!=='moray')continue;
+          const scale=other.root.scale.x;
+          const ray=kind==='ray';
+          if(fish.pos.distanceToSquared(other.pos)>(scale*1.63+.76)**2)continue;
+          _push.subVectors(fish.pos,other.pos);
+          const dir=_closest.set(0,0,1).applyQuaternion(other.root.quaternion);
+          const along=THREE.MathUtils.clamp(_push.dot(dir),-.79*scale,(ray?.32:1.13)*scale);
+          _push.addScaledVector(dir,-along);
+          const dist=_push.length();
+          const avoid=scale*(ray?.56:.31)+fish.radius+.42;
+          if(dist<avoid&&dist>.0001)steer.addScaledVector(_push,(avoid-dist)*6.7/dist);
         }
 
         // Proactive soft steering away from driftwood capsules, stones, AND plant stems/Frogbit roots!
@@ -3709,6 +3736,7 @@ export function createCreatures(
           }
 
           if (deathReason) {
+            tide.find(a=>a.id===c.id)?.dispose?.();
             group.remove(c.root);
             removePickable(c.hitMesh);
             if (selectedId === c.id) {

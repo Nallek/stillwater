@@ -1,5 +1,5 @@
 import { critterArt } from './critterArt';
-import { isCritter } from '../game/critters';
+import { isCritter, volume } from '../game/critters';
 import { getCatalogItem } from '../game/catalog';
 import type { EcosystemEngine, EcosystemState } from '../game/ecosystem';
 import { activeHabitat, Habitat, HABITATS, saveKey } from '../game/habitats';
@@ -80,7 +80,7 @@ function saved(h?: Habitat): Partial<EcosystemState> | undefined {
 export function setupCollection(eco: EcosystemEngine, switchTo: (h?: Habitat)=>void) {
   const panel = document.querySelector<HTMLDialogElement>('#collection')!;
   const shelf = document.getElementById('tank-shelf')!;
-  let selectedSet='sea';
+  let selectedSet='ocean';
   const controls=Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-set]'));
   function showSet(id:string) {
     selectedSet=id;
@@ -95,7 +95,7 @@ export function setupCollection(eco: EcosystemEngine, switchTo: (h?: Habitat)=>v
     let awards = 0;
     const wild=HABITATS.slice(6).filter(h=>!h.sea);
     const sea=HABITATS.filter(h=>h.sea);
-    const bank=(h:Habitat)=>h.sea?'sea':wild.includes(h)?'wild':'classic';
+    const bank=(h:Habitat)=>h.ocean?'ocean':h.sea?'sea':wild.includes(h)?'wild':'classic';
     for (const h of [undefined,...sea,...wild,...HABITATS.slice(0,6)]) {
       const current = h === activeHabitat;
       const state = current ? eco.state : saved(h);
@@ -106,7 +106,7 @@ export function setupCollection(eco: EcosystemEngine, switchTo: (h?: Habitat)=>v
       card.className=h?'habitat-card':'home-card';
       card.setAttribute('aria-current',String(current));
       const label=h?.name ?? 'Home aquarium';
-      const info = h ? h.liters + 'L · ' + h.type : TANK_TIERS[state?.tankTier ?? 1].name + ' · ' + (started ? 'Day '+Math.floor(state.dayCount ?? 1) : 'Build from scratch');
+      const info = h ? volume(h.liters) + ' · ' + h.type : TANK_TIERS[state?.tankTier ?? 1].name + ' · ' + (started ? 'Day '+Math.floor(state.dayCount ?? 1) : 'Build from scratch');
       if(h){
         card.dataset.bank=bank(h);
         const scene = document.createElement('span');

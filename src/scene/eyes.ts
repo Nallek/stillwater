@@ -35,11 +35,11 @@ export function eyeProfile(id:string): Orbit {
 export function fishEyes(id:string, body:THREE.Mesh, center:number[], nose:number, iris:string) {
   const [along,up,orbit]=center;
   const [w,h,pupil,tilt,brow,point,dome,tint]=eyeProfile(id);
-  const radius=orbit*.00091;
+  const radius=orbit*.00084;
   const p:number[]=[], colors:number[]=[], faces:number[]=[];
   const V=THREE.Vector3, C=THREE.Color, ray=new THREE.Raycaster();
   const outer=new C(tint??iris), gold=new C('#fff09e'), turquoise=new C('#62eeda');
-  const segments=36, ebony=new C('#070a13'), glaze=new C('#778fa2');
+  const segments=48, ebony=new C('#070a13'), glaze=new C('#778fa2');
   const layers=[0,.38,.76,.985,1,1.06,1.22,1.55,1.8,1.93,1.97,2.09];
   const alongHead=(x:number,y:number)=>new V(.1,up*.001+y*radius,(nose-along)*.001+x*radius);
   const project=(x:number,y:number)=>{
@@ -65,8 +65,8 @@ export function fishEyes(id:string, body:THREE.Mesh, center:number[], nose:numbe
     pos.x=project(x,y)+Math.max(.00014,bulge)*(j===11?.46:1);
     const shade=.88-.41*v+.22*Math.sin(15*a)+.12*Math.sin(7*a+j);
     let c=outer.clone().multiplyScalar(shade);
-    if(j<4) c=ebony.clone().lerp(glaze,Math.max(0,y)*.49);
-    else if(j===4) c.lerp(gold,.79);
+    if(j<4) c=ebony.clone().lerp(glaze,Math.max(0,y)*.42);
+    else if(j===4) c.lerp(gold,.5);
     else if(j>=10) c.set('#261722');
     else if(j===9) c.multiplyScalar(.48);
     else if(id==='wrasse' && Math.abs(v)<.48) c.set('#fff5d8');
@@ -78,7 +78,7 @@ export function fishEyes(id:string, body:THREE.Mesh, center:number[], nose:numbe
     if(j)connect(j*segments+i,j*segments+(i+1)%segments,segments);
   }
   // Two convex pinlights sit on the lens, never on the cheek underneath.
-  const flare=Math.max(.084,pupil*.2-.04*point);
+  const flare=Math.max(.068,pupil*.155-.04*point);
   const lights=[[pupil*.36,.21+brow*.24,flare]];
   if(brow<.19)lights.push([-.23-tilt,-pupil*.42,.047]);
   for(const [x,y,r] of lights){

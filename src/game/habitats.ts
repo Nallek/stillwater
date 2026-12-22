@@ -8,6 +8,7 @@ import type { WindowSceneId } from '../scene/environment';
 export interface Habitat {
   id: string;
   sea?: boolean;
+  ocean?: boolean;
   name: string;
   type: string;
   tier: TankTier;
@@ -90,6 +91,21 @@ const strait: PlacedItemRecord[] = [
   { id: key.H, x: 1.69, z: 0.93, rotY: 0.24 },
   { id: key.B, x: 3.03, z: 0.972, rotY: 0 },
 ];
+
+// A deep semicircle of corals leaves open water across the front and
+// generous sand between the two spurs. All pieces remain individually editable.
+function reefArc(width:number,depth:number,rows:string[]){
+  const planting:PlacedItemRecord[]=[];
+  rows.forEach((row,j)=>{
+    for(let i=0;i<row.length;i++){
+      if(!key[row[i]])continue;
+      const f=i/(row.length-1)-.5;
+      planting.push({id:key[row[i]],x:f*(width-1.66)+.085*Math.cos(i*5+j),
+        z:-depth*.5+.84+j*1.12+f*f*.57+.062*Math.sin(i*6+j*1.5),rotY:.16*Math.cos(11*i+j)});
+    }
+  });
+  return planting;
+}
 
 export const HABITATS: Habitat[] = [
   {
@@ -187,6 +203,46 @@ export const HABITATS: Habitat[] = [
       ['o',0,.014,.14],['f',2.35,.15,.49],['v',-1.936,-.025,.086],['j',1.969,-.016,-.032],
       ['a',-2.85,.66,.05],['r',2.03,.75,.026]]),
     goal:['crypt',4], description:'Grow two bronze rosettes in the shadow of the spires for the tiger barbs.',
+  },
+  {
+    id:'pelagic',name:'Celestial Passage',sea:true,ocean:true,type:'Open ocean',tier:3,
+    liters:24000000,width:21.8,height:9.15,depth:11.8,baseCap:144,
+    mood:'afternoon',window:'twilight',tint:'#083d74',sand:'#9caabd',wood:'#12202d',metal:'#9c8561',light:'#75edff',
+    flow:1.25,tannin:0,hero:'whale',residents:{whale:1,eagle:2,blacktip:2,chromis:9,anthias:6},
+    planting:reefArc(21.8,11.8,['SFPRST...F..PSRFSP','PDBZC........BSFDZ','TC.R..........ZHP.','D...............BP']),
+    goal:['fan',6],description:'Raise two new fans along the channel. Follow Atlas as the white spots on her back pass through the sunbeams.',
+  },
+  {
+    id:'pass',name:'Hammerhead Pass',sea:true,ocean:true,type:'Outer reef',tier:3,
+    liters:2800000,width:17.6,height:7.9,depth:9.8,baseCap:111,
+    mood:'morning',window:'garden',tint:'#044769',sand:'#c9c1aa',wood:'#152832',metal:'#a67a48',light:'#a6eaff',
+    flow:1.25,tannin:0,hero:'hammerhead',residents:{hammerhead:2,blacktip:3,regal:1,chromis:8},
+    planting:reefArc(17.6,9.8,['FSPT.RFS.PTFSPF','SCBD...Z..HRBS.','PR............S','T.............D']),
+    goal:['staghorn',8],description:'Extend the reef with two more staghorns. Look down from above to see the scalloped front of the hammerheads.',
+  },
+  {
+    id:'shoals',name:'Silk Shoals',sea:true,ocean:true,type:'Sand flats',tier:3,
+    liters:320000,width:14.8,height:6.4,depth:8.4,baseCap:95,
+    mood:'morning',window:'garden',tint:'#077f8e',sand:'#e6d6b0',wood:'#122b34',metal:'#b18f64',light:'#b8fcf7',
+    flow:1.25,tannin:0,hero:'eagle',residents:{eagle:2,southern:2,ribbonRay:3,anthias:6},
+    planting:reefArc(14.8,8.4,['FSB.RTP..FSP','DCZ......TCR','H..........B']),
+    goal:['clam',4],description:'Set two new clams on the sand flats. Track a spotted eagle ray from the front glass to see the full sweep of its wings.',
+  },
+  {
+    id:'arches',name:'Serpent Arches',sea:true,ocean:true,type:'Moray grotto',tier:3,
+    liters:48000,width:11.8,height:5.48,depth:6.95,baseCap:78,
+    mood:'golden',window:'autumn',tint:'#113c50',sand:'#bda788',wood:'#282135',metal:'#cf9564',light:'#ffdeb0',
+    flow:.85,tannin:0,hero:'greenMoray',residents:{greenMoray:1,zebraMoray:2,cardinal:6,gramma:1},
+    planting:reefArc(11.8,6.95,['FSFTRBFSF','P.A..A.BC','TH.....ZT']),
+    goal:['rock',4],description:'Place two more pieces of live rock beside the arches. Look for the tubular nostrils of a zebra moray.',
+  },
+  {
+    id:'inkwell',name:'The Inkwell',sea:true,ocean:true,type:'Octopus den',tier:3,
+    liters:12000,width:9.36,height:4.65,depth:6.2,baseCap:66,
+    mood:'afternoon',window:'rain',tint:'#0e5262',sand:'#ac9b83',wood:'#2e222b',metal:'#caa57e',light:'#ffc999',
+    flow:.85,tannin:0,hero:'giantPacific',residents:{giantPacific:1,blueRing:2,cardinal:5,blueStar:1},
+    planting:reefArc(9.36,6.2,['FTPFSBF','RZ.A.RD','C.....H']),
+    goal:['brain',3],description:'Add two brain corals around the den. Watch the big octopus breathe while the little blue rings weave through the foreground.',
   },
   {
     id:'silk',name:'Moonlit Silk',sea:true,type:'Jellyfish garden',tier:2,

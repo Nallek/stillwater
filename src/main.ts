@@ -5,6 +5,9 @@ import { createSoundscape } from './audio/soundscape';
 import { CatalogItem, FaunaItemId, PlaceableItemId, getCatalogItem } from './game/catalog';
 import { EcosystemState, PlacedItemRecord, createEcosystemEngine } from './game/ecosystem';
 import { PlantSpeciesId, buildPlantSnapshot } from './game/plants';
+import { createOpenWater } from './scene/ocean';
+import { seaTime } from './scene/pigment';
+import { isOcean, critters, volume, oceanStock } from './game/critters';
 import { createInkPipeline } from './post/inkPipeline';
 import { createAquascape } from './scene/aquascape';
 import { createCozyCat } from './scene/cat';
@@ -136,7 +139,10 @@ let selectedPlantId: PlantSpeciesId | null = null;
 let selectedPlacedIndex: number | null = null;
 let selectedDecorItem: CatalogItem | null = null;
 let followSelected = false;
-let trackDetail = false, trackSand = false;
+let trackDetail = false, trackSand = false, trackSize=0;
+function subjectSize(id?:string){
+  return id&&isOcean(id)?critters[id].scale:0;
+}
 const followLens = new THREE.Vector3();
 const followPos = new THREE.Vector3();
 
@@ -171,6 +177,8 @@ scene.add(creaturesRig.group);
 
 const tankRig = createTankGlass();
 scene.add(tankRig.group);
+const horizon=createOpenWater();
+scene.add(horizon.group);
 
 const inkPipeline = createInkPipeline(renderer, window.innerWidth, window.innerHeight, dpr, waterRig);
 
@@ -407,9 +415,14 @@ function applyTankTier(tier: TankTier, animateCamera: boolean, layoutRestored = 
   aquascapeRig.setGround(grounds.find(g=>g.name===eco.state.ground)?.color);
   waterRig.rebuildForTier();
   tankRig.setTier(tier);
-  envRig.setTankTier(tier);
-
-  catRig.setTier(tier);
+  const gallery=!!activeHabitat?.ocean;
+  horizon.fit();
+  envRig.group.visible=outsideWorld.group.visible=catRig.group.visible=!gallery;
+  if(!gallery){
+    envRig.setTankTier(tier);
+    catRig.setTier(tier);
+  }
+  sunLight.shadow.camera.far=gallery?58:18;
 
   // 3. Re-seat all placed plants & ornaments on the expanded terrain/water surface & expand creature bounds!
   if (!layoutRestored) decorRig.clearAndRebuild(eco.state.placedItems);
@@ -529,7 +542,8 @@ function tryLoadSavedGame(): boolean {
     }
     if (Array.isArray(parsed.creatures)) {
       for (const cr of parsed.creatures) {
-        if (getCatalogItem(cr.speciesId)?.category === 'fauna' && isMarine(cr.speciesId)===!!activeHabitat?.sea) creaturesRig.addCreature(cr.speciesId, cr);
+        if (getCatalogItem(cr.speciesId)?.category === 'fauna' && isMarine(cr.speciesId)===!!activeHabitat?.sea &&
+          (!isOcean(cr.speciesId) || (activeHabitat?.liters??0)>=oceanStock[cr.speciesId][0])) creaturesRig.addCreature(cr.speciesId, cr);
       }
       eco.syncFaunaCounts(creaturesRig.getFaunaCounts());
     }
@@ -602,8 +616,9 @@ function applyMood(moodId: MoodId) {
   document.querySelectorAll<HTMLButtonElement>('.mood-btn[data-mood]').forEach(b => b.classList.toggle('active', b.dataset.mood === moodId));
   const m = MOODS[moodId];
   const blue=!!activeHabitat?.sea && eco.state.actinic;
-  scene.background = new THREE.Color(m.bgColor);
-  scene.fog = new THREE.Fog(m.fogColor, 16.0, 54.0);
+  const gallery=!!activeHabitat?.ocean;
+  scene.background = new THREE.Color(gallery?'#051224':m.bgColor);
+  scene.fog = gallery?null:new THREE.Fog(m.fogColor, 16.0, 54.0);
   sunLight.color.set(m.sunColor);
   sunLight.intensity = m.sunIntensity;
   sunLight.position.set(...m.sunPos);
@@ -619,6 +634,13 @@ function applyMood(moodId: MoodId) {
     sunLight.intensity*=.44;
     hemiLight.color.lerp(new THREE.Color('#87a4ff'),.66);
     fillLight.color.set('#779cff');
+  }
+  if(gallery){
+    sunLight.position.normalize().multiplyScalar(26);
+    sunLight.color.lerp(new THREE.Color('#dbf8ff'),.68);
+    hemiLight.groundColor.set('#39616c');
+    hemiLight.color.lerp(new THREE.Color('#70cdff'),.55);
+    fillLight.color.lerp(new THREE.Color('#aaeaff'),.61);
   }
   const caustics=waterRig.causticUniforms;
   caustics.uReefLight.value=blue?1:0;
@@ -807,10 +829,13 @@ const hud = createHud(eco, {
       cameraLerpActive=false;
       trackDetail=true;
       const id=creaturesRig.getCreatureSnapshot(selectedCreatureId,eco.state)?.speciesId;
-      trackSand=!!id && ['sally','boxer','blueStar','batStar','bunny','corydoras','panda'].includes(id);
+      trackSize=subjectSize(id);
+      if(trackSize)creaturesRig.setSelectedCreature(null);
+      trackSand=!!id && ['giantPacific','blueRing','eagle','southern','ribbonRay','sally','boxer','blueStar','batStar','bunny','corydoras','panda'].includes(id);
       camCycleIndex=CAM_CYCLE.length-1;
       hud.setCameraLabel('Detail');
     }
+    if(!followSelected)creaturesRig.setSelectedCreature(selectedCreatureId);
     return followSelected;
   },
   onRenameCreature(newName) {
@@ -893,7 +918,49 @@ clearCardIfSelected = (id: string) => {
   }
 };
 
+// A field-card-free tracking camera for the five ocean halls. Follow one
+// individual per species. The player can orbit it and resume with the arrows.
+let diving=false,diveLocked=false;
+let subject:ReturnType<typeof creaturesRig.oceanSubjects>[number]|undefined;
+const diveName=document.getElementById('dive-name')!,diveLatin=document.getElementById('dive-latin')!;
+function surface(){
+  diving=false;
+  subject=undefined;
+  document.body.classList.remove('diving');
+  camCycleIndex=0;
+  cameraLerpActive=true;
+  targetCamPos.copy(CAMERA_PRESETS.diorama.position);
+  targetOrbit.copy(CAMERA_PRESETS.diorama.target);
+  hud.setCameraLabel('Diorama');
+}
+function dive(by=1){
+  if(!activeHabitat?.ocean||activePlacement)return;
+  const roster=creaturesRig.oceanSubjects();
+  if(!roster.length){
+    if(diving)surface();
+    hud.showToast('Adopt an ocean resident in Grow to dive.');
+    return;
+  }
+  const index=roster.findIndex(a=>a.speciesId===subject?.speciesId);
+  const next=index<0?0:(index+by+roster.length)%roster.length;
+  subject=roster[next];
+  if(!isOcean(subject.speciesId))return;
+  const info=critters[subject.speciesId];
+  diveName.textContent=info.name;
+  diveLatin.textContent=info.latin;
+  document.body.classList.add('diving');
+  diveLocked=diving=true;
+  cameraLerpActive=followSelected=false;
+  setDrift(false);
+  creaturesRig.setSelectedCreature(null);
+}
+document.getElementById('enter-dive')!.addEventListener('click',()=>dive());
+document.getElementById('prev-dive')!.addEventListener('click',()=>dive(-1));
+document.getElementById('next-dive')!.addEventListener('click',()=>dive());
+document.getElementById('exit-dive')!.addEventListener('click',surface);
+
 controls.addEventListener('start', () => {
+  diveLocked=false;
   trackDetail=false;
   if(drifting){setDrift(false);hud.setCameraLabel('Detail');}
   cameraLerpActive = false;
@@ -961,7 +1028,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointerup', (e) => {
-  if(studio.active)return;
+  if(studio.active||diving)return;
   const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
   if (moved > 6) return;
 
@@ -1043,7 +1110,7 @@ canvas.addEventListener('pointerup', (e) => {
   }
 
   // 2b. Check Potato the cozy orange tabby cat!
-  const catHits = raycaster.intersectObjects(catRig.pickables, false);
+  const catHits = catRig.group.visible?raycaster.intersectObjects(catRig.pickables, false):[];
   if (catHits.length > 0) {
     const res = catRig.pet();
     hud.showToast(res.message);
@@ -1091,6 +1158,11 @@ canvas.addEventListener('dblclick', (e) => {
 window.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
   const k = e.key.toLowerCase();
+  if(diving){
+    if(k==='escape')surface();
+    if(k==='arrowleft'||k==='arrowright')dive(k==='arrowright'?1:-1);
+    return;
+  }
   if (k==='p' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) {
     if(studio.active)studio.close(); else studio.open();
     return;
@@ -1169,6 +1241,16 @@ function openAquarium(h?: Habitat) {
   setDrift(false);
   chooseHabitat(h?.id ?? null);
   document.body.classList.toggle('marine',!!h?.sea);
+  if(document.body.classList.contains('ocean')!==!!h?.ocean){
+    // Keep the player's ink settings when returning to the original aquariums.
+    for(const [key,value] of [['ink','.095'],['grain','.06'],['wobble','.04']]){
+      const slider=document.getElementById('slider-'+key) as HTMLInputElement;
+      if(h?.ocean)slider.dataset.room=slider.value; else slider.dataset.ocean=slider.value;
+      slider.value=h?.ocean?slider.dataset.ocean??value:slider.dataset.room??slider.defaultValue;
+      slider.dispatchEvent(new Event('input'));
+    }
+  }
+  document.body.classList.toggle('ocean',!!h?.ocean);
   selectedCreatureId = selectedPlantId = selectedPlacedIndex = selectedDecorItem = null;
   followSelected = cameraLerpActive = false;
   camCycleIndex = 0;
@@ -1204,7 +1286,7 @@ function openAquarium(h?: Habitat) {
   refreshGrounds();
   hud.setStarterVisible(exhibiting);
   hud.refreshEcosystem(eco);
-  const label = h ? h.name + ' · ' + h.liters + 'L' : 'Stillwater';
+  const label = h ? h.name + ' · ' + volume(h.liters) : 'Stillwater';
   document.title = label + ' — Living Aquarium';
   document.getElementById('btn-new-tank')!.textContent = h ? 'Reset this habitat' : 'New Empty Tank';
   document.getElementById('tank-label')!.textContent = h?.name ?? 'Tanks';
@@ -1253,7 +1335,7 @@ function locate(item:CatalogItem) {
     aquascapeRig.placedBoxes[index].bounds.getCenter(targetOrbit);
     hud.renderPlantCard(buildPlantSnapshot(selectedPlantId,eco.state,currentMood),index,Math.round(item.cost*.8));
   }
-  const distance = Math.max(1.68, INNER_HALF_D + 1.08 - targetOrbit.z);
+  const distance = subjectSize(item.id)?Math.max(1.9,subjectSize(item.id)*2.96):Math.max(1.68, INNER_HALF_D + 1.08 - targetOrbit.z);
   targetCamPos.set(targetOrbit.x-.44,targetOrbit.y+.46,targetOrbit.z+distance);
   // Leave space for the field card in the lower half on portrait screens.
   if(camera.aspect<.88)targetOrbit.y-=Math.min(1, distance*.27);
@@ -1343,7 +1425,25 @@ function animate() {
   if (drifting && (activePlacement||followSelected)){
     setDrift(false);hud.setCameraLabel('Detail');
   }
-  if(drifting){
+  if(diving&&subject&&isOcean(subject.speciesId)){
+    if(!creaturesRig.getCreaturePosition(subject.id,followPos))dive();
+    else {
+      const info=critters[subject.speciesId],s=info.scale;
+      const ray=info.gait==='ray',oct=info.gait==='octopus';
+      if(oct)followPos.y+=s*.231;
+      const landscape=camera.aspect>1;
+      const distance=Math.max(1.41,s*(oct?landscape?2.06:2.34:landscape?2.64:2.92));
+      const pitch=ray?.615:oct?.36:.064;
+      const step=1-Math.exp(-dt*4.65);
+      if(diveLocked){
+        const bearing=.29*Math.sin(elapsed*.235);
+        followLens.set(followPos.x+distance*Math.sin(bearing),followPos.y+distance*pitch,
+          followPos.z+distance*Math.cos(bearing));
+        camera.position.lerp(followLens,step);
+      }else camera.position.add(followLens.subVectors(followPos,controls.target).multiplyScalar(step));
+      controls.target.lerp(followPos,step);
+    }
+  }else if(drifting){
     // The lens glides along the outside of the front pane. Leave the
     // controls free so one touch or wheel movement can take over.
     driftTime+=dt;
@@ -1359,9 +1459,9 @@ function animate() {
     // Track from outside the front glass. A manual orbit or pinch releases
     // the lens but keeps the subject in focus. Use a steeper angle for stars.
     if(trackDetail){
-      const distance=Math.max(1.56,INNER_HALF_D+.7-followPos.z);
-      followLens.set(followPos.x-.21,followPos.y+(trackSand?.84:.19),followPos.z+distance);
-      if(camera.aspect<.88)followPos.y-=Math.min(1.35,distance*(trackSand ? .435 : .335));
+      const distance=trackSize?Math.max(1.9,trackSize*2.96):Math.max(1.56,INNER_HALF_D+.7-followPos.z);
+      followLens.set(followPos.x-.21,followPos.y+(trackSand?Math.max(.84,trackSize*1.42):.19),followPos.z+distance);
+      if(camera.aspect<.88)followPos.y-=Math.min(trackSize?distance:1.35,distance*(trackSize ? trackSand?.626:.466 : trackSand?.435:.335));
       camera.position.lerp(followLens,1-Math.exp(-dt*3.1));
     }
     controls.target.lerp(followPos, t);
@@ -1380,8 +1480,11 @@ function animate() {
   controls.update();
 
   if (!studio.paused) {
-    envRig.update(elapsed);
-    outsideWorld.update(elapsed, dt);
+    seaTime.value=elapsed;
+    if(!activeHabitat?.ocean){
+      envRig.update(elapsed);
+      outsideWorld.update(elapsed, dt);
+    }
     // Subtle green algae tint & warm golden-amber botanical tea tannin tint from Almond Leaves
     waterRig.setAlgaeTint(Math.max(0, (eco.state.algae - 46) / 50));
     waterRig.setTanninTint(Math.min(0.34, (activeHabitat?.tannin ?? 0) + eco.state.counts.almondLeaf * 0.085));
@@ -1392,7 +1495,7 @@ function animate() {
     decorRig.update(elapsed, eco.state.plantHealth);
     creaturesRig.update(elapsed, dt, eco.state);
     const hasCatTarget = creaturesRig.getFocusFishPosition(catFishTarget);
-    catRig.update(elapsed, dt, hasCatTarget ? catFishTarget : null);
+    if(catRig.group.visible)catRig.update(elapsed, dt, hasCatTarget ? catFishTarget : null);
   }
 
   hudTickAccum += dt;

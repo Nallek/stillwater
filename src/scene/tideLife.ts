@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { shark } from './sharks';
+import { ray } from './rays';
+import { moray } from './moray';
+import { octopus, articulate } from './octopus';
+import { activeHabitat } from '../game/habitats';
 import { CritterId, critters } from '../game/critters';
 import { EcosystemState } from '../game/ecosystem';
 import { AquascapeRig } from './aquascape';
@@ -16,6 +21,10 @@ const assets=new Map<CritterId,THREE.Group>();
 
 function sculpt(id:CritterId) {
   switch(id){
+    case 'whale': case 'hammerhead': case 'blacktip': return shark(id);
+    case 'southern': case 'eagle': case 'ribbonRay': return ray(id);
+    case 'greenMoray': case 'zebraMoray': return moray(id==='zebraMoray');
+    case 'giantPacific': case 'blueRing': return octopus(id==='blueRing');
     case 'pacific': case 'pygmy': return seahorse(id==='pygmy');
     case 'luna': case 'lagoonJelly': case 'nettle': return jelly(id);
     case 'batStar': case 'blueStar': return star(id==='blueStar');
@@ -28,6 +37,10 @@ function sculpt(id:CritterId) {
 
 export function studyAngles(id:CritterId): [number,number] {
   switch(critters[id].gait){
+    case 'shark': return [id==='hammerhead'?.39:.16,-1.26];
+    case 'ray': return [1.01,-.67];
+    case 'octopus': return [.42,-.68];
+    case 'moray': return [.08,-1.17];
     case 'scuttle': return [.46,-.29];
     case 'hitch': return [.04,-1.39];
     case 'creep': return id==='bunny'?[.34,-.98]:[1.28,-.56];
@@ -55,7 +68,9 @@ function pose(id:CritterId,parts:THREE.Mesh[],t:number,moving:number,stride:numb
         m.rotation.y=.13*cos(q*1.27);
         continue;
     }
-    const rate=m.name==='flutter'?29:m.name==='creep'?1.22:m.name==='ruffle'?11:
+    const rate=m.name==='swim'?(id==='whale'?1.86:id==='greenMoray'||id==='zebraMoray'?2.61:3.64):
+      m.name==='gape'?2.08:m.name==='mantle'?2.87:m.name==='wings'?(id==='eagle'?2.15:3.13):
+      m.name==='flutter'?29:m.name==='creep'?1.22:m.name==='ruffle'?11:
       m.name==='steps'?10:m.name==='reach'?2.2:pulseRate(id);
     const angle=(m.name==='steps'?stride:t)*rate;
     const amp=m.name==='steps'?moving:1;
@@ -71,15 +86,21 @@ export function makeCritter(id:CritterId,index:number){
   const root=template.clone();
   const parts=root.children.filter((m):m is THREE.Mesh=>m instanceof THREE.Mesh && !!m.name);
   const info=critters[id],gait=info.gait;
-  const floor=gait==='creep'||gait==='scuttle',jelly=gait==='drift',horse=gait==='hitch';
+  const floor=gait==='creep'||gait==='scuttle'||gait==='octopus',jelly=gait==='drift',horse=gait==='hitch';
+  const rig=gait==='octopus'?articulate(root,id==='blueRing'):undefined;
   const phase=2.4*index+.19;
-  const radius=horse?.231:id==='nettle'?.36:jelly?.281:gait==='hover'?.396:gait==='scuttle'?.333:.245;
-  const above=horse?.353:gait==='creep'&&id!=='bunny'?.074:.275;
-  const below=id==='nettle'?.795:jelly?id==='luna'?.208:.38:horse?.32:floor?0:.23;
+  const radius=gait==='shark'||gait==='moray'?1.071:gait==='octopus'?1.015:gait==='ray'?
+    id==='eagle'?1.51:id==='ribbonRay'?.93:1.21:horse?.231:id==='nettle'?.36:jelly?.281:gait==='hover'?.396:gait==='scuttle'?.333:.245;
+  const above=gait==='shark'?.42:gait==='moray'?.37:gait==='octopus'?.76:gait==='ray'?.37:horse?.353:gait==='creep'&&id!=='bunny'?.074:.275;
+  const below=gait==='shark'||gait==='ray'?.36:gait==='moray'?.28:id==='nettle'?.795:jelly?id==='luna'?.208:.38:horse?.32:floor?0:.23;
   const pos=new V(),vel=new V(),goal=new V(),last=new V();
   return {root,parts,speciesId:id,pos,vel,goal,last,radius,above,below,phase,floor,clock:phase,
-    timer:0,feeding:0,steps:0,yaw:horse?-1.25:gait==='hover'?-.92:0,initialized:false,glass:false,
-    animate:(t:number,moving=1,stride=t)=>pose(id,parts,t+phase,moving,stride+phase)};
+    lane:0,orbit:0,timer:0,feeding:0,steps:0,yaw:horse?-1.25:gait==='hover'?-.92:0,initialized:false,glass:false,
+    dispose:rig?.dispose,
+    animate:(t:number,moving=1,stride=t,ground=false,feeding=0)=>{
+      pose(id,parts,t+phase,moving,stride+phase);
+      rig?.animate(t+phase,ground,feeding);
+    }};
 }
 
 type Mover=ReturnType<typeof makeCritter> & {
@@ -134,7 +155,54 @@ function settle(c:Mover,all:Mover[],bed:AquascapeRig,r:number){
   c.initialized=true;
 }
 
+// Swim at nearly constant linear speed on the long sides of the tank.
+// Leave room for the entire turning animal, including its tail at full stroke.
+function circuit(c:Mover,bed:AquascapeRig,dt:number,flow:number) {
+  const id=c.speciesId,kind=critters[id].gait;
+  const shark=kind==='shark',eel=kind==='moray',whale=id==='whale',eagle=id==='eagle';
+  if(!(shark||eel||kind==='ray')||!activeHabitat?.ocean)return false;
+  const s=c.root.scale.x, r=c.radius*s, t=c.clock, a=c.orbit;
+  const main=activeHabitat.id;
+  const rx=INNER_HALF_W-r-.24, rz=INNER_HALF_D-r-.16;
+  const side=(id==='blacktip'||id==='southern'||id==='zebraMoray')?1:-1;
+  const speed=(whale?1.16:shark?1.04:eel?.39:eagle?.83:.46)*(.84+.12*flow);
+  const dx=rx*cos(a), dz=-rz*sin(a);
+  c.orbit+=side*dt*speed/Math.max(.7,Math.hypot(dx,dz));
+  const level=whale?.692:id==='hammerhead'?.709:id==='blacktip'?.478:
+    eagle?(main==='shoals'?.61:.292):id==='southern'?.316:id==='ribbonRay'?.192:
+    id==='greenMoray'?.324:.214;
+  const x=rx*sin(a),z=rz*cos(a);
+  const p=c.pos;
+  const bank=(shark?.16:eel?.053:.284)*side*sin(a);
+  // Look ahead on both sides of each obstacle. Ease up before a coral
+  // enters the swept body radius and settle back down after the tail clears.
+  let y=level*WATER_Y+(.064*WATER_Y)*sin(1.87*a+c.phase*.38);
+  const drop=(c.below+Math.abs(bank)*.34)*s+.065;
+  const floor=sandHeightAt(x,z)+drop+.14;
+  y=max(y,floor);
+  for(const {box:b} of bed.placedBoxes){
+    const lift=b.max.y+drop-y;
+    if(lift<=0)continue;
+    const w=max(0,b.min.x-x,x-b.max.x),d=max(0,b.min.z-z,z-b.max.z);
+    const offset=Math.sqrt(w*w+d*d)-r;
+    y+=lift*(1-THREE.MathUtils.smoothstep(offset,0,1.43));
+  }
+  y=min(WATER_Y-.16-(c.above+.08)*s,y);
+  const pitch=dt?clamp(-Math.atan2(y-p.y,dt*speed),-.14,.14):0;
+  c.root.rotation.set(THREE.MathUtils.lerp(c.root.rotation.x,pitch,min(1,dt*3)),Math.atan2(side*dx,side*dz),bank,'YXZ');
+  p.set(x,y,z);
+  c.root.position.copy(p);
+  c.initialized=true;
+  return true;
+}
+
 export function placeCritter(c:Mover,all:Mover[],bed:AquascapeRig,near?:Point){
+  while(all.some(o=>o.speciesId===c.speciesId&&o.lane===c.lane))c.lane++;
+  const id=c.speciesId;
+  const base=id==='whale'?.13:id==='hammerhead'?.52:id==='blacktip'?-1.05:id==='eagle'?-.44:
+    id==='southern'?.62:id==='greenMoray'?.21:id==='zebraMoray'?1.04:-.14;
+  c.orbit=base+c.lane*(id==='blacktip'||id==='ribbonRay'?2.094:Math.PI);
+  if(circuit(c,bed,0,1))return;
   // Only one star climbs the viewing pane. The others show their upper
   // surfaces on the sand. Avoid obscuring the centre of the aquarium.
   if(c.speciesId==='blueStar' && all.some(x=>x.speciesId==='blueStar') && !all.some(x=>x.glass)){
@@ -150,6 +218,7 @@ export function placeCritter(c:Mover,all:Mover[],bed:AquascapeRig,near?:Point){
   }
   c.pos.set(INNER_HALF_W*.73*sin(c.phase),WATER_Y*(.63+.16*cos(c.phase*2)),
     INNER_HALF_D*(c.floor?.46+.35*cos(c.phase*1.55):.29*cos(c.phase)));
+  if(critters[id].gait==='octopus')c.pos.set(id==='giantPacific'?0:c.lane===0?-2.67:2.67,.32,INNER_HALF_D*.55);
   if(near)c.pos.copy(near);
   settle(c,all,bed,c.radius*c.root.scale.x);
   c.root.position.copy(c.pos);
@@ -164,7 +233,8 @@ export function updateTide(all:Mover[],bed:AquascapeRig,foods:Food[],eco:Ecosyst
     const scale=root.scale.x,r=scale*c.radius;
     c.clock+=dt;
     const t=c.clock;
-    if(!fits(c,p,bed,r)){
+    const cruising=circuit(c,bed,dt,eco.current);
+    if(!cruising&&!fits(c,p,bed,r)){
       c.glass=false;
       settle(c,all,bed,r);
     }
@@ -180,12 +250,19 @@ export function updateTide(all:Mover[],bed:AquascapeRig,foods:Food[],eco:Ecosyst
       c.satiety=min(100,c.satiety+31);
       c.feeding=.93;
     }
+    const oct=gait==='octopus';
     const current=eco.current;
     const content=abs(info.flow-current)<.48, favourite=eco.counts[info.favorite]>0;
     c.satiety=max(0,c.satiety-dt*(c.floor?.125:.18));
     c.happiness+=dt*.19*((47+eco.oxygen*.16+eco.clarity*.09+(favourite?12:0)+(content?10:1)
       +(c.satiety>36?6:-9)-max(0,eco.salinity-35.6)*12)-c.happiness);
     c.timer-=dt;
+    if(cruising){
+      c.animate(t);
+      c.feeding=max(0,c.feeding-dt);
+      c.activity=c.feeding>0?'Taking a morsel':info.activity;
+      continue;
+    }
     if(c.glass){
       const x=INNER_HALF_W*(-.63+.22*sin(t*.058));
       const y=WATER_Y*(.48+.212*sin(t*.044+phase));
@@ -228,7 +305,8 @@ export function updateTide(all:Mover[],bed:AquascapeRig,foods:Food[],eco:Ecosyst
         c.floor?p.y:sandHeightAt(p.x,p.z)+.46+.28*(1+sin(t)),
         (INNER_HALF_D-r)*(.64+.33*cos(sweep*1.81)));
     }
-    const speed=drift?.36+.07*pulse:horse?.21:crab?.32*dash:
+    const crawl=(.026+.126*(.5+.5*cos(1.62*(t+phase)))**1.5)*min(1,scale+.24);
+    const speed=oct?crawl:drift?.36+.07*pulse:horse?.21:crab?.32*dash:
       c.floor?id==='bunny'?.081:.042:.245;
     steer.copy(meal?.pos??goal).sub(p);
     if(c.floor)steer.y=0;
@@ -244,19 +322,23 @@ export function updateTide(all:Mover[],bed:AquascapeRig,foods:Food[],eco:Ecosyst
       const separation=r+other.radius*other.root.scale.x+.09, d=delta.length();
       if(d<separation)steer.addScaledVector(delta,2.5*(separation-d)/max(.001,d));
     }
+    if(oct)steer.clampLength(0,.165);
     v.lerp(steer,1-Math.exp(-dt*(crab?9:3)));
     c.last.copy(p);
     p.x+=v.x*dt;
     if(!fits(c,p,bed,r)){p.x=c.last.x;v.x=0;c.timer=0;}
     p.z+=v.z*dt;
     if(!fits(c,p,bed,r)){p.z=c.last.z;v.z=0;c.timer=0;}
-    if(c.floor)p.y=sandHeightAt(p.x,p.z)+(crab?.009:.004);
+    if(c.floor)p.y=sandHeightAt(p.x,p.z)+(oct?.003:crab?.009:.004);
     else {
       p.y+=v.y*dt;
       if(!fits(c,p,bed,r)){p.y=c.last.y;v.y=0;}
     }
     let heading=c.yaw;
-    if(horse)heading=1.24*Math.tanh(sin(t*.36+phase)*3);
+    if(oct){
+      // A crawling octopus pulls in any direction, keeping its eyes forward.
+      heading=.41*sin(t*.56+phase)+.38*Math.atan2(v.x,.092+abs(v.z));
+    }else if(horse)heading=1.24*Math.tanh(sin(t*.36+phase)*3);
     else if(drift)heading=.28*sin(sweep);
     else if(v.x*v.x+v.z*v.z>.0001){
       heading=Math.atan2(v.x,v.z);
@@ -265,20 +347,21 @@ export function updateTide(all:Mover[],bed:AquascapeRig,foods:Food[],eco:Ecosyst
     c.yaw+=Math.atan2(sin(heading-c.yaw),cos(heading-c.yaw))*min(1,dt*(crab?3:1.95));
     root.position.copy(p);
     root.rotation.set(0,c.yaw,0,'YXZ');
-    if(c.floor){
+    if(c.floor&&!oct){
       const dx=(sandHeightAt(p.x+.06,p.z)-sandHeightAt(p.x-.06,p.z))/.12;
       const dz=(sandHeightAt(p.x,p.z+.06)-sandHeightAt(p.x,p.z-.06))/.12;
       root.rotation.x=-Math.atan(dx*sin(c.yaw)+dz*cos(c.yaw));
       root.rotation.z=Math.atan(dx*cos(c.yaw)-dz*sin(c.yaw));
-    }else{
+    }else if(!oct){
       root.rotation.x=drift?.23*cos(t*.68)+v.z*.42:horse?.08*sin(t*1.7):.11*sin(t*2);
       root.rotation.z=drift?-.24*sin(t*.42)-v.x*.55:.067*cos(t*1.56);
     }
     const moving=clamp(p.distanceTo(c.last)/max(dt,.001)*4,0,1);
     c.steps+=dt*moving;
-    c.animate(t,crab?moving:1,c.steps);
+    c.animate(t,crab?moving:1,c.steps,true,sin(Math.PI*clamp(c.feeding/.93,0,1)));
     c.feeding=max(0,c.feeding-dt);
     c.activity=c.feeding>0?'Taking a morsel':meal?'Following a sinking morsel':
+      oct&&crawl<.069?'Testing the sand with its suckers':oct?'Reaching and drawing itself forward':
       horse&&!favourite?'Looking for a sea fan':crab&&moving<.13?'Watching from the sand':info.activity;
   }
 }
